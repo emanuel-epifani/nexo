@@ -127,7 +127,7 @@ mod store_tests {
             let key = format!("incr_new_{}", Uuid::new_v4());
 
             let result = manager.map.incr(&key, 1).unwrap();
-            assert_eq!(result, encode_int(1));
+            assert_eq!(result, 1);
         }
 
         #[tokio::test]
@@ -137,7 +137,7 @@ mod store_tests {
 
             manager.map.set(key.clone(), encode_int(10), None).unwrap();
             let result = manager.map.incr(&key, 5).unwrap();
-            assert_eq!(result, encode_int(15));
+            assert_eq!(result, 15);
 
             // Verify the value was actually written
             let stored = manager.map.get(&key).unwrap();
@@ -151,7 +151,7 @@ mod store_tests {
 
             manager.map.set(key.clone(), encode_int(10), None).unwrap();
             let result = manager.map.incr(&key, -3).unwrap();
-            assert_eq!(result, encode_int(7));
+            assert_eq!(result, 7);
         }
 
         #[tokio::test]
@@ -223,7 +223,7 @@ mod store_tests {
 
             // INCR on expired key should start from 0
             let result = manager.map.incr(&key, 1).unwrap();
-            assert_eq!(result, encode_int(1));
+            assert_eq!(result, 1);
         }
 
         #[tokio::test]
@@ -232,7 +232,7 @@ mod store_tests {
             let key = format!("incr_neg_new_{}", Uuid::new_v4());
 
             let result = manager.map.incr(&key, -5).unwrap();
-            assert_eq!(result, encode_int(-5));
+            assert_eq!(result, -5);
         }
     }
 

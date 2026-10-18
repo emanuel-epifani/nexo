@@ -12,16 +12,16 @@ import {
     ResourceNotFoundError,
 } from '../../src/errors';
 import { decodeFetchPage, FetchPageLimits, NexoStreamGroup } from '../../src/brokers/stream';
-import { Cursor, FrameWriter } from '../../src/protocol/codec';
 import {
-    DataType,
-    ErrorCode,
-    FLAG_STREAM_S_UPDATE_BATCH_RELEASE,
-    FLAG_STREAM_S_UPDATE_BATCH_RETRY,
-    HEADER_SIZE,
-    ResponseStatus,
-    StreamOpcode,
-} from '../../src/protocol/generated';
+    BatchDisposition,
+    UpdateFailureCode,
+    type FetchBatch,
+    type FetchResponse,
+    type StreamMessage,
+    type UpdateBatchesResponse,
+} from '../../src/gen/wire_codec';
+import { encodeData } from '../../src/data';
+import { ErrorCode } from '../../src/errors';
 import { Logger } from '../../src/utils/logger';
 
 const streamHandles = new WeakMap<NexoClient, Map<string, Promise<any>>>();
@@ -1212,39 +1212,43 @@ describe('decode fetch page', () => {
         maxKeyBatches: 4,
         maxBytes: 1 << 20,
     };
-    const PAYLOAD = Buffer.concat([Buffer.from([DataType.STRING]), Buffer.from('x', 'utf8')]);
+    const PAYLOAD = encodeData('x');
 
-    function writePage(
-        writer: (w: FrameWriter) => void,
-        leaseMs: number = 30000,
-    ): Buffer {
-        const w = new FrameWriter().begin();
-        w.u64(leaseMs);
-        writer(w);
-        return w.finish().subarray(HEADER_SIZE);
+    function uuidBytes(id: string): Uint8Array {
+        return new Uint8Array(Buffer.from(id.replace(/-/g, ''), 'hex'));
     }
 
-    function writeBatch(w: FrameWriter, key: Buffer | null, seqs: bigint[], receipt = randomUUID()) {
-        w.uuid(receipt);
-        const k = key ?? Buffer.alloc(0);
-        w.u16(k.length);
-        if (k.length > 0) w.bytes(k);
-        w.u32(seqs.length);
-        for (const seq of seqs) w.u64(seq).u64(0).u32(PAYLOAD.length).bytes(PAYLOAD);
+    function makeBatch(key: Buffer | null, seqs: bigint[], receipt = randomUUID()) {
+        const messages: StreamMessage[] = seqs.map(seq => ({
+            seq,
+            timestampMs: 0n,
+            payload: PAYLOAD,
+        }));
+        const batch: FetchBatch = {
+            receipt: uuidBytes(receipt),
+            key: key === null ? new Uint8Array(0) : new Uint8Array(key),
+            messages,
+        };
+        return batch;
     }
 
-    function page(buf: Buffer, limits: FetchPageLimits = LIMITS) {
-        return decodeFetchPage<any>(new Cursor(buf), limits);
+    function page(
+        batches: ReturnType<typeof makeBatch>[],
+        leaseMs: number | bigint = 30000,
+        limits: FetchPageLimits = LIMITS,
+    ) {
+        return decodeFetchPage<any>(
+            { leaseMs: BigInt(leaseMs), batches },
+            limits,
+        );
     }
 
     it('decode fetch page: decodes a valid mixed page', () => {
-        const buf = writePage(w => {
-            w.u32(3);
-            writeBatch(w, Buffer.from('a'), [1n, 2n]);
-            writeBatch(w, Buffer.from('b'), [3n]);
-            writeBatch(w, null, [4n]);
-        });
-        const p = page(buf);
+        const p = page([
+            makeBatch(Buffer.from('a'), [1n, 2n]),
+            makeBatch(Buffer.from('b'), [3n]),
+            makeBatch(null, [4n]),
+        ]);
         expect(p.leaseMs).toBe(30000);
         expect(p.batches.map(b => b.messages.map(m => m.seq))).toEqual([[1n, 2n], [3n], [4n]]);
         expect(p.batches[2].key).toBeUndefined();
@@ -1252,127 +1256,73 @@ describe('decode fetch page', () => {
     });
 
     it('decode fetch page: rejects an oversized response', () => {
-        const buf = writePage(w => w.u32(0));
-        expect(() => page(buf, { ...LIMITS, maxBytes: 4 })).toThrow(ProtocolError);
+        const batch = makeBatch(Buffer.from('a'), [1n]);
+        const big: FetchResponse = {
+            leaseMs: 30000n,
+            batches: [batch],
+        };
+        // Forge a payload that exceeds the byte budget.
+        big.batches[0].messages[0].payload = new Uint8Array(64);
+        expect(() => decodeFetchPage(big, { ...LIMITS, maxBytes: 4 })).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects an invalid lease_ms', () => {
-        expect(() => page(writePage(w => w.u32(0), 0))).toThrow(ProtocolError);
-        expect(() => page(writePage(w => w.u32(0), 0x100000000))).toThrow(ProtocolError);
+        expect(() => page([], 0)).toThrow(ProtocolError);
+        expect(() => page([], 0x100000000)).toThrow(ProtocolError);
     });
 
-    it('decode fetch page: rejects a batch count beyond the payload', () => {
-        const buf = writePage(w => {
-            w.u32(2);
-            writeBatch(w, Buffer.from('a'), [1n]);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+    it('decode fetch page: rejects more batches than requested', () => {
+        const batches = Array.from({ length: 11 }, (_, i) =>
+            makeBatch(Buffer.from([i + 1]), [BigInt(i + 1)]));
+        expect(() => page(batches)).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects a zero-message batch', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, Buffer.from('a'), []);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        expect(() => page([makeBatch(Buffer.from('a'), [])])).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects a non-singleton keyless batch', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, null, [1n, 2n]);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        expect(() => page([makeBatch(null, [1n, 2n])])).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects a keyed batch above max_key_messages', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, Buffer.from('a'), [1n, 2n, 3n, 4n, 5n, 6n]);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        expect(() => page([makeBatch(Buffer.from('a'), [1n, 2n, 3n, 4n, 5n, 6n])])).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects more keyed batches than requested', () => {
-        const buf = writePage(w => {
-            w.u32(5);
-            for (let i = 0; i < 5; i++) writeBatch(w, Buffer.from([i + 1]), [BigInt(i + 1)]);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        const batches = Array.from({ length: 5 }, (_, i) =>
+            makeBatch(Buffer.from([i + 1]), [BigInt(i + 1)]));
+        expect(() => page(batches)).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects more messages than requested', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, Buffer.from('a'), [1n, 2n, 3n, 4n]);
-        });
-        expect(() => page(buf, { ...LIMITS, maxMessages: 3, maxKeyBatches: 1 })).toThrow(ProtocolError);
-    });
-
-    it('decode fetch page: rejects a message count beyond the payload', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            w.uuid(randomUUID()).u16(1).bytes(Buffer.from('a')).u32(3);
-            w.u64(1n).u64(0).u32(PAYLOAD.length).bytes(PAYLOAD);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        expect(() => page(
+            [makeBatch(Buffer.from('a'), [1n, 2n, 3n, 4n])],
+            30000,
+            { ...LIMITS, maxMessages: 3, maxKeyBatches: 1 },
+        )).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects out-of-order keyed seqs', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, Buffer.from('a'), [2n, 1n]);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
+        expect(() => page([makeBatch(Buffer.from('a'), [2n, 1n])])).toThrow(ProtocolError);
     });
 
     it('decode fetch page: rejects duplicate receipts and duplicate keys', () => {
         const dup = randomUUID().replace(/-/g, '');
-        const buf = writePage(w => {
-            w.u32(2);
-            writeBatch(w, Buffer.from('a'), [1n], dup);
-            writeBatch(w, Buffer.from('b'), [2n], dup);
-        });
-        expect(() => page(buf)).toThrow(ProtocolError);
-        const buf2 = writePage(w => {
-            w.u32(2);
-            writeBatch(w, Buffer.from('a'), [1n]);
-            writeBatch(w, Buffer.from('a'), [2n]);
-        });
-        expect(() => page(buf2)).toThrow(ProtocolError);
-    });
-
-    it('decode fetch page: rejects trailing bytes', () => {
-        const buf = writePage(w => {
-            w.u32(1);
-            writeBatch(w, null, [1n]);
-        });
-        expect(() => page(Buffer.concat([buf, Buffer.from([0])]))).toThrow(ProtocolError);
-        const empty = writePage(w => w.u32(0));
-        expect(() => page(Buffer.concat([empty, Buffer.from([0])]))).toThrow(ProtocolError);
-    });
-
-    it('decode fetch page: detaches key and raw payload from the page backing store', () => {
-        const raw = Buffer.concat([Buffer.from([DataType.RAW]), Buffer.alloc(64, 7)]);
-        const inner = writePage(w => {
-            w.u32(1);
-            w.uuid(randomUUID()).u16(1).bytes(Buffer.from('a')).u32(1);
-            w.u64(1n).u64(0).u32(raw.length).bytes(raw);
-        });
-        const slab = Buffer.alloc(64 * 1024);
-        inner.copy(slab, 0);
-        const p = page(slab.subarray(0, inner.length));
-        const key = p.batches[0].key!;
-        expect(Buffer.from(key).toString()).toBe('a');
-        expect(key.buffer.byteLength).toBeLessThan(slab.length);
-        const data = p.batches[0].messages[0].data as Uint8Array;
-        expect(data.length).toBe(64);
-        expect(data.buffer.byteLength).toBeLessThan(slab.length);
+        expect(() => page([
+            makeBatch(Buffer.from('a'), [1n], dup),
+            makeBatch(Buffer.from('b'), [2n], dup),
+        ])).toThrow(ProtocolError);
+        expect(() => page([
+            makeBatch(Buffer.from('a'), [1n]),
+            makeBatch(Buffer.from('a'), [2n]),
+        ])).toThrow(ProtocolError);
     });
 });
 
 class FakeStreamConnection {
     isConnected = true;
+    sessionId = 'mock-session';
     joins: string[] = [];
     leaves: { consumer: string; epoch: string }[] = [];
     updates: {
@@ -1387,85 +1337,96 @@ class FakeStreamConnection {
         maxBytes: number;
         waitMs: number;
     }[] = [];
-    order: StreamOpcode[] = [];
+    order: string[] = [];
     pendingFetch: { resolve: (v: any) => void; reject: (e: any) => void } | null = null;
-    fetchQueue: (Buffer | Error | null)[] = [];
-    fetchHandler: (() => Buffer | Error | null | Promise<Buffer | Error | null>) | null = null;
-    updateHandler: ((items: { receipt: string; completed: number; flags: number }[]) => Buffer | Promise<Buffer>) | null = null;
+    fetchQueue: (FetchResponse | Error | null)[] = [];
+    fetchHandler: (() => FetchResponse | Error | null | Promise<FetchResponse | Error | null>) | null = null;
+    updateHandler: ((items: { receipt: string; completed: number; flags: number }[]) =>
+        { receipt: string; code: ErrorCode }[] | Promise<{ receipt: string; code: ErrorCode }[]>) | null = null;
     nextJoinEpochs: string[] = [];
     joinHold: Promise<void> | null = null;
     epoch = 'e'.repeat(32);
 
-    async send(opcode: number, build?: (w: FrameWriter) => void) {
-        const w = new FrameWriter().begin();
-        if (build) build(w);
-        const cursor = new Cursor(w.finish(1, opcode).subarray(HEADER_SIZE));
-        this.order.push(opcode);
-        if (opcode === StreamOpcode.S_JOIN) {
+    clients = { stream: {
+        joinGroup: async (_req: unknown) => {
+            this.order.push('joinGroup');
             const epoch = this.nextJoinEpochs.length > 0 ? this.nextJoinEpochs.shift()! : this.epoch;
             this.joins.push(epoch);
             const member = `consumer-${this.joins.length}`;
             if (this.joinHold !== null && this.joins.length > 1) await this.joinHold;
-            const out = new FrameWriter().begin().u64(0n).uuid(epoch).string(member).finish(0, opcode);
-            return { status: ResponseStatus.DATA, cursor: new Cursor(out.subarray(HEADER_SIZE)) };
-        }
-        if (opcode === StreamOpcode.S_LEAVE) {
-            cursor.readString();
-            cursor.readString();
-            const consumer = cursor.readString();
-            const epoch = cursor.readUUID();
-            this.leaves.push({ consumer, epoch });
+            return {
+                ackFloor: 0n,
+                epoch: new Uint8Array(Buffer.from(epoch.replace(/-/g, ''), 'hex')),
+                consumerId: member,
+            };
+        },
+        leaveGroup: async (req: { identity?: { consumerId: string; epoch: Uint8Array } }) => {
+            this.order.push('leaveGroup');
+            const identity = req.identity!;
+            this.leaves.push({
+                consumer: identity.consumerId,
+                epoch: Buffer.from(identity.epoch).toString('hex'),
+            });
             const pending = this.pendingFetch;
             if (pending) {
                 this.pendingFetch = null;
                 pending.reject(new NotMemberError('member left'));
             }
-            return { status: ResponseStatus.OK, cursor: new Cursor(Buffer.alloc(0)) };
-        }
-        if (opcode === StreamOpcode.S_FETCH) {
-            cursor.readString();
-            cursor.readString();
-            cursor.readString();
-            cursor.readUUID();
+            return {};
+        },
+        fetch: async (req: {
+            limits?: { maxMessages: number; maxKeyMessages: number; maxKeyBatches: number; maxBytes: number };
+            waitMs: number;
+        }) => {
+            this.order.push('fetch');
             this.fetches.push({
-                maxMessages: cursor.readU32(),
-                maxKeyMessages: cursor.readU32(),
-                maxKeyBatches: cursor.readU32(),
-                maxBytes: cursor.readU32(),
-                waitMs: cursor.readU32(),
+                maxMessages: req.limits!.maxMessages,
+                maxKeyMessages: req.limits!.maxKeyMessages,
+                maxKeyBatches: req.limits!.maxKeyBatches,
+                maxBytes: req.limits!.maxBytes,
+                waitMs: req.waitMs,
             });
             const next = this.fetchQueue.length > 0
                 ? this.fetchQueue.shift()!
                 : this.fetchHandler ? await this.fetchHandler() : null;
             if (next instanceof Error) throw next;
-            if (next !== null) {
-                return { status: ResponseStatus.DATA, cursor: new Cursor(next) };
-            }
+            if (next !== null) return next;
             return new Promise((resolve, reject) => {
                 this.pendingFetch = { resolve, reject };
             });
-        }
-        if (opcode === StreamOpcode.S_UPDATE_BATCHES) {
-            cursor.readString();
-            cursor.readString();
-            const consumer = cursor.readString();
-            const epoch = cursor.readUUID();
-            const count = cursor.readU32();
-            const items: { receipt: string; completed: number; flags: number }[] = [];
-            for (let i = 0; i < count; i++) {
-                items.push({
-                    receipt: cursor.readUUID(),
-                    completed: cursor.readU32(),
-                    flags: cursor.readU8(),
-                });
-            }
-            this.updates.push({ consumer, epoch, items });
-            const payload = this.updateHandler
-                ? await this.updateHandler(items)
-                : new FrameWriter().begin().u32(0).finish(0, 0).subarray(HEADER_SIZE);
-            return { status: ResponseStatus.DATA, cursor: new Cursor(payload) };
-        }
-        throw new Error(`unexpected opcode ${opcode}`);
+        },
+        updateBatches: async (req: {
+            identity?: { consumerId: string; epoch: Uint8Array };
+            updates: { receipt: Uint8Array; completed: number; disposition: number }[];
+        }) => {
+            this.order.push('updateBatches');
+            const identity = req.identity!;
+            const items = req.updates.map(u => ({
+                receipt: Buffer.from(u.receipt).toString('hex'),
+                completed: u.completed,
+                flags: u.disposition,
+            }));
+            this.updates.push({
+                consumer: identity.consumerId,
+                epoch: Buffer.from(identity.epoch).toString('hex'),
+                items,
+            });
+            const failures = this.updateHandler ? await this.updateHandler(items) : [];
+            const response: UpdateBatchesResponse = {
+                failures: failures.map(f => ({
+                    receipt: new Uint8Array(Buffer.from(f.receipt.replace(/-/g, ''), 'hex')),
+                    code: f.code === ErrorCode.FENCED
+                        ? UpdateFailureCode.FENCED
+                        : UpdateFailureCode.UNSPECIFIED,
+                })),
+            };
+            return response;
+        },
+    } };
+
+    async invoke<T>(call: (options: unknown) => Promise<T>): Promise<T> {
+        if (!this.isConnected) throw new NotConnectedError();
+        return call({});
     }
 }
 
@@ -1476,25 +1437,24 @@ describe('stream continuous executor (mock)', () => {
     const RECEIPT_C = 'c'.repeat(32);
     const RECEIPT_D = 'd'.repeat(32);
     const EPOCH_2 = '2'.repeat(32);
-    const PAYLOAD = Buffer.concat([Buffer.from([DataType.STRING]), Buffer.from('x', 'utf8')]);
+    const PAYLOAD = encodeData('x');
 
     function page(
         batches: { key?: Buffer; seqs: number[]; receipt: string }[],
         leaseMs = 30000,
-    ): Buffer {
-        const w = new FrameWriter().begin();
-        w.u64(leaseMs).u32(batches.length);
-        for (const b of batches) {
-            w.uuid(b.receipt);
-            const k = b.key ?? Buffer.alloc(0);
-            w.u16(k.length);
-            if (k.length > 0) w.bytes(k);
-            w.u32(b.seqs.length);
-            for (const seq of b.seqs) {
-                w.u64(BigInt(seq)).u64(0).u32(PAYLOAD.length).bytes(PAYLOAD);
-            }
-        }
-        return w.finish(0, 0).subarray(HEADER_SIZE);
+    ): FetchResponse {
+        return {
+            leaseMs: BigInt(leaseMs),
+            batches: batches.map((b): FetchBatch => ({
+                receipt: new Uint8Array(Buffer.from(b.receipt.replace(/-/g, ''), 'hex')),
+                key: b.key ? new Uint8Array(b.key) : new Uint8Array(0),
+                messages: b.seqs.map(seq => ({
+                    seq: BigInt(seq),
+                    timestampMs: 0n,
+                    payload: PAYLOAD,
+                })),
+            })),
+        };
     }
 
     function group(conn: FakeStreamConnection) {
@@ -1514,14 +1474,14 @@ describe('stream continuous executor (mock)', () => {
         await waitFor(() => {
             const renewals = fake.updates.filter(u =>
                 u.epoch === fake.epoch &&
-                u.items.some(i => i.receipt === RECEIPT_A && i.completed === 0 && i.flags === 0));
+                u.items.some(i => i.receipt === RECEIPT_A && i.completed === 0 && i.flags === BatchDisposition.CHECKPOINT));
             expect(renewals.length).toBeGreaterThanOrEqual(2);
         }, { timeout: 3000 });
 
         release();
         await waitFor(() => {
             expect(fake.updates.some(u =>
-                u.items.some(i => i.receipt === RECEIPT_A && i.completed === 1 && i.flags === 0)
+                u.items.some(i => i.receipt === RECEIPT_A && i.completed === 1 && i.flags === BatchDisposition.CHECKPOINT)
             )).toBe(true);
         });
         await sub.stop();
@@ -1541,9 +1501,7 @@ describe('stream continuous executor (mock)', () => {
                 if (i.receipt === RECEIPT_A && !fencedA) { fencedA = true; return true; }
                 return false;
             });
-            const w = new FrameWriter().begin().u32(failures.length);
-            for (const f of failures) w.uuid(f.receipt).u8(ErrorCode.FENCED);
-            return w.finish(0, 0).subarray(HEADER_SIZE);
+            return failures.map((f) => ({ receipt: f.receipt, code: ErrorCode.FENCED }));
         };
 
         const gotA: number[] = [];
@@ -1650,14 +1608,14 @@ describe('stream continuous executor (mock)', () => {
         await stopping;
         expect(Date.now() - started).toBeLessThan(5000);
 
-        const lastUpdate = fake.order.lastIndexOf(StreamOpcode.S_UPDATE_BATCHES);
-        const leaveIdx = fake.order.indexOf(StreamOpcode.S_LEAVE);
+        const lastUpdate = fake.order.lastIndexOf('updateBatches');
+        const leaveIdx = fake.order.indexOf('leaveGroup');
         expect(lastUpdate).toBeGreaterThan(-1);
         expect(lastUpdate).toBeLessThan(leaveIdx);
         expect(fake.leaves.length).toBe(1);
         expect(fake.updates.some(u => u.items.some(i =>
             i.receipt === RECEIPT_A && i.completed === 1
-            && (i.flags & FLAG_STREAM_S_UPDATE_BATCH_RELEASE) !== 0))).toBe(true);
+            && i.flags === BatchDisposition.RELEASE))).toBe(true);
         expect(got).toEqual([1]);
     });
 
@@ -1752,9 +1710,7 @@ describe('stream continuous executor (mock)', () => {
         const fake = new FakeStreamConnection();
         fake.fetchQueue.push(page([{ key: Buffer.from('a'), seqs: [1], receipt: RECEIPT_A }]));
         fake.updateHandler = items => {
-            const w = new FrameWriter().begin().u32(items.length);
-            for (const f of items) w.uuid(f.receipt).u8(ErrorCode.INVALID_ARGUMENT);
-            return w.finish(0, 0).subarray(HEADER_SIZE);
+            return items.map((f) => ({ receipt: f.receipt, code: ErrorCode.INVALID_ARGUMENT }));
         };
 
         const sub = await group(fake).subscribe(async () => { }, { callbackTimeoutMs: 5000 });
@@ -1798,7 +1754,7 @@ describe('stream continuous executor (mock)', () => {
             await waitFor(() => {
                 expect(fake.updates.some(u => u.items.some(i =>
                     i.receipt === RECEIPT_A && i.completed === 0
-                    && (i.flags & FLAG_STREAM_S_UPDATE_BATCH_RETRY) !== 0))).toBe(true);
+                    && i.flags === BatchDisposition.RETRY))).toBe(true);
             }, { timeout: 3000 });
             releaseA();
             await new Promise(r => setTimeout(r, 80));
@@ -1819,17 +1775,15 @@ describe('stream continuous executor (mock)', () => {
         ], 60));
         let first = true;
         let releaseUpdates!: () => void;
-        const updateGate = new Promise<Buffer>(r => {
-            releaseUpdates = () => r(new FrameWriter().begin().u32(0).finish(0, 0).subarray(HEADER_SIZE));
+        const updateGate = new Promise<{ receipt: string; code: ErrorCode }[]>(r => {
+            releaseUpdates = () => r([]);
         });
         fake.updateHandler = items => {
             if (first) {
                 first = false;
                 return updateGate;
             }
-            const w = new FrameWriter().begin().u32(items.length);
-            for (const _f of items) w.uuid(items[0].receipt).u8(ErrorCode.FENCED);
-            return w.finish(0, 0).subarray(HEADER_SIZE);
+            return items.map((_f) => ({ receipt: items[0].receipt, code: ErrorCode.FENCED }));
         };
 
         const releases: (() => void)[] = [];
@@ -1893,9 +1847,7 @@ describe('stream continuous executor (mock)', () => {
                 if (i.receipt === RECEIPT_A && !fencedA) { fencedA = true; return true; }
                 return false;
             });
-            const w = new FrameWriter().begin().u32(failures.length);
-            for (const f of failures) w.uuid(f.receipt).u8(ErrorCode.FENCED);
-            return w.finish(0, 0).subarray(HEADER_SIZE);
+            return failures.map((f) => ({ receipt: f.receipt, code: ErrorCode.FENCED }));
         };
 
         const got: number[] = [];
@@ -1978,12 +1930,12 @@ describe('stream continuous executor (mock)', () => {
         fake.updateHandler = async items => {
             if (first) {
                 first = false;
-                expect(items).toEqual([{ receipt: RECEIPT_A, completed: 1, flags: 0 }]);
+                expect(items).toEqual([{ receipt: RECEIPT_A, completed: 1, flags: BatchDisposition.CHECKPOINT }]);
                 expect(fake.fetches.length).toBe(2);
                 releaseFetch();
                 await replyGate;
             }
-            return new FrameWriter().begin().u32(0).finish(0, 0).subarray(HEADER_SIZE);
+            return [];
         };
         const got: number[] = [];
         const sub = await group(fake).subscribe((_d: any, meta: any) => {
@@ -2194,7 +2146,7 @@ describe('stream continuous executor (mock)', () => {
             expect(gotA).toEqual([1]);
             expect(fake.updates.some(u => u.items.some(i =>
                 i.receipt === RECEIPT_B && i.completed === 0
-                && (i.flags & FLAG_STREAM_S_UPDATE_BATCH_RELEASE) !== 0
+                && i.flags === BatchDisposition.RELEASE
             ))).toBe(true);
         } finally {
             releaseA();

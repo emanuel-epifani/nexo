@@ -193,10 +193,10 @@ async function main() {
   run("cd sdk/ts && npx tsc --noEmit");
 
   console.log("  • Python type check");
-  run("cd sdk/py && mypy src/nexo");
+  run("cd sdk/py && mypy nexo");
 
-  console.log("  • Protocol constants in sync with protocol.json");
-  run("node scripts/generate-protocol.js --check");
+  console.log("  • Wire codecs up to date");
+  run("node scripts/gen-wire.mjs --check");
 
   console.log("  • Docs build");
   run("cd docs && npm run build");
@@ -229,10 +229,11 @@ async function main() {
     "sdk/ts/package-lock.json",
     "sdk/py/uv.lock",
     "protocol.json",
-    "scripts/generate-protocol.js",
-    "src/protocol/generated.rs",
-    "sdk/ts/src/protocol/generated.ts",
-    "sdk/py/src/nexo/protocol/generated.py",
+    "scripts/gen-wire.mjs",
+    "src/gen/",
+    "sdk/ts/src/gen/",
+    "sdk/py/nexo/gen/",
+    "sdk/codec-fixtures.json",
   ].filter((p) => fs.existsSync(path.join(ROOT_DIR, p)));
   run(`git add ${filesToStage.join(" ")}`);
 

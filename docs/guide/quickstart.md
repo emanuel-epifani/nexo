@@ -13,7 +13,7 @@ docker run -d -p 7654:7654 emanuelepifani/nexo
 
 This exposes:
 
-- **Port 7654 (TCP):** Client TCP socket for SDK connections.
+- **Port 7654:** Client gRPC port for SDK connections.
 
 
 ## 2. Install the SDK

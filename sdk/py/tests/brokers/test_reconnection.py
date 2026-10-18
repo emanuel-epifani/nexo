@@ -11,8 +11,7 @@ from tests.utils.wait_for import wait_for
 
 async def _destroy_and_reconnect(client: NexoClient) -> None:
     conn = client._conn
-    if conn._writer is not None:
-        conn._writer.close()
+    conn.drop_connection()
     await wait_for(lambda: not conn.is_connected)
     await wait_for(lambda: conn.is_connected, timeout=5.0)
 
@@ -92,8 +91,7 @@ class TestReconnection:
             if first_delivery:
                 first_delivery = False
                 conn = nexo._conn
-                if conn._writer is not None:
-                    conn._writer.close()
+                conn.drop_connection()
                 raise Exception("crash before ack")
 
         await q.subscribe(cb)
@@ -109,8 +107,7 @@ class TestReconnection:
         q = await nexo.queue.get(q_name)
 
         conn = nexo._conn
-        if conn._writer is not None:
-            conn._writer.close()
+        conn.drop_connection()
         await wait_for(lambda: not conn.is_connected)
 
         with pytest.raises(Exception):
@@ -147,8 +144,7 @@ class TestReconnection:
         sub = await q.subscribe(lambda msg: received.append(msg))
 
         conn = nexo._conn
-        if conn._writer is not None:
-            conn._writer.close()
+        conn.drop_connection()
         await wait_for(lambda: not conn.is_connected)
 
         await sub.stop()
@@ -197,8 +193,7 @@ class TestReconnection:
             if first_delivery:
                 first_delivery = False
                 conn = nexo._conn
-                if conn._writer is not None:
-                    conn._writer.close()
+                conn.drop_connection()
                 raise Exception("crash before ack")
 
         await stream.group(group).subscribe(cb)

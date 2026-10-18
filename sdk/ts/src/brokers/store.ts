@@ -1,86 +1,52 @@
-import { NexoConnection } from '../transport/tcp/connection';
-import { FLAG_STORE_MAP_SET_HAS_TTL, ResponseStatus, StoreOpcode } from '../protocol/generated';
-
-const StoreCommands = {
-  mapSet: (conn: NexoConnection, key: string, value: any, options: MapSetOptions) => {
-    const hasTtl = options?.ttl !== undefined;
-    const flags = hasTtl ? FLAG_STORE_MAP_SET_HAS_TTL : 0x00;
-    return conn.send(StoreOpcode.MAP_SET, w => {
-      w.string(key).u8(flags);
-      if (hasTtl) w.u64(options!.ttl!);
-      w.any(value);
-    });
-  },
-
-  mapGet: async (conn: NexoConnection, key: string) => {
-    const res = await conn.send(StoreOpcode.MAP_GET, w => w.string(key));
-    if (res.status === ResponseStatus.NULL) return null;
-    return res.cursor.decodeAny();
-  },
-
-  mapDel: (conn: NexoConnection, key: string) =>
-    conn.send(StoreOpcode.MAP_DEL, w => w.string(key)),
-
-  mapIncr: async (conn: NexoConnection, key: string, delta: number) => {
-    const res = await conn.send(StoreOpcode.MAP_INCR, w => w.string(key).i64(delta));
-    if (res.status === ResponseStatus.DATA) {
-      return res.cursor.decodeAny() as number;
-    }
-    throw new Error(res.cursor.readString());
-  },
-
-  mapClearAll: async (conn: NexoConnection) => {
-    const res = await conn.send(StoreOpcode.MAP_CLEAR_ALL, () => { });
-    if (res.status === ResponseStatus.DATA) {
-      return res.cursor.decodeAny() as number;
-    }
-    throw new Error(res.cursor.readString());
-  },
-
-  mapClearPrefix: async (conn: NexoConnection, prefix: string) => {
-    const res = await conn.send(StoreOpcode.MAP_CLEAR_PREFIX, w => w.string(prefix));
-    if (res.status === ResponseStatus.DATA) {
-      return res.cursor.decodeAny() as number;
-    }
-    throw new Error(res.cursor.readString());
-  },
-};
+import { NexoSession } from '../session';
+import { decodeData, encodeData } from '../data';
 
 export interface MapSetOptions {
   ttl?: number;
 }
 
 export class NexoMap {
-  constructor(private conn: NexoConnection) { }
+  constructor(private session: NexoSession) { }
 
   async set(key: string, value: any, options: MapSetOptions = {}): Promise<void> {
-    await StoreCommands.mapSet(this.conn, key, value, options);
+    await this.session.invoke(o => this.session.clients.store.mapSet({
+      key,
+      value: encodeData(value),
+      ttlSeconds: options.ttl !== undefined ? BigInt(options.ttl) : undefined,
+    }, o));
   }
 
   async get<T = any>(key: string): Promise<T | null> {
-    return StoreCommands.mapGet(this.conn, key);
+    const res = await this.session.invoke(o => this.session.clients.store.mapGet({ key }, o));
+    return res.value === undefined ? null : decodeData(res.value) as T;
   }
 
   async delete(key: string): Promise<void> {
-    await StoreCommands.mapDel(this.conn, key);
+    await this.session.invoke(o => this.session.clients.store.mapDelete({ key }, o));
   }
 
   async incr(key: string, delta: number = 1): Promise<number> {
-    return StoreCommands.mapIncr(this.conn, key, delta);
+    const res = await this.session.invoke(o => this.session.clients.store.mapIncrement({
+      key,
+      delta: BigInt(delta),
+    }, o));
+    return Number(res.value);
   }
 
   async clearAll(): Promise<number> {
-    return StoreCommands.mapClearAll(this.conn);
+    const res = await this.session.invoke(o => this.session.clients.store.mapClearAll({}, o));
+    return Number(res.deleted);
   }
 
   async clearWithPrefix(prefix: string): Promise<number> {
-    return StoreCommands.mapClearPrefix(this.conn, prefix);
+    const res = await this.session.invoke(o => this.session.clients.store.mapClearPrefix({ prefix }, o));
+    return Number(res.deleted);
   }
 }
 
 export class NexoStore {
   public readonly map: NexoMap;
-  constructor(conn: NexoConnection) {
-    this.map = new NexoMap(conn);
+  constructor(session: NexoSession) {
+    this.map = new NexoMap(session);
   }
 }

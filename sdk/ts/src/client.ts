@@ -1,6 +1,6 @@
 import { Logger, LogHandler } from './utils/logger';
 import { DEFAULT_CONFIG, DEFAULT_HOST, DEFAULT_PORT } from './config';
-import { NexoConnection } from './transport/tcp/connection';
+import { NexoSession } from './session';
 import { NexoStore } from './brokers/store';
 import { NexoQueueFacade } from './brokers/queue';
 import { NexoPubSub } from './brokers/pubsub';
@@ -14,7 +14,7 @@ export interface NexoOptions {
 }
 
 export class NexoClient {
-  private conn: NexoConnection;
+  private conn: NexoSession;
   private logger: Logger;
 
   public readonly store: NexoStore;
@@ -29,7 +29,7 @@ export class NexoClient {
       level: options.logLevel ?? DEFAULT_CONFIG.logger.level
     });
 
-    this.conn = new NexoConnection({
+    this.conn = new NexoSession({
       host: options.host ?? DEFAULT_HOST,
       port: options.port ?? DEFAULT_PORT,
       ...DEFAULT_CONFIG.connection,

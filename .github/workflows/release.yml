@@ -21,15 +21,12 @@ env:
 
 jobs:
   validate:
-    name: Validate protocol codegen
+    name: Validate wire codegen
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Check generated protocol constants
-        run: node scripts/generate-protocol.js --check
+      - name: Check generated wire codecs
+        run: node scripts/gen-wire.mjs --check
 
   # ─────────────────────────────────
   # 1. SERVER — Docker Multi-Arch (Native Builds)

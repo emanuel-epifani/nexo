@@ -1,4 +1,39 @@
-import { ErrorCode } from './protocol/generated';
+import { Cursor, decodeErrorDetail as decodeErrorDetailWire, NexoErrorCode } from './gen/wire_codec';
+
+/**
+ * Stable SDK error codes — kept identical to the former wire protocol values
+ * so `error.code` checks keep working. NO_SESSION is new: session-scoped RPCs
+ * fail with it when the Session stream is not open.
+ */
+export enum ErrorCode {
+  INTERNAL = 0x00,
+  INVALID_ARGUMENT = 0x01,
+  RESOURCE_NOT_FOUND = 0x02,
+  RESOURCE_CONFIG_CONFLICT = 0x03,
+  NOT_AUTHORIZED = 0x04,
+  FENCED = 0x05,
+  NOT_MEMBER = 0x06,
+  SLOW_CONSUMER = 0x07,
+  STORAGE_ERROR = 0x08,
+  PROTOCOL_ERROR = 0x09,
+  NO_SESSION = 0x0a,
+}
+
+export function nexoCodeToErrorCode(code: NexoErrorCode): ErrorCode {
+  switch (code) {
+    case NexoErrorCode.INTERNAL: return ErrorCode.INTERNAL;
+    case NexoErrorCode.INVALID_ARGUMENT: return ErrorCode.INVALID_ARGUMENT;
+    case NexoErrorCode.RESOURCE_NOT_FOUND: return ErrorCode.RESOURCE_NOT_FOUND;
+    case NexoErrorCode.RESOURCE_CONFIG_CONFLICT: return ErrorCode.RESOURCE_CONFIG_CONFLICT;
+    case NexoErrorCode.NOT_AUTHORIZED: return ErrorCode.NOT_AUTHORIZED;
+    case NexoErrorCode.FENCED: return ErrorCode.FENCED;
+    case NexoErrorCode.NOT_MEMBER: return ErrorCode.NOT_MEMBER;
+    case NexoErrorCode.SLOW_CONSUMER: return ErrorCode.SLOW_CONSUMER;
+    case NexoErrorCode.STORAGE_ERROR: return ErrorCode.STORAGE_ERROR;
+    case NexoErrorCode.NO_SESSION: return ErrorCode.NO_SESSION;
+    default: return ErrorCode.PROTOCOL_ERROR;
+  }
+}
 
 export interface ConfigurationDifference {
   path: string;
@@ -122,29 +157,17 @@ export function errorFromCode(code: number, message: string, details?: unknown):
   }
 }
 
-export function decodeErrorPayload(payload: Buffer): NexoError {
-  if (payload.length < 5) {
-    return new ProtocolError('Malformed error response payload');
-  }
-
-  const code = payload.readUInt8(0);
-  const messageLength = payload.readUInt32BE(1);
-  const messageEnd = 5 + messageLength;
-  if (messageEnd > payload.length) {
-    return new ProtocolError('Malformed error response message length');
-  }
-
-  const message = payload.toString('utf8', 5, messageEnd);
-  if (messageEnd === payload.length) {
-    return errorFromCode(code, message);
-  }
-
-  try {
-    const details = JSON.parse(payload.toString('utf8', messageEnd));
-    return errorFromCode(code, message, details);
-  } catch {
-    return new ProtocolError('Malformed error response details', { code, message });
-  }
+/**
+ * Translate a failed RPC's ErrorDetail into the SDK's public error
+ * hierarchy: the code selects the error class, `message` the text, and
+ * `details` (JSON) carries error-specific context.
+ */
+export function decodeErrorDetail(c: Cursor): Error {
+  const detail = decodeErrorDetailWire(c);
+  const details = detail.details.length > 0
+    ? JSON.parse(Buffer.from(detail.details).toString('utf8'))
+    : undefined;
+  return errorFromCode(nexoCodeToErrorCode(detail.code), detail.message, details);
 }
 
 export class ConnectionClosedError extends NexoError {

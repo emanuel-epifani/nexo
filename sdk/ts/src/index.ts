@@ -65,4 +65,4 @@ export {
    SlowConsumerError,
    StorageError,
 } from './errors';
-export { ErrorCode } from './protocol/generated';
+export { ErrorCode } from './errors';

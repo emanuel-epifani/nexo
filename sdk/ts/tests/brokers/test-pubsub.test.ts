@@ -3,11 +3,10 @@ import { nexo } from '../nexo';
 import { NexoClient } from '../../src/client';
 import { NexoPubSub } from '../../src/brokers/pubsub';
 import { Subscription } from '../../src/subscription';
-import { PubSubOpcode } from '../../src/protocol/generated';
+import { EventEmitter } from 'events';
 import { SlowConsumerError } from '../../src/errors';
 import { waitFor } from '../utils/wait-for';
 import { randomUUID } from 'crypto';
-import { EventEmitter } from 'events';
 
 describe('PUBSUB', () => {
     it('should handle Exact Matches and ignore noise', async () => {
@@ -452,7 +451,7 @@ describe('PUBSUB', () => {
         await waitFor(() => expect(slowReceived.length).toBe(1));
 
         // Simulate server-initiated disconnect (as would happen for slow consumer)
-        (slowClient as any).conn.socket.destroy();
+        (slowClient as any).conn.dropConnection();
         await waitFor(() => expect((slowClient as any).conn.isConnected).toBe(false), { timeout: 3000 });
 
         // Fast subscriber should still receive messages
@@ -552,7 +551,7 @@ describe('PUBSUB', () => {
                 .topic(`review-stop-disconnected-${randomUUID()}`)
                 .subscribe(() => undefined);
             const connection = (client as any).conn;
-            connection.socket.destroy();
+            connection.dropConnection();
             await waitFor(() => expect(connection.isConnected).toBe(false));
             let stopError: unknown;
             try {
@@ -569,14 +568,23 @@ describe('PUBSUB', () => {
             class FakeConnection extends EventEmitter {
                 onPush?: (topic: string, data: unknown) => void;
                 isConnected = true;
+                sessionId = 'test-session';
                 serverSubscribed = false;
+                clients = {
+                    pubsub: {
+                        subscribe: async (): Promise<unknown> => {
+                            this.serverSubscribed = true;
+                            throw new Error('timeout after server applied SUB');
+                        },
+                        unsubscribe: async (): Promise<unknown> => {
+                            this.serverSubscribed = false;
+                            return {};
+                        },
+                    },
+                };
 
-                async send(opcode: number): Promise<void> {
-                    if (opcode === PubSubOpcode.SUB) {
-                        this.serverSubscribed = true;
-                        throw new Error('timeout after server applied SUB');
-                    }
-                    if (opcode === PubSubOpcode.UNSUB) this.serverSubscribed = false;
+                async invoke(fn: (options: unknown) => Promise<unknown>): Promise<unknown> {
+                    return fn({});
                 }
             }
             const connection = new FakeConnection();
@@ -591,11 +599,20 @@ describe('PUBSUB', () => {
             class FakeConnection extends EventEmitter {
                 onPush?: (topic: string, data: unknown) => void;
                 isConnected = true;
+                sessionId = 'test-session';
                 fail = false;
+                clients = {
+                    pubsub: {
+                        subscribe: async (): Promise<unknown> => {
+                            if (this.fail) throw new Error('transient restore failure');
+                            return {};
+                        },
+                        unsubscribe: async (): Promise<unknown> => ({}),
+                    },
+                };
 
-                async send(opcode: number): Promise<void> {
-                    if (this.fail && opcode === PubSubOpcode.SUB)
-                        throw new Error('transient restore failure');
+                async invoke(fn: (options: unknown) => Promise<unknown>): Promise<unknown> {
+                    return fn({});
                 }
             }
             const connection = new FakeConnection();
@@ -620,8 +637,17 @@ describe('PUBSUB', () => {
             class FakeConnection extends EventEmitter {
                 onPush?: (topic: string, data: unknown) => void;
                 isConnected = true;
+                sessionId = 'test-session';
+                clients = {
+                    pubsub: {
+                        subscribe: async (): Promise<unknown> => ({}),
+                        unsubscribe: async (): Promise<unknown> => ({}),
+                    },
+                };
 
-                async send(_opcode: number): Promise<void> { }
+                async invoke(fn: (options: unknown) => Promise<unknown>): Promise<unknown> {
+                    return fn({});
+                }
             }
             const connection = new FakeConnection();
             const broker = new NexoPubSub(connection as any, { info() { }, error() { }, warn() { } } as any);

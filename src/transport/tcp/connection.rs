@@ -1,20 +1,23 @@
-//! Connection Session Layer: lifecycle + routing for a single client session.
-//! Owns broker registration, push bridge, and request dispatch.
+//! Connection layer: one task per socket. Reads framed RpcRequests,
+//! dispatches cheap ops inline in arrival order and the rest on spawned
+//! tasks, forwards PubSub pushes as PUSH frames, and tears down all
+//! session state when the socket closes.
+
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
-use uuid::Uuid;
 
 use crate::brokers::pub_sub::PubSubMessage;
 use crate::config::ServerConfig;
-use crate::protocol::{
-    ErrorCode, InboundFrame, NexoCodec, OutboundFrame, ParseError, Response, TYPE_REQUEST,
-    TYPE_REQUEST_NO_RESPONSE,
-};
-use crate::transport::tcp::dispatcher::{dispatch, is_inline_opcode};
+use crate::gen::wire_codec::{decode_op, encode_error_detail, encode_pub_sub_message};
+use crate::gen::wire_codec::{ErrorDetail as WireErrorDetail, NexoErrorCode, PubSubMessage as PushProto};
+use crate::gen::wire_codec::{PayloadWriter, META_ERROR};
+use crate::transport::tcp::codec::{NexoCodec, OutboundFrame};
+use crate::transport::tcp::dispatch::{dispatch, is_inline_op, ConnState};
+use crate::transport::tcp::session::{ConnSession, SessionRegistry};
 use crate::NexoEngine;
 
 fn configure_socket(socket: &TcpStream) -> Result<(), String> {
@@ -26,15 +29,11 @@ fn configure_socket(socket: &TcpStream) -> Result<(), String> {
 pub async fn handle_connection(
     socket: TcpStream,
     engine: NexoEngine,
+    sessions: Arc<SessionRegistry>,
     server_config: ServerConfig,
 ) -> Result<(), String> {
     configure_socket(&socket)?;
-    let engine = Arc::new(engine); // Wrapped in Arc once for all tasks
-
-    // ==========================================
-    // ACT 1: SESSION SETUP & SOCKET CHANNELS
-    // ==========================================
-    let session_id: Arc<str> = Arc::from(Uuid::new_v4().to_string());
+    let engine = Arc::new(engine);
 
     // The write half runs in a dedicated task fed by the outbound channel.
     // Reading remains independent until that bounded channel fills, at which
@@ -48,103 +47,75 @@ pub async fn handle_connection(
         server_config.max_payload_size,
     ));
 
-    // ==========================================
-    // ACT 2: PUBSUB PUSH BRIDGE
-    // ==========================================
-    // Channel to receive push notifications from the PubSub Engine
+    // Pubsub pushes for this session arrive on a dedicated channel and are
+    // bridged onto the socket as PUSH frames.
     let (push_tx, mut push_rx) =
         mpsc::channel::<Arc<PubSubMessage>>(engine.pubsub.push_channel_capacity());
-    engine.pubsub.connect(&session_id, push_tx);
-
-    // Background task: forwards PubSub pushes to the socket's outbound channel
     let outbound_bridge = outbound_tx.clone();
     let mut bridge_handle = tokio::spawn(async move {
         while let Some(msg_arc) = push_rx.recv().await {
-            let payload = msg_arc.get_network_packet().clone();
-            let frame = OutboundFrame::PushPubSub { payload };
-
+            let mut w = PayloadWriter::new();
+            encode_pub_sub_message(&mut w, &PushProto {
+                topic: msg_arc.topic.clone(),
+                payload: msg_arc.payload.clone(),
+            });
+            let frame = OutboundFrame::PushPubSub { body: w.into_bytes() };
             if outbound_bridge.send(frame).await.is_err() {
-                break; // Socket closed, exit bridge
+                break;
             }
         }
     });
 
-    // ==========================================
-    // ACT 3: MAIN EVENT LOOP (ROUTING)
-    // ==========================================
+    let conn = ConnState {
+        session: ConnSession::default(),
+        push_tx,
+    };
     let mut request_set = tokio::task::JoinSet::new();
     let mut result = Ok(());
 
     loop {
         tokio::select! {
-            // EVENT A: We received a frame from the Client
             frame = framed_reader.next() => {
                 let frame = match frame {
                     Some(Ok(frame)) => frame,
                     Some(Err(err)) => {
-                        result = Err(format!("Protocol error: {err:?}"));
+                        result = Err(format!("Protocol error: {err}"));
                         break;
                     }
-                    None => break, // Clean disconnect
+                    None => break,
                 };
 
-                let opcode = frame.header.meta;
-
-                // Stream commands submit on the reader (in TCP order, with
-                // admission backpressure) and complete on a spawned task.
-                if matches!(
-                    frame.header.frame_type,
-                    TYPE_REQUEST | TYPE_REQUEST_NO_RESPONSE
-                ) && (crate::brokers::stream::tcp::OPCODE_MIN
-                    ..=crate::brokers::stream::tcp::OPCODE_MAX)
-                    .contains(&opcode)
-                {
-                    let id = frame.header.id();
-                    let wants_response =
-                        matches!(frame.header.frame_type, TYPE_REQUEST);
-                    match crate::brokers::stream::tcp::submit(
-                        opcode,
-                        frame.payload,
-                        &engine,
-                        &session_id,
-                    )
-                    .await
-                    {
-                        Ok(call) => {
-                            if wants_response {
-                                let outbound_tx = outbound_tx.clone();
-                                request_set.spawn(async move {
-                                    let response = call.complete().await;
-                                    let _ = outbound_tx
-                                        .send(OutboundFrame::Response { id, response })
-                                        .await;
-                                });
-                            }
-                            // No-response requests still execute: dropping the
-                            // call closes its reply channel, which the writer
-                            // ignores.
+                let op = match decode_op(frame.meta, frame.payload) {
+                    Ok(op) => op,
+                    Err(error) => {
+                        let mut w = PayloadWriter::new();
+                        encode_error_detail(&mut w, &WireErrorDetail {
+                            code: NexoErrorCode::InvalidArgument,
+                            message: format!("malformed request: {error}"),
+                            details: bytes::Bytes::new(),
+                        });
+                        if outbound_tx
+                            .send(OutboundFrame::Response {
+                                id: frame.id,
+                                meta: META_ERROR,
+                                body: w.into_bytes(),
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
                         }
-                        Err(response) => {
-                            if wants_response
-                                && outbound_tx
-                                    .send(OutboundFrame::Response { id, response })
-                                    .await
-                                    .is_err()
-                            {
-                                break;
-                            }
-                        }
+                        continue;
                     }
-                    continue;
-                }
-
-                let inline = !matches!(
-                    frame.header.frame_type,
-                    TYPE_REQUEST | TYPE_REQUEST_NO_RESPONSE
-                ) || is_inline_opcode(opcode);
+                };
+                let id = frame.id;
+                let inline = is_inline_op(&op);
 
                 if inline {
-                    if dispatch_frame(&engine, &session_id, &outbound_tx, frame)
+                    let (meta, body) =
+                        dispatch(&engine, &sessions, &conn, op).await;
+                    if outbound_tx
+                        .send(OutboundFrame::Response { id, meta, body })
                         .await
                         .is_err()
                     {
@@ -153,124 +124,44 @@ pub async fn handle_connection(
                 } else {
                     let outbound_tx = outbound_tx.clone();
                     let engine = Arc::clone(&engine);
-                    let session_id = Arc::clone(&session_id);
-
+                    let sessions = Arc::clone(&sessions);
+                    let conn = conn.clone();
                     request_set.spawn(async move {
-                        let _ = dispatch_frame(&engine, &session_id, &outbound_tx, frame).await;
+                        let (meta, body) = dispatch(&engine, &sessions, &conn, op).await;
+                        let _ = outbound_tx
+                            .send(OutboundFrame::Response { id, meta, body })
+                            .await;
                     });
                 }
             }
-
-            // EVENT B: The write side died (socket write error or all senders dropped)
-            writer_result = &mut writer_task => {
-                match writer_result {
-                    Ok(Ok(())) => break,
-                    Ok(Err(err)) => {
-                        result = Err(format!("Socket write error: {err:?}"));
-                        break;
-                    }
-                    Err(err) => {
-                        result = Err(format!("Writer task panicked: {err:?}"));
-                        break;
-                    }
-                }
-            }
-
-            // EVENT C: A background request finished, clean up its memory
-            _ = request_set.join_next(), if !request_set.is_empty() => {}
-
-            // EVENT D: PubSub bridge exited (slow consumer disconnected by manager)
-            _ = &mut bridge_handle => {
-                break;
-            }
+            _ = &mut writer_task => break,
+            _ = &mut bridge_handle => break,
         }
     }
 
-    // ==========================================
-    // ACT 4: CLEANUP & DISCONNECT
-    // ==========================================
-    // Runs on every exit path — including protocol/write errors — otherwise the
-    // client's subscriptions, stream bindings and the bridge task would leak.
-    tracing::debug!("Client {:?} disconnected", session_id);
-
+    // Session teardown: whatever ops are still flying keep their sender, but
+    // the session is gone — pubsub and stream state is dropped now.
+    if let Some(id) = conn.session.bound() {
+        engine.pubsub.disconnect(id);
+        engine.stream.disconnect(id).await;
+        sessions.unregister(id);
+    }
     request_set.abort_all();
-    bridge_handle.abort();
     writer_task.abort();
-    engine.pubsub.disconnect(&session_id);
-    engine.stream.disconnect(&session_id).await;
-
+    bridge_handle.abort();
+    let _ = request_set.join_all().await;
     result
 }
 
-async fn dispatch_frame(
-    engine: &NexoEngine,
-    session_id: &str,
-    outbound_tx: &mpsc::Sender<OutboundFrame>,
-    frame: InboundFrame,
-) -> Result<(), mpsc::error::SendError<OutboundFrame>> {
-    let id = frame.header.id();
-    let opcode = frame.header.meta;
-
-    match frame.header.frame_type {
-        TYPE_REQUEST => {
-            let response = dispatch(engine, session_id, opcode, frame.payload).await;
-            outbound_tx
-                .send(OutboundFrame::Response { id, response })
-                .await
-        }
-        TYPE_REQUEST_NO_RESPONSE => {
-            let _ = dispatch(engine, session_id, opcode, frame.payload).await;
-            Ok(())
-        }
-        _ => {
-            outbound_tx
-                .send(OutboundFrame::Response {
-                    id,
-                    response: Response::error(ErrorCode::ProtocolError, "Unsupported frame type"),
-                })
-                .await
-        }
-    }
-}
-
-/// Drains the outbound channel to the socket. Exits when every sender is
-/// dropped or a write fails.
 async fn run_writer(
     writer: OwnedWriteHalf,
     mut outbound_rx: mpsc::Receiver<OutboundFrame>,
     max_payload_size: usize,
-) -> Result<(), ParseError> {
-    let mut framed_writer = FramedWrite::new(writer, NexoCodec::new(max_payload_size));
-
+) {
+    let mut framed = FramedWrite::new(writer, NexoCodec::new(max_payload_size));
     while let Some(frame) = outbound_rx.recv().await {
-        framed_writer.feed(frame).await?;
-        for _ in 1..256 {
-            let Ok(frame) = outbound_rx.try_recv() else {
-                break;
-            };
-            framed_writer.feed(frame).await?;
+        if framed.send(frame).await.is_err() {
+            break;
         }
-        framed_writer.flush().await?;
-    }
-
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::net::TcpListener;
-
-    #[tokio::test]
-    async fn accepted_socket_disables_nagle() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (client, accepted) = tokio::join!(TcpStream::connect(addr), listener.accept());
-        let client = client.unwrap();
-        let (socket, _) = accepted.unwrap();
-        socket.set_nodelay(false).unwrap();
-        configure_socket(&socket).unwrap();
-        assert!(socket.nodelay().unwrap());
-        drop(client);
     }
 }

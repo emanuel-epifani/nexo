@@ -1,638 +1,1122 @@
 [
   {
-    "id": "STORE_MAP_SET_JSON",
-    "broker": "store",
-    "opcode": 2,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "key": "foo",
-      "ttl": null,
-      "value": {
-        "data_type": "json",
-        "payload": "eyJ4IjoxfQ=="
-      }
+    "name": "FrameHeader",
+    "type": "FrameHeader",
+    "json": {
+      "version": "200",
+      "frame_type": "3",
+      "meta": "200",
+      "correlation_id": "4000000000",
+      "payload_len": "4000000000"
     },
-    "expected_bytes": "CgECAAAAAQAAABAAAAADZm9vAAJ7IngiOjF9"
+    "wire": "c803c8ee6b2800ee6b2800"
   },
   {
-    "id": "STORE_MAP_SET_STRING_TTL",
-    "broker": "store",
-    "opcode": 2,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "key": "foo",
-      "ttl": 60000,
-      "value": {
-        "data_type": "string",
-        "payload": "aGVsbG8="
-      }
+    "name": "ErrorDetail",
+    "type": "ErrorDetail",
+    "json": {
+      "code": "10",
+      "details": "00ff107f",
+      "message": "héllo ✓"
     },
-    "expected_bytes": "CgECAAAAAQAAABYAAAADZm9vAQAAAAAAAOpgAWhlbGxv"
+    "wire": "0a0000000400ff107f0000000a68c3a96c6c6f20e29c93"
   },
   {
-    "id": "STORE_MAP_GET",
-    "broker": "store",
-    "opcode": 3,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "key": "foo"
+    "name": "SessionHello",
+    "type": "SessionHello",
+    "json": {
+      "session_id": "héllo ✓"
     },
-    "expected_bytes": "CgEDAAAAAQAAAAcAAAADZm9v"
+    "wire": "0000000a68c3a96c6c6f20e29c93"
   },
   {
-    "id": "STORE_MAP_DEL",
-    "broker": "store",
-    "opcode": 4,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "key": "foo"
-    },
-    "expected_bytes": "CgEEAAAAAQAAAAcAAAADZm9v"
+    "name": "SessionReady",
+    "type": "SessionReady",
+    "json": {},
+    "wire": ""
   },
   {
-    "id": "PUBSUB_PUB_JSON",
-    "broker": "pubsub",
-    "opcode": 33,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/temp",
-      "retain": false,
-      "ttl": null,
-      "data": {
-        "data_type": "json",
-        "payload": "eyJ0IjoyNX0="
-      }
+    "name": "MapSetRequest",
+    "type": "MapSetRequest",
+    "json": {
+      "key": "héllo ✓",
+      "value": "00ff107f",
+      "ttl_seconds": "18446744073709551615"
     },
-    "expected_bytes": "CgEhAAAAAQAAABkAAAALc2Vuc29yL3RlbXAAAnsidCI6MjV9"
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f01ffffffffffffffff"
   },
   {
-    "id": "PUBSUB_PUB_STRING_RETAIN",
-    "broker": "pubsub",
-    "opcode": 33,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/temp",
-      "retain": true,
-      "ttl": null,
-      "data": {
-        "data_type": "string",
-        "payload": "b24="
-      }
+    "name": "MapSetRequest (sparse)",
+    "type": "MapSetRequest",
+    "json": {
+      "key": "héllo ✓",
+      "value": "00ff107f",
+      "ttl_seconds": null
     },
-    "expected_bytes": "CgEhAAAAAQAAABMAAAALc2Vuc29yL3RlbXABAW9u"
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f00"
   },
   {
-    "id": "PUBSUB_PUB_RAW_TTL",
-    "broker": "pubsub",
-    "opcode": 33,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/temp",
-      "retain": false,
-      "ttl": 30,
-      "data": {
-        "data_type": "raw",
-        "payload": "aGVsbG8="
-      }
-    },
-    "expected_bytes": "CgEhAAAAAQAAABoAAAALc2Vuc29yL3RlbXACAAAAHgBoZWxsbw=="
+    "name": "MapSetResponse",
+    "type": "MapSetResponse",
+    "json": {},
+    "wire": ""
   },
   {
-    "id": "PUBSUB_PUB_JSON_RETAIN_TTL",
-    "broker": "pubsub",
-    "opcode": 33,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/temp",
-      "retain": true,
-      "ttl": 60,
-      "data": {
-        "data_type": "json",
-        "payload": "bnVsbA=="
-      }
+    "name": "MapGetRequest",
+    "type": "MapGetRequest",
+    "json": {
+      "key": "héllo ✓"
     },
-    "expected_bytes": "CgEhAAAAAQAAABkAAAALc2Vuc29yL3RlbXADAAAAPAJudWxs"
+    "wire": "0000000a68c3a96c6c6f20e29c93"
   },
   {
-    "id": "PUBSUB_CLEAR",
-    "broker": "pubsub",
-    "opcode": 33,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/temp",
-      "retain": false,
-      "ttl": null,
-      "data": {
-        "data_type": "raw",
-        "payload": ""
-      }
+    "name": "MapGetResponse",
+    "type": "MapGetResponse",
+    "json": {
+      "value": "00ff107f"
     },
-    "expected_bytes": "CgEhAAAAAQAAABEAAAALc2Vuc29yL3RlbXAEAA=="
+    "wire": "010000000400ff107f"
   },
   {
-    "id": "PUBSUB_SUB",
-    "broker": "pubsub",
-    "opcode": 34,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/+"
+    "name": "MapGetResponse (sparse)",
+    "type": "MapGetResponse",
+    "json": {
+      "value": null
     },
-    "expected_bytes": "CgEiAAAAAQAAAAwAAAAIc2Vuc29yLys="
+    "wire": "00"
   },
   {
-    "id": "PUBSUB_UNSUB",
-    "broker": "pubsub",
-    "opcode": 35,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "topic": "sensor/+"
+    "name": "MapDeleteRequest",
+    "type": "MapDeleteRequest",
+    "json": {
+      "key": "héllo ✓"
     },
-    "expected_bytes": "CgEjAAAAAQAAAAwAAAAIc2Vuc29yLys="
+    "wire": "0000000a68c3a96c6c6f20e29c93"
   },
   {
-    "id": "QUEUE_CREATE",
-    "broker": "queue",
-    "opcode": 16,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
+    "name": "MapDeleteResponse",
+    "type": "MapDeleteResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "MapIncrementRequest",
+    "type": "MapIncrementRequest",
+    "json": {
+      "key": "héllo ✓",
+      "delta": "-9223372036854775808"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c938000000000000000"
+  },
+  {
+    "name": "MapIncrementResponse",
+    "type": "MapIncrementResponse",
+    "json": {
+      "value": "-9223372036854775808"
+    },
+    "wire": "8000000000000000"
+  },
+  {
+    "name": "MapClearAllRequest",
+    "type": "MapClearAllRequest",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "MapClearAllResponse",
+    "type": "MapClearAllResponse",
+    "json": {
+      "deleted": "18446744073709551615"
+    },
+    "wire": "ffffffffffffffff"
+  },
+  {
+    "name": "MapClearPrefixRequest",
+    "type": "MapClearPrefixRequest",
+    "json": {
+      "prefix": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "MapClearPrefixResponse",
+    "type": "MapClearPrefixResponse",
+    "json": {
+      "deleted": "18446744073709551615"
+    },
+    "wire": "ffffffffffffffff"
+  },
+  {
+    "name": "QueueDefinition",
+    "type": "QueueDefinition",
+    "json": {
+      "name": "héllo ✓",
+      "visibility_timeout_ms": "18446744073709551615",
+      "max_deliveries": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93ffffffffffffffffee6b2800"
+  },
+  {
+    "name": "CreateQueueRequest",
+    "type": "CreateQueueRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "visibility_timeout_ms": "18446744073709551615",
+      "max_deliveries": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9301ffffffffffffffff01ee6b2800"
+  },
+  {
+    "name": "CreateQueueRequest (sparse)",
+    "type": "CreateQueueRequest",
+    "json": {
+      "queue": "héllo ✓",
       "visibility_timeout_ms": null,
       "max_deliveries": null
     },
-    "expected_bytes": "CgEQAAAAAQAAAAsAAAAGZW1haWxzAA=="
+    "wire": "0000000a68c3a96c6c6f20e29c930000"
   },
   {
-    "id": "QUEUE_CREATE_FULL",
-    "broker": "queue",
-    "opcode": 16,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "visibility_timeout_ms": 30000,
-      "max_deliveries": 5
+    "name": "CreateQueueResponse",
+    "type": "CreateQueueResponse",
+    "json": {
+      "outcome": "2",
+      "definition": {
+        "name": "héllo ✓",
+        "visibility_timeout_ms": "18446744073709551615",
+        "max_deliveries": "4000000000"
+      }
     },
-    "expected_bytes": "CgEQAAAAAQAAABcAAAAGZW1haWxzAwAAAAAAAHUwAAAABQ=="
+    "wire": "020000000a68c3a96c6c6f20e29c93ffffffffffffffffee6b2800"
   },
   {
-    "id": "QUEUE_EXISTS",
-    "broker": "queue",
-    "opcode": 20,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails"
+    "name": "PushItem",
+    "type": "PushItem",
+    "json": {
+      "payload": "00ff107f",
+      "priority": "4000000000"
     },
-    "expected_bytes": "CgEUAAAAAQAAAAoAAAAGZW1haWxz"
+    "wire": "0000000400ff107f01ee6b2800"
   },
   {
-    "id": "QUEUE_DELETE",
-    "broker": "queue",
-    "opcode": 21,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails"
+    "name": "PushItem (sparse)",
+    "type": "PushItem",
+    "json": {
+      "payload": "00ff107f",
+      "priority": null
     },
-    "expected_bytes": "CgEVAAAAAQAAAAoAAAAGZW1haWxz"
+    "wire": "0000000400ff107f00"
   },
   {
-    "id": "QUEUE_PUSH_JSON",
-    "broker": "queue",
-    "opcode": 17,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
+    "name": "PushRequest",
+    "type": "PushRequest",
+    "json": {
+      "queue": "héllo ✓",
       "items": [
         {
-          "data_type": "json",
-          "payload": "eyJ0byI6ImFAYi5jb20ifQ=="
-        }
-      ]
-    },
-    "expected_bytes": "CgERAAAAAQAAACQAAAAGZW1haWxzAAAAAQAAAAARAnsidG8iOiJhQGIuY29tIn0="
-  },
-  {
-    "id": "QUEUE_PUSH_STRING_PRIORITY",
-    "broker": "queue",
-    "opcode": 17,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "items": [
-        {
-          "priority": 5,
-          "data_type": "string",
-          "payload": "aGVsbG8="
-        }
-      ]
-    },
-    "expected_bytes": "CgERAAAAAQAAABoAAAAGZW1haWxzAAAAAQEFAAAABgFoZWxsbw=="
-  },
-  {
-    "id": "QUEUE_PUSH_BATCH",
-    "broker": "queue",
-    "opcode": 17,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "items": [
-        {
-          "priority": 7,
-          "data_type": "json",
-          "payload": "eyJ4IjoxfQ=="
+          "payload": "00ff107f",
+          "priority": "4000000000"
         },
         {
-          "data_type": "raw",
-          "payload": "aGVsbG8="
+          "payload": "00ff107f",
+          "priority": "4000000000"
         }
       ]
     },
-    "expected_bytes": "CgERAAAAAQAAACcAAAAGZW1haWxzAAAAAgEHAAAACAJ7IngiOjF9AAAAAAYAaGVsbG8="
+    "wire": "0000000a68c3a96c6c6f20e29c93000000020000000400ff107f01ee6b28000000000400ff107f01ee6b2800"
   },
   {
-    "id": "QUEUE_CONSUME",
-    "broker": "queue",
-    "opcode": 18,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "batch_size": 10,
-      "wait_ms": 5000
+    "name": "PushRequest (sparse)",
+    "type": "PushRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "items": []
     },
-    "expected_bytes": "CgESAAAAAQAAABIAAAAGZW1haWxzAAAACgAAE4g="
+    "wire": "0000000a68c3a96c6c6f20e29c9300000000"
   },
   {
-    "id": "QUEUE_ACK",
-    "broker": "queue",
-    "opcode": 19,
-    "frame_type": "REQUEST_NO_RESPONSE",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "message_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "delivery_token": 1
+    "name": "PushResponse",
+    "type": "PushResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "QueueMessage",
+    "type": "QueueMessage",
+    "json": {
+      "id": "00ff107f",
+      "delivery_token": "18446744073709551615",
+      "payload": "00ff107f"
     },
-    "expected_bytes": "CgQTAAAAAQAAACLerb7v3q2+796tvu/erb7vAAAAAAAAAAEAAAAGZW1haWxz"
+    "wire": "0000000400ff107fffffffffffffffff0000000400ff107f"
   },
   {
-    "id": "QUEUE_NACK",
-    "broker": "queue",
-    "opcode": 26,
-    "frame_type": "REQUEST_NO_RESPONSE",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "message_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "reason": "fail",
-      "delivery_token": 1
+    "name": "ConsumeRequest",
+    "type": "ConsumeRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "batch_size": "4000000000",
+      "wait_ms": "4000000000"
     },
-    "expected_bytes": "CgQaAAAAAQAAACrerb7v3q2+796tvu/erb7vAAAAAAAAAAEAAAAGZW1haWxzAAAABGZhaWw="
+    "wire": "0000000a68c3a96c6c6f20e29c93ee6b2800ee6b2800"
   },
   {
-    "id": "QUEUE_PEEK_DLQ",
-    "broker": "queue",
-    "opcode": 22,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "limit": 10,
-      "offset": 0
-    },
-    "expected_bytes": "CgEWAAAAAQAAABIAAAAGZW1haWxzAAAACgAAAAA="
-  },
-  {
-    "id": "QUEUE_MOVE_TO_QUEUE",
-    "broker": "queue",
-    "opcode": 23,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "message_id": "deadbeefdeadbeefdeadbeefdeadbeef"
-    },
-    "expected_bytes": "CgEXAAAAAQAAABoAAAAGZW1haWxz3q2+796tvu/erb7v3q2+7w=="
-  },
-  {
-    "id": "QUEUE_DELETE_DLQ",
-    "broker": "queue",
-    "opcode": 24,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails",
-      "message_id": "deadbeefdeadbeefdeadbeefdeadbeef"
-    },
-    "expected_bytes": "CgEYAAAAAQAAABoAAAAGZW1haWxz3q2+796tvu/erb7v3q2+7w=="
-  },
-  {
-    "id": "QUEUE_PURGE_DLQ",
-    "broker": "queue",
-    "opcode": 25,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails"
-    },
-    "expected_bytes": "CgEZAAAAAQAAAAoAAAAGZW1haWxz"
-  },
-  {
-    "id": "STREAM_CREATE",
-    "broker": "stream",
-    "opcode": 48,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "max_age_ms": null,
-      "max_bytes": null
-    },
-    "expected_bytes": "CgEwAAAAAQAAAAsAAAAGZXZlbnRzAA=="
-  },
-  {
-    "id": "STREAM_CREATE_RETENTION",
-    "broker": "stream",
-    "opcode": 48,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "max_age_ms": 3600000,
-      "max_bytes": 1048576
-    },
-    "expected_bytes": "CgEwAAAAAQAAABsAAAAGZXZlbnRzAwAAAAAANu6AAAAAAAAQAAA="
-  },
-  {
-    "id": "STREAM_EXISTS",
-    "broker": "stream",
-    "opcode": 53,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events"
-    },
-    "expected_bytes": "CgE1AAAAAQAAAAoAAAAGZXZlbnRz"
-  },
-  {
-    "id": "STREAM_DELETE",
-    "broker": "stream",
-    "opcode": 54,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events"
-    },
-    "expected_bytes": "CgE2AAAAAQAAAAoAAAAGZXZlbnRz"
-  },
-  {
-    "id": "STREAM_PUB_JSON",
-    "broker": "stream",
-    "opcode": 49,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "items": [
+    "name": "ConsumeResponse",
+    "type": "ConsumeResponse",
+    "json": {
+      "messages": [
         {
-          "key": null,
-          "data_type": "json",
-          "payload": "eyJ4IjoxfQ=="
-        }
-      ]
-    },
-    "expected_bytes": "CgExAAAAAQAAABwAAAAGZXZlbnRzAAAAAQAAAAAACAJ7IngiOjF9"
-  },
-  {
-    "id": "STREAM_PUB_STRING_KEY",
-    "broker": "stream",
-    "opcode": 49,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "items": [
-        {
-          "key": "order-1",
-          "data_type": "string",
-          "payload": "b2s="
-        }
-      ]
-    },
-    "expected_bytes": "CgExAAAAAQAAAB4AAAAGZXZlbnRzAAAAAQAHb3JkZXItMQAAAAMBb2s="
-  },
-  {
-    "id": "STREAM_PUB_BATCH",
-    "broker": "stream",
-    "opcode": 49,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "items": [
-        {
-          "key": null,
-          "data_type": "json",
-          "payload": "eyJ4IjoxfQ=="
+          "id": "00ff107f",
+          "delivery_token": "18446744073709551615",
+          "payload": "00ff107f"
         },
         {
-          "key": "order-2",
-          "data_type": "raw",
-          "payload": "aGVsbG8="
+          "id": "00ff107f",
+          "delivery_token": "18446744073709551615",
+          "payload": "00ff107f"
         }
       ]
     },
-    "expected_bytes": "CgExAAAAAQAAAC8AAAAGZXZlbnRzAAAAAgAAAAAACAJ7IngiOjF9AAdvcmRlci0yAAAABgBoZWxsbw=="
+    "wire": "000000020000000400ff107fffffffffffffffff0000000400ff107f0000000400ff107fffffffffffffffff0000000400ff107f"
   },
   {
-    "id": "STREAM_FETCH",
-    "broker": "stream",
-    "opcode": 50,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "consumer_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "epoch": "11223344556677889900aabbccddeeff",
-      "batch_size": 10,
-      "key_batch_size": 3,
-      "max_key_batches": 2,
-      "max_bytes": 1048576,
-      "wait_ms": 5000
+    "name": "ConsumeResponse (sparse)",
+    "type": "ConsumeResponse",
+    "json": {
+      "messages": []
     },
-    "expected_bytes": "CgEyAAAAAQAAAFgAAAAGZXZlbnRzAAAAAmcxAAAAIGRlYWRiZWVmZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmESIzRFVmd4iZAKq7zN3u/wAAAAoAAAADAAAAAgAQAAAAABOI"
+    "wire": "00000000"
   },
   {
-    "id": "STREAM_JOIN",
-    "broker": "stream",
-    "opcode": 51,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1"
+    "name": "AckRequest",
+    "type": "AckRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "id": "00ff107f",
+      "delivery_token": "18446744073709551615"
     },
-    "expected_bytes": "CgEzAAAAAQAAABAAAAAGZXZlbnRzAAAAAmcx"
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107fffffffffffffffff"
   },
   {
-    "id": "STREAM_UPDATE_BATCH",
-    "broker": "stream",
-    "opcode": 52,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "consumer_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "epoch": "11223344556677889900aabbccddeeff",
-      "receipt": "00112233445566778899aabbccddeeff",
-      "completed": 1,
-      "disposition": "checkpoint"
+    "name": "AckResponse",
+    "type": "AckResponse",
+    "json": {
+      "found": true
     },
-    "expected_bytes": "CgE0AAAAAQAAAFkAAAAGZXZlbnRzAAAAAmcxAAAAIGRlYWRiZWVmZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmESIzRFVmd4iZAKq7zN3u/wARIjNEVWZ3iJmqu8zd7v8AAAABAA=="
+    "wire": "01"
   },
   {
-    "id": "STREAM_UPDATE_BATCHES",
-    "broker": "stream",
-    "opcode": 62,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "consumer_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "epoch": "11223344556677889900aabbccddeeff",
+    "name": "NackRequest",
+    "type": "NackRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "id": "00ff107f",
+      "delivery_token": "18446744073709551615",
+      "reason": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107fffffffffffffffff0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "NackResponse",
+    "type": "NackResponse",
+    "json": {
+      "found": true
+    },
+    "wire": "01"
+  },
+  {
+    "name": "QueueExistsRequest",
+    "type": "QueueExistsRequest",
+    "json": {
+      "queue": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "QueueExistsResponse",
+    "type": "QueueExistsResponse",
+    "json": {
+      "exists": true
+    },
+    "wire": "01"
+  },
+  {
+    "name": "DescribeQueueRequest",
+    "type": "DescribeQueueRequest",
+    "json": {
+      "queue": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "DescribeQueueResponse",
+    "type": "DescribeQueueResponse",
+    "json": {
+      "definition": {
+        "name": "héllo ✓",
+        "visibility_timeout_ms": "18446744073709551615",
+        "max_deliveries": "4000000000"
+      }
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93ffffffffffffffffee6b2800"
+  },
+  {
+    "name": "DeleteQueueRequest",
+    "type": "DeleteQueueRequest",
+    "json": {
+      "queue": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "DeleteQueueResponse",
+    "type": "DeleteQueueResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "DlqMessage",
+    "type": "DlqMessage",
+    "json": {
+      "id": "00ff107f",
+      "payload": "00ff107f",
+      "attempts": "4000000000",
+      "failure_reason": "héllo ✓"
+    },
+    "wire": "0000000400ff107f0000000400ff107fee6b28000000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "PeekDlqRequest",
+    "type": "PeekDlqRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "limit": "4000000000",
+      "offset": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93ee6b2800ee6b2800"
+  },
+  {
+    "name": "PeekDlqResponse",
+    "type": "PeekDlqResponse",
+    "json": {
+      "total": "4000000000",
+      "messages": [
+        {
+          "id": "00ff107f",
+          "payload": "00ff107f",
+          "attempts": "4000000000",
+          "failure_reason": "héllo ✓"
+        },
+        {
+          "id": "00ff107f",
+          "payload": "00ff107f",
+          "attempts": "4000000000",
+          "failure_reason": "héllo ✓"
+        }
+      ]
+    },
+    "wire": "ee6b2800000000020000000400ff107f0000000400ff107fee6b28000000000a68c3a96c6c6f20e29c930000000400ff107f0000000400ff107fee6b28000000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "PeekDlqResponse (sparse)",
+    "type": "PeekDlqResponse",
+    "json": {
+      "total": "4000000000",
+      "messages": []
+    },
+    "wire": "ee6b280000000000"
+  },
+  {
+    "name": "MoveToQueueRequest",
+    "type": "MoveToQueueRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "message_id": "00ff107f"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f"
+  },
+  {
+    "name": "MoveToQueueResponse",
+    "type": "MoveToQueueResponse",
+    "json": {
+      "found": true
+    },
+    "wire": "01"
+  },
+  {
+    "name": "DeleteDlqRequest",
+    "type": "DeleteDlqRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "message_id": "00ff107f"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f"
+  },
+  {
+    "name": "DeleteDlqResponse",
+    "type": "DeleteDlqResponse",
+    "json": {
+      "found": true
+    },
+    "wire": "01"
+  },
+  {
+    "name": "PurgeDlqRequest",
+    "type": "PurgeDlqRequest",
+    "json": {
+      "queue": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "PurgeDlqResponse",
+    "type": "PurgeDlqResponse",
+    "json": {
+      "purged": "4000000000"
+    },
+    "wire": "ee6b2800"
+  },
+  {
+    "name": "PublishRequest",
+    "type": "PublishRequest",
+    "json": {
+      "topic": "héllo ✓",
+      "payload": "00ff107f",
+      "retain": true,
+      "clear": true,
+      "ttl_seconds": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f010101ee6b2800"
+  },
+  {
+    "name": "PublishRequest (sparse)",
+    "type": "PublishRequest",
+    "json": {
+      "topic": "héllo ✓",
+      "payload": "00ff107f",
+      "retain": true,
+      "clear": true,
+      "ttl_seconds": null
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f010100"
+  },
+  {
+    "name": "PublishResponse",
+    "type": "PublishResponse",
+    "json": {
+      "recipients": "4000000000"
+    },
+    "wire": "ee6b2800"
+  },
+  {
+    "name": "SubscribeRequest",
+    "type": "SubscribeRequest",
+    "json": {
+      "session_id": "héllo ✓",
+      "topic": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "SubscribeResponse",
+    "type": "SubscribeResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "UnsubscribeRequest",
+    "type": "UnsubscribeRequest",
+    "json": {
+      "session_id": "héllo ✓",
+      "topic": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "UnsubscribeResponse",
+    "type": "UnsubscribeResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "PubSubMessage",
+    "type": "PubSubMessage",
+    "json": {
+      "topic": "héllo ✓",
+      "payload": "00ff107f"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f"
+  },
+  {
+    "name": "ConsumerIdentity",
+    "type": "ConsumerIdentity",
+    "json": {
+      "session_id": "héllo ✓",
+      "consumer_id": "héllo ✓",
+      "epoch": "00ff107f"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107f"
+  },
+  {
+    "name": "StreamDefinition",
+    "type": "StreamDefinition",
+    "json": {
+      "name": "héllo ✓",
+      "retention_max_age_ms": "18446744073709551615",
+      "retention_max_bytes": "18446744073709551615",
+      "max_ack_pending": "18446744073709551615",
+      "max_ack_pending_bytes": "18446744073709551615",
+      "ack_wait_ms": "18446744073709551615",
+      "max_deliveries": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9301ffffffffffffffff01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffee6b2800"
+  },
+  {
+    "name": "StreamDefinition (sparse)",
+    "type": "StreamDefinition",
+    "json": {
+      "name": "héllo ✓",
+      "retention_max_age_ms": null,
+      "retention_max_bytes": null,
+      "max_ack_pending": "18446744073709551615",
+      "max_ack_pending_bytes": "18446744073709551615",
+      "ack_wait_ms": "18446744073709551615",
+      "max_deliveries": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000ffffffffffffffffffffffffffffffffffffffffffffffffee6b2800"
+  },
+  {
+    "name": "CreateStreamRequest",
+    "type": "CreateStreamRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "retention_max_age_ms": "18446744073709551615",
+      "retention_max_bytes": "18446744073709551615"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9301ffffffffffffffff01ffffffffffffffff"
+  },
+  {
+    "name": "CreateStreamRequest (sparse)",
+    "type": "CreateStreamRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "retention_max_age_ms": null,
+      "retention_max_bytes": null
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000"
+  },
+  {
+    "name": "CreateStreamResponse",
+    "type": "CreateStreamResponse",
+    "json": {
+      "outcome": "2",
+      "definition": {
+        "name": "héllo ✓",
+        "retention_max_age_ms": "18446744073709551615",
+        "retention_max_bytes": "18446744073709551615",
+        "max_ack_pending": "18446744073709551615",
+        "max_ack_pending_bytes": "18446744073709551615",
+        "ack_wait_ms": "18446744073709551615",
+        "max_deliveries": "4000000000"
+      }
+    },
+    "wire": "020000000a68c3a96c6c6f20e29c9301ffffffffffffffff01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffee6b2800"
+  },
+  {
+    "name": "StreamPubItem",
+    "type": "StreamPubItem",
+    "json": {
+      "key": "00ff107f",
+      "payload": "00ff107f"
+    },
+    "wire": "0000000400ff107f0000000400ff107f"
+  },
+  {
+    "name": "StreamServicePublishRequest",
+    "type": "StreamServicePublishRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "items": [
+        {
+          "key": "00ff107f",
+          "payload": "00ff107f"
+        },
+        {
+          "key": "00ff107f",
+          "payload": "00ff107f"
+        }
+      ]
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93000000020000000400ff107f0000000400ff107f0000000400ff107f0000000400ff107f"
+  },
+  {
+    "name": "StreamServicePublishRequest (sparse)",
+    "type": "StreamServicePublishRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "items": []
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9300000000"
+  },
+  {
+    "name": "StreamServicePublishResponse",
+    "type": "StreamServicePublishResponse",
+    "json": {
+      "seqs": [
+        "18446744073709551615",
+        "18446744073709551615"
+      ]
+    },
+    "wire": "00000002ffffffffffffffffffffffffffffffff"
+  },
+  {
+    "name": "StreamServicePublishResponse (sparse)",
+    "type": "StreamServicePublishResponse",
+    "json": {
+      "seqs": []
+    },
+    "wire": "00000000"
+  },
+  {
+    "name": "FetchLimits",
+    "type": "FetchLimits",
+    "json": {
+      "max_messages": "4000000000",
+      "max_key_messages": "4000000000",
+      "max_key_batches": "4000000000",
+      "max_bytes": "4000000000"
+    },
+    "wire": "ee6b2800ee6b2800ee6b2800ee6b2800"
+  },
+  {
+    "name": "FetchRequest",
+    "type": "FetchRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "identity": {
+        "session_id": "héllo ✓",
+        "consumer_id": "héllo ✓",
+        "epoch": "00ff107f"
+      },
+      "limits": {
+        "max_messages": "4000000000",
+        "max_key_messages": "4000000000",
+        "max_key_batches": "4000000000",
+        "max_bytes": "4000000000"
+      },
+      "wait_ms": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107fee6b2800ee6b2800ee6b2800ee6b2800ee6b2800"
+  },
+  {
+    "name": "StreamMessage",
+    "type": "StreamMessage",
+    "json": {
+      "seq": "18446744073709551615",
+      "timestamp": "18446744073709551615",
+      "payload": "00ff107f"
+    },
+    "wire": "ffffffffffffffffffffffffffffffff0000000400ff107f"
+  },
+  {
+    "name": "FetchBatch",
+    "type": "FetchBatch",
+    "json": {
+      "receipt": "00ff107f",
+      "key": "00ff107f",
+      "messages": [
+        {
+          "seq": "18446744073709551615",
+          "timestamp": "18446744073709551615",
+          "payload": "00ff107f"
+        },
+        {
+          "seq": "18446744073709551615",
+          "timestamp": "18446744073709551615",
+          "payload": "00ff107f"
+        }
+      ]
+    },
+    "wire": "0000000400ff107f0000000400ff107f00000002ffffffffffffffffffffffffffffffff0000000400ff107fffffffffffffffffffffffffffffffff0000000400ff107f"
+  },
+  {
+    "name": "FetchBatch (sparse)",
+    "type": "FetchBatch",
+    "json": {
+      "receipt": "00ff107f",
+      "key": "00ff107f",
+      "messages": []
+    },
+    "wire": "0000000400ff107f0000000400ff107f00000000"
+  },
+  {
+    "name": "FetchResponse",
+    "type": "FetchResponse",
+    "json": {
+      "lease_ms": "18446744073709551615",
+      "batches": [
+        {
+          "receipt": "00ff107f",
+          "key": "00ff107f",
+          "messages": [
+            {
+              "seq": "18446744073709551615",
+              "timestamp": "18446744073709551615",
+              "payload": "00ff107f"
+            },
+            {
+              "seq": "18446744073709551615",
+              "timestamp": "18446744073709551615",
+              "payload": "00ff107f"
+            }
+          ]
+        },
+        {
+          "receipt": "00ff107f",
+          "key": "00ff107f",
+          "messages": [
+            {
+              "seq": "18446744073709551615",
+              "timestamp": "18446744073709551615",
+              "payload": "00ff107f"
+            },
+            {
+              "seq": "18446744073709551615",
+              "timestamp": "18446744073709551615",
+              "payload": "00ff107f"
+            }
+          ]
+        }
+      ]
+    },
+    "wire": "ffffffffffffffff000000020000000400ff107f0000000400ff107f00000002ffffffffffffffffffffffffffffffff0000000400ff107fffffffffffffffffffffffffffffffff0000000400ff107f0000000400ff107f0000000400ff107f00000002ffffffffffffffffffffffffffffffff0000000400ff107fffffffffffffffffffffffffffffffff0000000400ff107f"
+  },
+  {
+    "name": "FetchResponse (sparse)",
+    "type": "FetchResponse",
+    "json": {
+      "lease_ms": "18446744073709551615",
+      "batches": []
+    },
+    "wire": "ffffffffffffffff00000000"
+  },
+  {
+    "name": "JoinGroupRequest",
+    "type": "JoinGroupRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "session_id": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "JoinGroupResponse",
+    "type": "JoinGroupResponse",
+    "json": {
+      "ack_floor": "18446744073709551615",
+      "epoch": "00ff107f",
+      "consumer_id": "héllo ✓"
+    },
+    "wire": "ffffffffffffffff0000000400ff107f0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "LeaveGroupRequest",
+    "type": "LeaveGroupRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "identity": {
+        "session_id": "héllo ✓",
+        "consumer_id": "héllo ✓",
+        "epoch": "00ff107f"
+      }
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107f"
+  },
+  {
+    "name": "LeaveGroupResponse",
+    "type": "LeaveGroupResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "BatchUpdate",
+    "type": "BatchUpdate",
+    "json": {
+      "receipt": "00ff107f",
+      "completed": "4000000000",
+      "disposition": "3"
+    },
+    "wire": "0000000400ff107fee6b280003"
+  },
+  {
+    "name": "UpdateBatchRequest",
+    "type": "UpdateBatchRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "identity": {
+        "session_id": "héllo ✓",
+        "consumer_id": "héllo ✓",
+        "epoch": "00ff107f"
+      },
+      "receipt": "00ff107f",
+      "completed": "4000000000",
+      "disposition": "3"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107f0000000400ff107fee6b280003"
+  },
+  {
+    "name": "UpdateBatchResponse",
+    "type": "UpdateBatchResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "UpdateBatchesRequest",
+    "type": "UpdateBatchesRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "identity": {
+        "session_id": "héllo ✓",
+        "consumer_id": "héllo ✓",
+        "epoch": "00ff107f"
+      },
       "updates": [
         {
-          "receipt": "00112233445566778899aabbccddeeff",
-          "completed": 2,
-          "disposition": "checkpoint"
+          "receipt": "00ff107f",
+          "completed": "4000000000",
+          "disposition": "3"
         },
         {
-          "receipt": "aabbccddeeff00112233445566778899",
-          "completed": 0,
-          "disposition": "retry"
+          "receipt": "00ff107f",
+          "completed": "4000000000",
+          "disposition": "3"
         }
       ]
     },
-    "expected_bytes": "CgE+AAAAAQAAAHIAAAAGZXZlbnRzAAAAAmcxAAAAIGRlYWRiZWVmZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmESIzRFVmd4iZAKq7zN3u/wAAAAIAESIzRFVmd4iZqrvM3e7/AAAAAgCqu8zd7v8AESIzRFVmd4iZAAAAAAE="
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107f000000020000000400ff107fee6b2800030000000400ff107fee6b280003"
   },
   {
-    "id": "STREAM_SEEK_END",
-    "broker": "stream",
-    "opcode": 56,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "target": "end"
+    "name": "UpdateBatchesRequest (sparse)",
+    "type": "UpdateBatchesRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "identity": {
+        "session_id": "héllo ✓",
+        "consumer_id": "héllo ✓",
+        "epoch": "00ff107f"
+      },
+      "updates": []
     },
-    "expected_bytes": "CgE4AAAAAQAAABEAAAAGZXZlbnRzAAAAAmcxAQ=="
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c930000000400ff107f00000000"
   },
   {
-    "id": "STREAM_LEAVE",
-    "broker": "stream",
-    "opcode": 57,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "consumer_id": "deadbeefdeadbeefdeadbeefdeadbeef",
-      "epoch": "11223344556677889900aabbccddeeff"
+    "name": "UpdateFailure",
+    "type": "UpdateFailure",
+    "json": {
+      "receipt": "00ff107f",
+      "code": "2"
     },
-    "expected_bytes": "CgE5AAAAAQAAAEQAAAAGZXZlbnRzAAAAAmcxAAAAIGRlYWRiZWVmZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmESIzRFVmd4iZAKq7zN3u/w=="
+    "wire": "0000000400ff107f02"
   },
   {
-    "id": "STREAM_PEEK_DLS",
-    "broker": "stream",
-    "opcode": 58,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "limit": 10,
-      "offset": 0
+    "name": "UpdateBatchesResponse",
+    "type": "UpdateBatchesResponse",
+    "json": {
+      "failures": [
+        {
+          "receipt": "00ff107f",
+          "code": "2"
+        },
+        {
+          "receipt": "00ff107f",
+          "code": "2"
+        }
+      ]
     },
-    "expected_bytes": "CgE6AAAAAQAAABgAAAAGZXZlbnRzAAAAAmcxAAAACgAAAAA="
+    "wire": "000000020000000400ff107f020000000400ff107f02"
   },
   {
-    "id": "STREAM_MOVE_TO_STREAM",
-    "broker": "stream",
-    "opcode": 59,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "seq": 42
+    "name": "UpdateBatchesResponse (sparse)",
+    "type": "UpdateBatchesResponse",
+    "json": {
+      "failures": []
     },
-    "expected_bytes": "CgE7AAAAAQAAABgAAAAGZXZlbnRzAAAAAmcxAAAAAAAAACo="
+    "wire": "00000000"
   },
   {
-    "id": "STREAM_DELETE_DLS",
-    "broker": "stream",
-    "opcode": 60,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1",
-      "seq": 42
+    "name": "SeekRequest",
+    "type": "SeekRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "target": "2"
     },
-    "expected_bytes": "CgE8AAAAAQAAABgAAAAGZXZlbnRzAAAAAmcxAAAAAAAAACo="
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c9302"
   },
   {
-    "id": "STREAM_PURGE_DLS",
-    "broker": "stream",
-    "opcode": 61,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events",
-      "group": "g1"
-    },
-    "expected_bytes": "CgE9AAAAAQAAABAAAAAGZXZlbnRzAAAAAmcx"
+    "name": "SeekResponse",
+    "type": "SeekResponse",
+    "json": {},
+    "wire": ""
   },
   {
-    "id": "QUEUE_DESCRIBE",
-    "broker": "queue",
-    "opcode": 27,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "queue": "emails"
+    "name": "StreamExistsRequest",
+    "type": "StreamExistsRequest",
+    "json": {
+      "stream": "héllo ✓"
     },
-    "expected_bytes": "CgEbAAAAAQAAAAoAAAAGZW1haWxz"
+    "wire": "0000000a68c3a96c6c6f20e29c93"
   },
   {
-    "id": "STREAM_DESCRIBE",
-    "broker": "stream",
-    "opcode": 55,
-    "frame_type": "REQUEST",
-    "correlation_id": 1,
-    "input": {
-      "stream": "events"
+    "name": "StreamExistsResponse",
+    "type": "StreamExistsResponse",
+    "json": {
+      "exists": true
     },
-    "expected_bytes": "CgE3AAAAAQAAAAoAAAAGZXZlbnRz"
+    "wire": "01"
+  },
+  {
+    "name": "DescribeStreamRequest",
+    "type": "DescribeStreamRequest",
+    "json": {
+      "stream": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "DescribeStreamResponse",
+    "type": "DescribeStreamResponse",
+    "json": {
+      "definition": {
+        "name": "héllo ✓",
+        "retention_max_age_ms": "18446744073709551615",
+        "retention_max_bytes": "18446744073709551615",
+        "max_ack_pending": "18446744073709551615",
+        "max_ack_pending_bytes": "18446744073709551615",
+        "ack_wait_ms": "18446744073709551615",
+        "max_deliveries": "4000000000"
+      }
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9301ffffffffffffffff01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffee6b2800"
+  },
+  {
+    "name": "DeleteStreamRequest",
+    "type": "DeleteStreamRequest",
+    "json": {
+      "stream": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "DeleteStreamResponse",
+    "type": "DeleteStreamResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "DlsEntry",
+    "type": "DlsEntry",
+    "json": {
+      "seq": "18446744073709551615",
+      "reason": "héllo ✓",
+      "attempts": "4000000000",
+      "key": "00ff107f"
+    },
+    "wire": "ffffffffffffffff0000000a68c3a96c6c6f20e29c93ee6b28000000000400ff107f"
+  },
+  {
+    "name": "PeekDlsRequest",
+    "type": "PeekDlsRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "limit": "4000000000",
+      "offset": "4000000000"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93ee6b2800ee6b2800"
+  },
+  {
+    "name": "PeekDlsResponse",
+    "type": "PeekDlsResponse",
+    "json": {
+      "entries": [
+        {
+          "seq": "18446744073709551615",
+          "reason": "héllo ✓",
+          "attempts": "4000000000",
+          "key": "00ff107f"
+        },
+        {
+          "seq": "18446744073709551615",
+          "reason": "héllo ✓",
+          "attempts": "4000000000",
+          "key": "00ff107f"
+        }
+      ]
+    },
+    "wire": "00000002ffffffffffffffff0000000a68c3a96c6c6f20e29c93ee6b28000000000400ff107fffffffffffffffff0000000a68c3a96c6c6f20e29c93ee6b28000000000400ff107f"
+  },
+  {
+    "name": "PeekDlsResponse (sparse)",
+    "type": "PeekDlsResponse",
+    "json": {
+      "entries": []
+    },
+    "wire": "00000000"
+  },
+  {
+    "name": "MoveToStreamRequest",
+    "type": "MoveToStreamRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "seq": "18446744073709551615"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93ffffffffffffffff"
+  },
+  {
+    "name": "MoveToStreamResponse",
+    "type": "MoveToStreamResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "DeleteDlsRequest",
+    "type": "DeleteDlsRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓",
+      "seq": "18446744073709551615"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93ffffffffffffffff"
+  },
+  {
+    "name": "DeleteDlsResponse",
+    "type": "DeleteDlsResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "PurgeDlsRequest",
+    "type": "PurgeDlsRequest",
+    "json": {
+      "stream": "héllo ✓",
+      "group": "héllo ✓"
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "PurgeDlsResponse",
+    "type": "PurgeDlsResponse",
+    "json": {
+      "purged": "4000000000"
+    },
+    "wire": "ee6b2800"
   }
 ]

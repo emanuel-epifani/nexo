@@ -143,7 +143,7 @@ Ordering follows append order accepted by the server, not causal order between c
 
 A confirmation reports the completed prefix of one assigned batch. Completing A1 and A2 then failing on A3 saves that prefix and schedules retry from A3, without running A4 first. The retry gets a new assignment receipt. A crash before a confirmation commits can repeat already processed events; external effects must tolerate duplicates.
 
-Keyless confirmations resolve individual events. Both modes use aggregated update frames and shared SQLite transactions. An acknowledgment is not a separate disk commit per event.
+Keyless confirmations resolve individual events. Both modes use aggregated batch updates and shared SQLite transactions. An acknowledgment is not a separate disk commit per event.
 
 `maxAckPending` counts unconfirmed **events**, not batches. `maxAckPendingBytes` bounds their logical storage bytes. SDK message/byte buffers and callback concurrency add local limits. Isolation means no artificial dependency between keys; it does not promise progress when all execution slots or capacity are occupied.
 
@@ -183,7 +183,7 @@ await stream.publish({"action": "heartbeat"})
 
 :::
 
-The `key` is a non-empty opaque byte string (string or `Uint8Array`, at most 65,535 bytes). The server treats it as an opaque identifier for ordering, not a routing partition. Keys can be user IDs, order IDs, entity IDs, or any natural identifier in your domain. Omit the key for unordered delivery; empty keys are rejected because the wire format reserves length zero for "no key".
+The `key` is a non-empty opaque byte string (string or `Uint8Array`, at most 65,535 bytes). The server treats it as an opaque identifier for ordering, not a routing partition. Keys can be user IDs, order IDs, entity IDs, or any natural identifier in your domain. Omit the key for unordered delivery; empty keys are rejected because an empty `key` field means "no key" in the API contract.
 
 ---
 

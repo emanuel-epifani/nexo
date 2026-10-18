@@ -107,15 +107,6 @@ pub struct PendingReply<D: Domain> {
 }
 
 impl<D: Domain> PendingReply<D> {
-    /// Wrap a completion produced outside the submit path (long-poll loops
-    /// resolve through the same reply channel).
-    pub(crate) fn wrap(
-        rx: oneshot::Receiver<Result<D::Reply, BrokerError>>,
-        label: &'static str,
-    ) -> Self {
-        Self { rx, label }
-    }
-
     pub async fn wait(self) -> Result<D::Reply, BrokerError> {
         self.rx.await.map_err(|_| {
             BrokerError::storage(format!("{} storage unavailable", self.label))

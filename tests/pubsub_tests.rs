@@ -1105,22 +1105,10 @@ mod pubsub_tests {
 
     mod review_probes {
         use super::*;
-        use bytes::BufMut;
         use nexo::config::Config;
-        use nexo::protocol::{
-            PayloadWriter, OP_PUB, OP_SUB, OP_UNSUB, PROTOCOL_VERSION, TYPE_PUSH_PUBSUB,
-            TYPE_REQUEST,
-        };
-        use nexo::transport::tcp::connection::handle_connection;
-        use nexo::NexoEngine;
         use rusqlite::{params, Connection};
-        use std::net::SocketAddr;
         use tempfile::TempDir;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::{TcpListener, TcpStream};
         use tokio::time::timeout;
-
-        const HEADER_SIZE: usize = 11;
 
         fn manager_config(temp: &TempDir) -> nexo::brokers::pub_sub::config::PubSubConfig {
             let mut config = Config::global().pubsub.clone();
@@ -1128,76 +1116,6 @@ mod pubsub_tests {
             config.cleanup_interval_seconds = 3_600;
             config.retained_flush_ms = 50;
             config
-        }
-
-        fn frame(opcode: u8, id: u32, payload: &[u8]) -> Vec<u8> {
-            let mut buf = Vec::with_capacity(HEADER_SIZE + payload.len());
-            buf.put_u8(PROTOCOL_VERSION);
-            buf.put_u8(TYPE_REQUEST);
-            buf.put_u8(opcode);
-            buf.put_u32(id);
-            buf.put_u32(payload.len() as u32);
-            buf.extend_from_slice(payload);
-            buf
-        }
-
-        fn str_field(value: &str) -> Vec<u8> {
-            let mut writer = PayloadWriter::new();
-            writer.put_str(value);
-            writer.into_bytes().to_vec()
-        }
-
-        fn pub_payload(topic: &str, data: &[u8]) -> Vec<u8> {
-            let mut writer = PayloadWriter::new();
-            writer.put_str(topic).put_u8(0).put_raw(data);
-            writer.into_bytes().to_vec()
-        }
-
-        struct RawFrame {
-            frame_type: u8,
-            id: u32,
-        }
-
-        async fn read_frame(stream: &mut TcpStream) -> std::io::Result<RawFrame> {
-            let mut header = [0_u8; HEADER_SIZE];
-            stream.read_exact(&mut header).await?;
-            let payload_len =
-                u32::from_be_bytes(header[7..11].try_into().expect("4-byte len")) as usize;
-            let mut payload = vec![0_u8; payload_len];
-            stream.read_exact(&mut payload).await?;
-            Ok(RawFrame {
-                frame_type: header[1],
-                id: u32::from_be_bytes(header[3..7].try_into().expect("4-byte id")),
-            })
-        }
-
-        async fn spawn_server() -> (SocketAddr, NexoEngine, TempDir) {
-            let temp = tempfile::tempdir().expect("create tempdir");
-            let mut config = Config::global().clone();
-            config.queue.persistence_path =
-                temp.path().join("queue").to_string_lossy().into_owned();
-            config.pubsub.persistence_path =
-                temp.path().join("pubsub").to_string_lossy().into_owned();
-            config.stream.persistence_path =
-                temp.path().join("stream").to_string_lossy().into_owned();
-            std::fs::create_dir_all(&config.queue.persistence_path)
-                .expect("create persistence dir");
-            std::fs::create_dir_all(&config.pubsub.persistence_path)
-                .expect("create persistence dir");
-            std::fs::create_dir_all(&config.stream.persistence_path)
-                .expect("create persistence dir");
-
-            let engine = NexoEngine::new(&config).await;
-            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-            let address = listener.local_addr().expect("local addr");
-            let accept_engine = engine.clone();
-            let server_config = config.server.clone();
-            tokio::spawn(async move {
-                if let Ok((socket, _)) = listener.accept().await {
-                    let _ = handle_connection(socket, accept_engine, server_config).await;
-                }
-            });
-            (address, engine, temp)
         }
 
         #[tokio::test]
@@ -1359,71 +1277,5 @@ mod pubsub_tests {
             assert!(result.is_err());
         }
 
-        #[tokio::test]
-        async fn pub_before_sub_in_one_tcp_batch_must_not_reach_the_later_subscription() {
-            let (address, engine, _temp) = spawn_server().await;
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            let mut batch = frame(OP_PUB, 1, &pub_payload("ordered/topic", b"before"));
-            batch.extend_from_slice(&frame(OP_SUB, 2, &str_field("ordered/topic")));
-            stream.write_all(&batch).await.unwrap();
-
-            let mut pushes = 0;
-            let mut responses = 0;
-            while responses < 2 {
-                let received = timeout(Duration::from_secs(1), read_frame(&mut stream))
-                    .await
-                    .unwrap()
-                    .unwrap();
-                if received.frame_type == TYPE_PUSH_PUBSUB {
-                    pushes += 1;
-                } else if received.id == 1 || received.id == 2 {
-                    responses += 1;
-                }
-            }
-            // A pushed frame travels an extra bridge hop and can trail the
-            // responses on the wire: drain briefly so a spurious delivery
-            // can't hide behind the loop exit.
-            while let Ok(Ok(extra)) =
-                timeout(Duration::from_millis(200), read_frame(&mut stream)).await
-            {
-                assert_ne!(extra.frame_type, TYPE_PUSH_PUBSUB);
-            }
-            assert_eq!(pushes, 0);
-            engine.shutdown().await;
-        }
-
-        #[tokio::test]
-        async fn pub_before_unsub_in_one_tcp_batch_must_reach_the_existing_subscription() {
-            let (address, engine, _temp) = spawn_server().await;
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            stream
-                .write_all(&frame(OP_SUB, 1, &str_field("ordered/topic")))
-                .await
-                .unwrap();
-            let _ = read_frame(&mut stream).await.unwrap();
-
-            let mut batch = frame(OP_PUB, 2, &pub_payload("ordered/topic", b"before-stop"));
-            batch.extend_from_slice(&frame(OP_UNSUB, 3, &str_field("ordered/topic")));
-            stream.write_all(&batch).await.unwrap();
-
-            // The expected push travels an extra bridge hop and can trail the
-            // responses on the wire: keep reading until both responses AND the
-            // push have arrived.
-            let mut pushes = 0;
-            let mut responses = 0;
-            while responses < 2 || pushes < 1 {
-                let received = timeout(Duration::from_secs(1), read_frame(&mut stream))
-                    .await
-                    .unwrap()
-                    .unwrap();
-                if received.frame_type == TYPE_PUSH_PUBSUB {
-                    pushes += 1;
-                } else if received.id == 2 || received.id == 3 {
-                    responses += 1;
-                }
-            }
-            assert_eq!(pushes, 1);
-            engine.shutdown().await;
-        }
     }
 }

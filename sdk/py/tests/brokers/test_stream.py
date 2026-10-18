@@ -4,6 +4,7 @@ import asyncio
 import uuid
 
 import pytest
+import types
 
 from nexo import (
     NexoClient,
@@ -13,6 +14,7 @@ from nexo import (
     ResourceConfigurationConflictError,
     ResourceNotFoundError,
 )
+from nexo.errors import ErrorCode
 from tests.utils.wait_for import wait_for
 
 
@@ -1126,144 +1128,126 @@ class TestStream:
             await nexo.stream.delete(name)
 
 
-def _write_fetch_page(batches, lease_ms=30000):
-    from nexo.protocol.codec import FrameWriter
-    from nexo.protocol.generated import HEADER_SIZE, DataType
+from nexo.gen import wire_codec
 
-    payload = bytes([DataType.STRING]) + b"x"
-    w = FrameWriter().begin()
-    w.u64(lease_ms).u32(len(batches))
-    for key, seqs, receipt in batches:
-        w.uuid(receipt)
-        w.u16(len(key) if key else 0)
-        if key:
-            w.raw_bytes(key)
-        w.u32(len(seqs))
-        for seq in seqs:
-            w.u64(seq).u64(0).u32(len(payload)).raw_bytes(payload)
-    return w.finish(0, 0)[HEADER_SIZE:]
+
+def _page_response(batches, lease_ms=30000):
+    payload = b"\x01x"
+    return wire_codec.FetchResponse(
+        lease_ms=lease_ms,
+        batches=[
+            wire_codec.FetchBatch(
+                receipt=bytes.fromhex(receipt),
+                key=key or b"",
+                messages=[
+                    wire_codec.StreamMessage(seq=seq, timestamp=0, payload=payload)
+                    for seq in seqs
+                ],
+            )
+            for key, seqs, receipt in batches
+        ],
+    )
 
 
 _LIMITS = dict(max_messages=10, max_key_messages=5, max_key_batches=4, max_bytes=1 << 20)
 
 
-def _decode_page(buf, **overrides):
+def _decode_page(response, **overrides):
     from nexo.brokers.stream import _decode_fetch_page
-    from nexo.protocol.codec import Cursor
 
-    return _decode_fetch_page(Cursor(bytes(buf)), **{**_LIMITS, **overrides})
+    limits = {**_LIMITS, **overrides}
+    return _decode_fetch_page(
+        response,
+        limits["max_messages"],
+        limits["max_key_messages"],
+        limits["max_key_batches"],
+        limits["max_bytes"],
+    )
 
 
 class TestDecodeFetchPage:
     def test_decode_fetch_valid_mixed_page(self):
         r1, r2, r3 = uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex
-        buf = _write_fetch_page(
+        response = _page_response(
             [(b"a", [1, 2], r1), (b"b", [3], r2), (None, [4], r3)]
         )
-        lease_ms, batches = _decode_page(buf)
+        lease_ms, batches = _decode_page(response)
         assert lease_ms == 30000
         assert [[m["seq"] for m in b["messages"]] for b in batches] == [[1, 2], [3], [4]]
         assert batches[2]["key"] is None
         assert batches[2]["messages"][0]["data"] == "x"
 
     def test_decode_fetch_rejects_oversized_response(self):
-        buf = _write_fetch_page([])
+        response = _page_response([(b"a", [1], uuid.uuid4().hex)])
+        response.batches[0].messages[0].payload = b"\x00" * 64
         with pytest.raises(ProtocolError):
-            _decode_page(buf, max_bytes=4)
+            _decode_page(response, max_bytes=4)
 
     def test_decode_fetch_rejects_invalid_lease_ms(self):
         with pytest.raises(ProtocolError):
-            _decode_page(_write_fetch_page([], lease_ms=0))
+            _decode_page(_page_response([], lease_ms=0))
         with pytest.raises(ProtocolError):
-            _decode_page(_write_fetch_page([], lease_ms=0x100000000))
+            _decode_page(_page_response([], lease_ms=0x100000000))
 
-    def test_decode_fetch_rejects_batch_count_beyond_payload(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import HEADER_SIZE, DataType
-
-        payload = bytes([DataType.STRING]) + b"x"
-        w = FrameWriter().begin()
-        w.u64(30000).u32(2)
-        w.uuid(uuid.uuid4().hex).u16(1).raw_bytes(b"a").u32(1)
-        w.u64(1).u64(0).u32(len(payload)).raw_bytes(payload)
+    def test_decode_fetch_rejects_too_many_batches(self):
+        batches = [
+            (bytes([i + 1]), [i + 1], uuid.uuid4().hex) for i in range(11)
+        ]
         with pytest.raises(ProtocolError):
-            _decode_page(w.finish(0, 0)[HEADER_SIZE:])
+            _decode_page(_page_response(batches))
 
     def test_decode_fetch_rejects_zero_message_batch(self):
-        buf = _write_fetch_page([(b"a", [], uuid.uuid4().hex)])
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
+            _decode_page(_page_response([(b"a", [], uuid.uuid4().hex)]))
 
     def test_decode_fetch_rejects_non_singleton_keyless_batch(self):
-        buf = _write_fetch_page([(None, [1, 2], uuid.uuid4().hex)])
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
+            _decode_page(_page_response([(None, [1, 2], uuid.uuid4().hex)]))
 
-    def test_decode_fetch_rejects_keyed_batch_above_limit(self):
-        buf = _write_fetch_page([(b"a", [1, 2, 3, 4, 5, 6], uuid.uuid4().hex)])
+    def test_decode_fetch_rejects_keyed_batch_above_max_key_messages(self):
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
+            _decode_page(_page_response([(b"a", [1, 2, 3, 4, 5, 6], uuid.uuid4().hex)]))
 
     def test_decode_fetch_rejects_more_keyed_batches_than_requested(self):
-        buf = _write_fetch_page(
-            [(bytes([i + 1]), [i + 1], uuid.uuid4().hex) for i in range(5)]
-        )
+        batches = [
+            (bytes([i + 1]), [i + 1], uuid.uuid4().hex) for i in range(5)
+        ]
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
+            _decode_page(_page_response(batches))
 
     def test_decode_fetch_rejects_more_messages_than_requested(self):
-        buf = _write_fetch_page([(b"a", [1, 2, 3, 4], uuid.uuid4().hex)])
         with pytest.raises(ProtocolError):
-            _decode_page(buf, max_messages=3, max_key_batches=1)
+            _decode_page(
+                _page_response([(b"a", [1, 2, 3, 4], uuid.uuid4().hex)]),
+                max_messages=3,
+                max_key_batches=1,
+            )
 
     def test_decode_fetch_rejects_out_of_order_keyed_seqs(self):
-        buf = _write_fetch_page([(b"a", [2, 1], uuid.uuid4().hex)])
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
+            _decode_page(_page_response([(b"a", [2, 1], uuid.uuid4().hex)]))
 
     def test_decode_fetch_rejects_duplicate_receipts_and_keys(self):
         dup = uuid.uuid4().hex
-        buf = _write_fetch_page([(b"a", [1], dup), (b"b", [2], dup)])
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
-        buf = _write_fetch_page(
-            [(b"a", [1], uuid.uuid4().hex), (b"a", [2], uuid.uuid4().hex)]
-        )
+            _decode_page(_page_response([(b"a", [1], dup), (b"b", [2], dup)]))
         with pytest.raises(ProtocolError):
-            _decode_page(buf)
-
-    def test_decode_fetch_rejects_trailing_bytes(self):
-        buf = _write_fetch_page([(None, [1], uuid.uuid4().hex)])
-        with pytest.raises(ProtocolError):
-            _decode_page(buf + b"\x00")
-        with pytest.raises(ProtocolError):
-            _decode_page(_write_fetch_page([]) + b"\x00")
-
-    def test_decode_fetch_copies_key_and_raw_payload(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import DataType, HEADER_SIZE
-
-        raw = bytes([DataType.RAW]) + b"\x07" * 64
-        w = FrameWriter().begin()
-        w.u64(30000).u32(1)
-        w.uuid(uuid.uuid4().hex).u16(1).raw_bytes(b"a").u32(1)
-        w.u64(1).u64(0).u32(len(raw)).raw_bytes(raw)
-        buf = w.finish(0, 0)[HEADER_SIZE:]
-        _, batches = _decode_page(buf)
-        assert batches[0]["key"] == b"a"
-        assert isinstance(batches[0]["key"], bytes)
-        assert batches[0]["messages"][0]["data"] == b"\x07" * 64
-        assert isinstance(batches[0]["messages"][0]["data"], bytes)
+            _decode_page(
+                _page_response(
+                    [(b"a", [1], uuid.uuid4().hex), (b"a", [2], uuid.uuid4().hex)]
+                )
+            )
 
 
 class _FakeStreamConnection:
     def __init__(self) -> None:
         self.is_connected = True
+        self.session_id = "mock-session"
         self.joins: list[str] = []
         self.leaves: list[tuple[str, str]] = []
         self.updates: list[dict] = []
         self.fetches: list[dict] = []
-        self.order: list[int] = []
+        self.order: list[str] = []
         self.pending_fetch: asyncio.Future | None = None
         self.fetch_queue: list = []
         self.fetch_handler = None
@@ -1271,118 +1255,115 @@ class _FakeStreamConnection:
         self.next_join_epochs: list[str] = []
         self.join_hold: asyncio.Future | None = None
         self.epoch = "e" * 32
+        self.stream = types.SimpleNamespace(
+            JoinGroup=self._join,
+            LeaveGroup=self._leave,
+            Fetch=self._fetch,
+            UpdateBatches=self._update,
+        )
 
-    async def send(self, opcode, build=None, *, timeout_ms=None):
+    async def invoke(self, method, request, *, timeout_ms=None):
+        from nexo.errors import NotConnectedError
+
+        if not self.is_connected:
+            raise NotConnectedError()
+        return await method(request)
+
+    async def _join(self, request, *, timeout=None):
+        self.order.append("join")
+        epoch = (
+            self.next_join_epochs.pop(0) if self.next_join_epochs else self.epoch
+        )
+        self.joins.append(epoch)
+        member = f"consumer-{len(self.joins)}"
+        if self.join_hold is not None and len(self.joins) > 1:
+            await self.join_hold
+        return wire_codec.JoinGroupResponse(
+            ack_floor=0,
+            epoch=bytes.fromhex(epoch),
+            consumer_id=member,
+        )
+
+    async def _leave(self, request, *, timeout=None):
         from nexo.errors import NotMemberError
-        from nexo.protocol.codec import Cursor, FrameWriter
-        from nexo.protocol.generated import HEADER_SIZE, ResponseStatus, StreamOpcode
 
-        w = FrameWriter().begin()
-        if build is not None:
-            build(w)
-        cursor = Cursor(w.finish(1, opcode)[HEADER_SIZE:])
-        self.order.append(opcode)
-        if opcode == StreamOpcode.S_JOIN:
-            epoch = (
-                self.next_join_epochs.pop(0) if self.next_join_epochs else self.epoch
-            )
-            self.joins.append(epoch)
-            member = f"consumer-{len(self.joins)}"
-            if self.join_hold is not None and len(self.joins) > 1:
-                await self.join_hold
-            out = (
-                FrameWriter()
-                .begin()
-                .u64(0)
-                .uuid(epoch)
-                .string(member)
-                .finish(0, opcode)
-            )
-            return ResponseStatus.DATA, Cursor(out[HEADER_SIZE:])
-        if opcode == StreamOpcode.S_LEAVE:
-            cursor.read_string()
-            cursor.read_string()
-            consumer = cursor.read_string()
-            epoch = cursor.read_uuid()
-            self.leaves.append((consumer, epoch))
-            pending = self.pending_fetch
-            if pending is not None and not pending.done():
-                self.pending_fetch = None
-                pending.set_exception(NotMemberError("member left"))
-            return ResponseStatus.OK, Cursor(b"")
-        if opcode == StreamOpcode.S_FETCH:
-            cursor.read_string()
-            cursor.read_string()
-            cursor.read_string()
-            cursor.read_uuid()
-            self.fetches.append(
-                {
-                    "max_messages": cursor.read_u32(),
-                    "max_key_messages": cursor.read_u32(),
-                    "max_key_batches": cursor.read_u32(),
-                    "max_bytes": cursor.read_u32(),
-                    "wait_ms": cursor.read_u32(),
-                }
-            )
-            nxt = (
-                self.fetch_queue.pop(0)
-                if self.fetch_queue
-                else self.fetch_handler() if self.fetch_handler is not None else None
-            )
-            if asyncio.isfuture(nxt) or asyncio.iscoroutine(nxt):
-                nxt = await nxt
-            if isinstance(nxt, BaseException):
-                raise nxt
-            if nxt is not None:
-                return ResponseStatus.DATA, Cursor(nxt)
-            loop = asyncio.get_running_loop()
-            self.pending_fetch = loop.create_future()
-            return await self.pending_fetch
-        if opcode == StreamOpcode.S_UPDATE_BATCHES:
-            cursor.read_string()
-            cursor.read_string()
-            consumer = cursor.read_string()
-            epoch = cursor.read_uuid()
-            count = cursor.read_u32()
-            items = []
-            for _ in range(count):
-                items.append(
-                    {
-                        "receipt": cursor.read_uuid(),
-                        "completed": cursor.read_u32(),
-                        "flags": cursor.read_u8(),
-                    }
+        self.order.append("leave")
+        identity = request.identity
+        self.leaves.append((identity.consumer_id, identity.epoch.hex()))
+        pending = self.pending_fetch
+        if pending is not None and not pending.done():
+            self.pending_fetch = None
+            pending.set_exception(NotMemberError("member left"))
+        return wire_codec.LeaveGroupResponse()
+
+    async def _fetch(self, request, *, timeout=None):
+        self.order.append("fetch")
+        limits = request.limits
+        self.fetches.append(
+            {
+                "max_messages": limits.max_messages,
+                "max_key_messages": limits.max_key_messages,
+                "max_key_batches": limits.max_key_batches,
+                "max_bytes": limits.max_bytes,
+                "wait_ms": request.wait_ms,
+            }
+        )
+        nxt = (
+            self.fetch_queue.pop(0)
+            if self.fetch_queue
+            else self.fetch_handler() if self.fetch_handler is not None else None
+        )
+        if asyncio.isfuture(nxt) or asyncio.iscoroutine(nxt):
+            nxt = await nxt
+        if isinstance(nxt, BaseException):
+            raise nxt
+        if nxt is not None:
+            return nxt
+        loop = asyncio.get_running_loop()
+        self.pending_fetch = loop.create_future()
+        return await self.pending_fetch
+
+    async def _update(self, request, *, timeout=None):
+        from nexo.errors import ErrorCode
+
+        self.order.append("update")
+        identity = request.identity
+        items = [
+            {
+                "receipt": u.receipt.hex(),
+                "completed": u.completed,
+                "flags": u.disposition,
+            }
+            for u in request.updates
+        ]
+        self.updates.append(
+            {"consumer": identity.consumer_id, "epoch": identity.epoch.hex(), "items": items}
+        )
+        failures = []
+        if self.update_handler is not None:
+            failures = self.update_handler(items)
+            if asyncio.isfuture(failures) or asyncio.iscoroutine(failures):
+                failures = await failures
+        return wire_codec.UpdateBatchesResponse(
+            failures=[
+                wire_codec.UpdateFailure(
+                    receipt=bytes.fromhex(f["receipt"]),
+                    code=wire_codec.UPDATE_FAILURE_CODE_FENCED
+                    if f["code"] == ErrorCode.FENCED
+                    else wire_codec.UPDATE_FAILURE_CODE_UNSPECIFIED,
                 )
-            self.updates.append(
-                {"consumer": consumer, "epoch": epoch, "items": items}
-            )
-            if self.update_handler is not None:
-                payload = self.update_handler(items)
-                if asyncio.isfuture(payload) or asyncio.iscoroutine(payload):
-                    payload = await payload
-            else:
-                payload = FrameWriter().begin().u32(0).finish(0, 0)[HEADER_SIZE:]
-            return ResponseStatus.DATA, Cursor(payload)
-        raise RuntimeError(f"unexpected opcode {opcode}")
+                for f in failures
+            ]
+        )
 
 
 def _mock_page(batches, lease_ms=30000):
-    from nexo.protocol.codec import FrameWriter
-    from nexo.protocol.generated import DataType, HEADER_SIZE
+    return _page_response(batches, lease_ms)
 
-    payload = bytes([DataType.STRING]) + b"x"
-    w = FrameWriter().begin()
-    w.u64(lease_ms).u32(len(batches))
-    for key, seqs, receipt in batches:
-        w.uuid(receipt)
-        w.u16(len(key) if key else 0)
-        if key:
-            w.raw_bytes(key)
-        w.u32(len(seqs))
-        for seq in seqs:
-            w.u64(seq).u64(0).u32(len(payload)).raw_bytes(payload)
-    return w.finish(0, 0)[HEADER_SIZE:]
 
+_DISP_CHECKPOINT = wire_codec.BATCH_DISPOSITION_CHECKPOINT
+_DISP_RETRY = wire_codec.BATCH_DISPOSITION_RETRY
+_DISP_RELEASE = wire_codec.BATCH_DISPOSITION_RELEASE
 
 RECEIPT_A = "a" * 32
 RECEIPT_B = "b" * 32
@@ -1401,7 +1382,6 @@ def _mock_group(conn):
 @pytest.mark.asyncio
 class TestStreamContinuousExecutor:
     async def test_renews_held_batch_through_coalesced_updates(self):
-        from nexo.protocol.generated import StreamOpcode
 
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(
@@ -1421,7 +1401,7 @@ class TestStreamContinuousExecutor:
                         if any(
                             i["receipt"] == RECEIPT_A
                             and i["completed"] == 0
-                            and i["flags"] == 0
+                            and i["flags"] == _DISP_CHECKPOINT
                             for i in u["items"]
                         )
                     ]
@@ -1432,7 +1412,7 @@ class TestStreamContinuousExecutor:
             held.set()
             await wait_for(
                 lambda: any(
-                    i["receipt"] == RECEIPT_A and i["completed"] == 1 and i["flags"] == 0
+                    i["receipt"] == RECEIPT_A and i["completed"] == 1 and i["flags"] == _DISP_CHECKPOINT
                     for u in fake.updates
                     for i in u["items"]
                 ),
@@ -1443,9 +1423,6 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_stale_batch_fenced_without_rejoin(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import ErrorCode, HEADER_SIZE
-
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(
             _mock_page(
@@ -1467,11 +1444,7 @@ class TestStreamContinuousExecutor:
                 if i["receipt"] == RECEIPT_A and not fenced_a:
                     fenced_a = True
                     failures.append(i)
-            w = FrameWriter().begin()
-            w.u32(len(failures))
-            for f in failures:
-                w.uuid(f["receipt"]).u8(ErrorCode.FENCED)
-            return w.finish(0, 0)[HEADER_SIZE:]
+            return [{"receipt": f["receipt"], "code": ErrorCode.FENCED} for f in failures]
 
         fake.update_handler = update_handler
 
@@ -1575,10 +1548,6 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_stop_during_pending_fetch_leaves_without_waiting_long_poll(self):
-        from nexo.protocol.generated import (
-            FLAG_STREAM_S_UPDATE_BATCH_RELEASE,
-            StreamOpcode,
-        )
 
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(_mock_page([(b"a", [1, 2], RECEIPT_A)]))
@@ -1604,16 +1573,14 @@ class TestStreamContinuousExecutor:
         await stopping
         assert loop.time() - started < 5.0
 
-        last_update = len(fake.order) - 1 - fake.order[::-1].index(
-            StreamOpcode.S_UPDATE_BATCHES
-        )
-        leave_idx = fake.order.index(StreamOpcode.S_LEAVE)
+        last_update = len(fake.order) - 1 - fake.order[::-1].index("update")
+        leave_idx = fake.order.index("leave")
         assert -1 < last_update < leave_idx
         assert len(fake.leaves) == 1
         assert any(
             i["receipt"] == RECEIPT_A
             and i["completed"] == 1
-            and i["flags"] & FLAG_STREAM_S_UPDATE_BATCH_RELEASE
+            and i["flags"] == _DISP_RELEASE
             for u in fake.updates
             for i in u["items"]
         )
@@ -1730,18 +1697,11 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_leaves_once_on_fatal_update_outcome_with_pending_fetch(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import ErrorCode, HEADER_SIZE
-
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(_mock_page([(b"a", [1], RECEIPT_A)]))
 
         def update_handler(items):
-            w = FrameWriter().begin()
-            w.u32(len(items))
-            for f in items:
-                w.uuid(f["receipt"]).u8(ErrorCode.INVALID_ARGUMENT)
-            return w.finish(0, 0)[HEADER_SIZE:]
+            return [{"receipt": f["receipt"], "code": ErrorCode.INVALID_ARGUMENT} for f in items]
 
         fake.update_handler = update_handler
 
@@ -1759,7 +1719,6 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_cooperative_cancel_does_not_fail_subscription(self):
-        from nexo.protocol.generated import FLAG_STREAM_S_UPDATE_BATCH_RETRY
 
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(_mock_page([(b"a", [1, 2], RECEIPT_A)]))
@@ -1790,7 +1749,7 @@ class TestStreamContinuousExecutor:
                 lambda: any(
                     i["receipt"] == RECEIPT_A
                     and i["completed"] == 0
-                    and i["flags"] & FLAG_STREAM_S_UPDATE_BATCH_RETRY
+                    and i["flags"] == _DISP_RETRY
                     for u in fake.updates
                     for i in u["items"]
                 ),
@@ -1809,9 +1768,6 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_fails_on_duplicate_outcome_receipt_in_update_response(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import ErrorCode, HEADER_SIZE
-
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(
             _mock_page(
@@ -1825,18 +1781,17 @@ class TestStreamContinuousExecutor:
         first = True
 
         def ok_payload():
-            return FrameWriter().begin().u32(0).finish(0, 0)[HEADER_SIZE:]
+            return []
 
         def update_handler(items):
             nonlocal first
             if first:
                 first = False
                 return update_gate
-            w = FrameWriter().begin()
-            w.u32(len(items))
-            for _f in items:
-                w.uuid(items[0]["receipt"]).u8(ErrorCode.FENCED)
-            return w.finish(0, 0)[HEADER_SIZE:]
+            return [
+                {"receipt": items[0]["receipt"], "code": ErrorCode.FENCED}
+                for _f in items
+            ]
 
         fake.update_handler = update_handler
 
@@ -1906,9 +1861,6 @@ class TestStreamContinuousExecutor:
                 gate.set()
 
     async def test_capacity_stays_balanced_when_abort_races_settlement(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import ErrorCode, HEADER_SIZE
-
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(
             _mock_page([(b"a", [1], RECEIPT_A)], lease_ms=90)
@@ -1925,11 +1877,7 @@ class TestStreamContinuousExecutor:
                 if i["receipt"] == RECEIPT_A and not fenced_a:
                     fenced_a = True
                     failures.append(i)
-            w = FrameWriter().begin()
-            w.u32(len(failures))
-            for f in failures:
-                w.uuid(f["receipt"]).u8(ErrorCode.FENCED)
-            return w.finish(0, 0)[HEADER_SIZE:]
+            return [{"receipt": f["receipt"], "code": ErrorCode.FENCED} for f in failures]
 
         fake.update_handler = update_handler
 
@@ -2007,8 +1955,6 @@ class TestStreamContinuousExecutor:
         )
 
     async def test_accepts_successor_before_previous_update_response(self):
-        from nexo.protocol.codec import FrameWriter
-        from nexo.protocol.generated import HEADER_SIZE
 
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(_mock_page([(b"a", [1], RECEIPT_A)]))
@@ -2032,11 +1978,11 @@ class TestStreamContinuousExecutor:
             if first:
                 first = False
                 assert items == [
-                    {"receipt": RECEIPT_A, "completed": 1, "flags": 0}
+                    {"receipt": RECEIPT_A, "completed": 1, "flags": _DISP_CHECKPOINT}
                 ]
                 fetch_gate.set_result(None)
                 await reply_gate
-            return FrameWriter().begin().u32(0).finish(0, 0)[HEADER_SIZE:]
+            return []
 
         fake.fetch_handler = fetch_handler
         fake.update_handler = update_handler
@@ -2232,7 +2178,6 @@ class TestStreamContinuousExecutor:
             await sub.stop()
 
     async def test_releases_unstarted_blocked_batch_during_stop(self):
-        from nexo.protocol.generated import FLAG_STREAM_S_UPDATE_BATCH_RELEASE
 
         fake = _FakeStreamConnection()
         fake.fetch_queue.append(_mock_page([(b"a", [1], RECEIPT_A)]))
@@ -2280,7 +2225,7 @@ class TestStreamContinuousExecutor:
             assert any(
                 i["receipt"] == RECEIPT_B
                 and i["completed"] == 0
-                and (i["flags"] & FLAG_STREAM_S_UPDATE_BATCH_RELEASE) != 0
+                and (i["flags"] == _DISP_RELEASE) != 0
                 for u in fake.updates
                 for i in u["items"]
             )

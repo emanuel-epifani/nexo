@@ -2,9 +2,9 @@ pub mod config;
 mod domain;
 pub mod manager;
 pub mod options;
-pub mod tcp;
 pub mod worker;
 
 pub use domain::definition::{QueueConfig, QueueDefinition};
 pub use domain::message::{DlqMessage, Message, PushItem};
+pub use domain::types::QUEUE_MAX_PUSH_ITEMS;
 pub use manager::QueueManager;

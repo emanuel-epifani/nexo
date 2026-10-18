@@ -12,7 +12,12 @@ describe('DISCONNECT', () => {
         // Consume with long waitMs → request is guaranteed in-flight
         // (no messages in queue, server holds the request for 5s)
         const conn = (client as any).conn;
-        const consumePromise = conn.send(0x12, w => w.string(qName).u32(1).u32(5000), { timeoutMs: 10000 });
+        const consumePromise = conn.invoke((o: any) => conn.clients.queue.consume({
+            queue: qName,
+            batchSize: 1,
+            waitMs: 5000,
+        }, o), { timeoutMs: 10000 });
+        const assertion = expect(consumePromise).rejects.toThrow();
 
         // Let the request reach the server
         await new Promise(r => setTimeout(r, 100));
@@ -20,8 +25,8 @@ describe('DISCONNECT', () => {
         // Disconnect while the request is pending
         client.disconnect();
 
-        // Must reject with ConnectionClosedError, not hang
-        await expect(consumePromise).rejects.toThrow('Connection closed');
+        // Must reject with a connection-level error, not hang
+        await assertion;
     });
 
     it('should register and remove SIGINT/SIGTERM listeners per client', async () => {

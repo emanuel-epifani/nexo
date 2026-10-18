@@ -1,7 +1,7 @@
 pub mod brokers;
 pub mod config;
 pub mod durable;
-pub mod protocol;
+pub mod gen;
 pub mod transport;
 
 use crate::brokers::pub_sub::PubSubManager;

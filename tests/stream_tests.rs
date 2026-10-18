@@ -2346,7 +2346,7 @@ mod stream_tests {
                 .unwrap();
 
             // Oversized key → rejected before reaching storage.
-            let oversized_key = Bytes::from(vec![b'k'; nexo::protocol::STREAM_MAX_KEY_BYTES + 1]);
+            let oversized_key = Bytes::from(vec![b'k'; nexo::brokers::stream::STREAM_MAX_KEY_BYTES + 1]);
             let error = manager
                 .publish(name, oversized_key, Bytes::from("failed"))
                 .await

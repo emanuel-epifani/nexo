@@ -31,17 +31,14 @@ use crate::brokers::stream::domain::ops::{Command, StreamDomain, StreamReply, St
 use crate::brokers::stream::domain::storage::{self, SPEC};
 use crate::brokers::stream::domain::types::{
     event_logical_bytes, fetch_batch_header_bytes, fetch_event_encoded_bytes,
-    FETCH_PAGE_HEADER_BYTES,
+    FETCH_PAGE_HEADER_BYTES, STREAM_MAX_FETCH_BATCH_SIZE, STREAM_MAX_KEY_BATCH_SIZE,
+    STREAM_MAX_KEY_BYTES, STREAM_MAX_PUBLISH_BATCH,
 };
 use crate::brokers::stream::options::{SeekTarget, StreamCreateOptions};
 use crate::brokers::{
     validate_resource_name, BrokerError, BrokerErrorKind, ProvisionResult,
 };
 use crate::durable::{now_millis, EngineHandle, Store};
-use crate::protocol::{
-    STREAM_MAX_FETCH_BATCH_SIZE, STREAM_MAX_KEY_BATCH_SIZE, STREAM_MAX_KEY_BYTES,
-    STREAM_MAX_PUBLISH_BATCH,
-};
 
 /// Absolute per-record storage bound (defense in depth; the effective fetch
 /// budget is usually much tighter).

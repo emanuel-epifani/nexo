@@ -31,8 +31,8 @@ use crate::brokers::queue::options::QueueCreateOptions;
 use crate::brokers::{
     validate_resource_name, BrokerError, BrokerErrorKind, ProvisionResult,
 };
+use crate::brokers::queue::domain::types::QUEUE_MAX_PUSH_ITEMS;
 use crate::durable::{now_millis, EngineHandle, Store};
-use crate::protocol::QUEUE_MAX_PUSH_ITEMS;
 
 /// Visibility-expiry sweep cadence. Deadlines are evaluated against durable
 /// `visible_at` values inside the writer transaction, so this only bounds

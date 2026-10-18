@@ -1,150 +1,574 @@
 {
-  "protocolVersion": 10,
-  "header": {
-    "size": 11,
-    "offsets": {
-      "VERSION": 0,
-      "TYPE": 1,
-      "META": 2,
-      "ID": 3,
-      "PAYLOAD_LEN": 7
+  "version": 12,
+  "constants": {
+    "META_OK": 0,
+    "META_ERROR": 1
+  },
+  "enums": {
+    "FrameType": {
+      "REQUEST": 1,
+      "RESPONSE": 2,
+      "PUSH_PUBSUB": 3
+    },
+    "ProvisionOutcome": {
+      "UNSPECIFIED": 0,
+      "CREATED": 1,
+      "UNCHANGED": 2
+    },
+    "NexoErrorCode": {
+      "UNSPECIFIED": 0,
+      "INTERNAL": 1,
+      "INVALID_ARGUMENT": 2,
+      "RESOURCE_NOT_FOUND": 3,
+      "RESOURCE_CONFIG_CONFLICT": 4,
+      "NOT_AUTHORIZED": 5,
+      "FENCED": 6,
+      "NOT_MEMBER": 7,
+      "SLOW_CONSUMER": 8,
+      "STORAGE_ERROR": 9,
+      "NO_SESSION": 10
+    },
+    "BatchDisposition": {
+      "UNSPECIFIED": 0,
+      "CHECKPOINT": 1,
+      "RETRY": 2,
+      "RELEASE": 3
+    },
+    "UpdateFailureCode": {
+      "UNSPECIFIED": 0,
+      "INVALID_ARGUMENT": 1,
+      "FENCED": 2
+    },
+    "SeekTarget": {
+      "UNSPECIFIED": 0,
+      "BEGINNING": 1,
+      "END": 2
     }
   },
-  "frameTypes": {
-    "REQUEST": 1,
-    "RESPONSE": 2,
-    "PUSH_PUBSUB": 3,
-    "REQUEST_NO_RESPONSE": 4
-  },
-  "responseStatuses": {
-    "OK": 0,
-    "ERR": 1,
-    "NULL": 2,
-    "DATA": 3
-  },
-  "errorCodes": {
-    "INTERNAL": 0,
-    "INVALID_ARGUMENT": 1,
-    "RESOURCE_NOT_FOUND": 2,
-    "RESOURCE_CONFIG_CONFLICT": 3,
-    "NOT_AUTHORIZED": 4,
-    "FENCED": 5,
-    "NOT_MEMBER": 6,
-    "SLOW_CONSUMER": 7,
-    "STORAGE_ERROR": 8,
-    "PROTOCOL_ERROR": 9
-  },
-  "provisionStatuses": {
-    "CREATED": 1,
-    "UNCHANGED": 2
-  },
-  "dataTypes": {
-    "RAW": 0,
-    "STRING": 1,
-    "JSON": 2,
-    "INT": 3
-  },
-  "opcodes": {
-    "debug": {
-      "values": {
-        "ECHO": 0
-      }
+  "types": {
+    "FrameHeader": {
+      "version": "u8",
+      "frame_type": "FrameType",
+      "meta": "u8",
+      "correlation_id": "u32",
+      "payload_len": "u32"
     },
-    "store": {
-      "range": [2, 15],
-      "values": {
-        "MAP_SET": 2,
-        "MAP_GET": 3,
-        "MAP_DEL": 4,
-        "MAP_INCR": 5,
-        "MAP_CLEAR_ALL": 6,
-        "MAP_CLEAR_PREFIX": 7
-      }
+    "ErrorDetail": {
+      "code": "NexoErrorCode",
+      "details": "bytes",
+      "message": "string"
     },
-    "queue": {
-      "range": [16, 31],
-      "values": {
-        "Q_CREATE": 16,
-        "Q_PUSH": 17,
-        "Q_CONSUME": 18,
-        "Q_ACK": 19,
-        "Q_EXISTS": 20,
-        "Q_DELETE": 21,
-        "Q_PEEK_DLQ": 22,
-        "Q_MOVE_TO_QUEUE": 23,
-        "Q_DELETE_DLQ": 24,
-        "Q_PURGE_DLQ": 25,
-        "Q_NACK": 26,
-        "Q_DESCRIBE": 27
-      }
+    "SessionHello": {
+      "session_id": "string"
     },
-    "pubsub": {
-      "range": [33, 47],
-      "values": {
-        "PUB": 33,
-        "SUB": 34,
-        "UNSUB": 35
-      }
+    "SessionReady": {},
+    "MapSetRequest": {
+      "key": "string",
+      "value": "bytes",
+      "ttl_seconds": "u64?"
     },
-    "stream": {
-      "range": [48, 63],
-      "values": {
-        "S_CREATE": 48,
-        "S_PUB": 49,
-        "S_FETCH": 50,
-        "S_JOIN": 51,
-        "S_UPDATE_BATCH": 52,
-        "S_EXISTS": 53,
-        "S_DELETE": 54,
-        "S_DESCRIBE": 55,
-        "S_SEEK": 56,
-        "S_LEAVE": 57,
-        "S_PEEK_DLS": 58,
-        "S_MOVE_TO_STREAM": 59,
-        "S_DELETE_DLS": 60,
-        "S_PURGE_DLS": 61,
-        "S_UPDATE_BATCHES": 62
-      }
+    "MapSetResponse": {},
+    "MapGetRequest": {
+      "key": "string"
+    },
+    "MapGetResponse": {
+      "value": "bytes?"
+    },
+    "MapDeleteRequest": {
+      "key": "string"
+    },
+    "MapDeleteResponse": {},
+    "MapIncrementRequest": {
+      "key": "string",
+      "delta": "i64"
+    },
+    "MapIncrementResponse": {
+      "value": "i64"
+    },
+    "MapClearAllRequest": {},
+    "MapClearAllResponse": {
+      "deleted": "u64"
+    },
+    "MapClearPrefixRequest": {
+      "prefix": "string"
+    },
+    "MapClearPrefixResponse": {
+      "deleted": "u64"
+    },
+    "QueueDefinition": {
+      "name": "string",
+      "visibility_timeout_ms": "u64",
+      "max_deliveries": "u32"
+    },
+    "CreateQueueRequest": {
+      "queue": "string",
+      "visibility_timeout_ms": "u64?",
+      "max_deliveries": "u32?"
+    },
+    "CreateQueueResponse": {
+      "outcome": "ProvisionOutcome",
+      "definition": "QueueDefinition"
+    },
+    "PushItem": {
+      "payload": "bytes",
+      "priority": "u32?"
+    },
+    "PushRequest": {
+      "queue": "string",
+      "items": "PushItem[]"
+    },
+    "PushResponse": {},
+    "QueueMessage": {
+      "id": "bytes",
+      "delivery_token": "u64",
+      "payload": "bytes"
+    },
+    "ConsumeRequest": {
+      "queue": "string",
+      "batch_size": "u32",
+      "wait_ms": "u32"
+    },
+    "ConsumeResponse": {
+      "messages": "QueueMessage[]"
+    },
+    "AckRequest": {
+      "queue": "string",
+      "id": "bytes",
+      "delivery_token": "u64"
+    },
+    "AckResponse": {
+      "found": "bool"
+    },
+    "NackRequest": {
+      "queue": "string",
+      "id": "bytes",
+      "delivery_token": "u64",
+      "reason": "string"
+    },
+    "NackResponse": {
+      "found": "bool"
+    },
+    "QueueExistsRequest": {
+      "queue": "string"
+    },
+    "QueueExistsResponse": {
+      "exists": "bool"
+    },
+    "DescribeQueueRequest": {
+      "queue": "string"
+    },
+    "DescribeQueueResponse": {
+      "definition": "QueueDefinition"
+    },
+    "DeleteQueueRequest": {
+      "queue": "string"
+    },
+    "DeleteQueueResponse": {},
+    "DlqMessage": {
+      "id": "bytes",
+      "payload": "bytes",
+      "attempts": "u32",
+      "failure_reason": "string"
+    },
+    "PeekDlqRequest": {
+      "queue": "string",
+      "limit": "u32",
+      "offset": "u32"
+    },
+    "PeekDlqResponse": {
+      "total": "u32",
+      "messages": "DlqMessage[]"
+    },
+    "MoveToQueueRequest": {
+      "queue": "string",
+      "message_id": "bytes"
+    },
+    "MoveToQueueResponse": {
+      "found": "bool"
+    },
+    "DeleteDlqRequest": {
+      "queue": "string",
+      "message_id": "bytes"
+    },
+    "DeleteDlqResponse": {
+      "found": "bool"
+    },
+    "PurgeDlqRequest": {
+      "queue": "string"
+    },
+    "PurgeDlqResponse": {
+      "purged": "u32"
+    },
+    "PublishRequest": {
+      "topic": "string",
+      "payload": "bytes",
+      "retain": "bool",
+      "clear": "bool",
+      "ttl_seconds": "u32?"
+    },
+    "PublishResponse": {
+      "recipients": "u32"
+    },
+    "SubscribeRequest": {
+      "session_id": "string",
+      "topic": "string"
+    },
+    "SubscribeResponse": {},
+    "UnsubscribeRequest": {
+      "session_id": "string",
+      "topic": "string"
+    },
+    "UnsubscribeResponse": {},
+    "PubSubMessage": {
+      "topic": "string",
+      "payload": "bytes"
+    },
+    "ConsumerIdentity": {
+      "session_id": "string",
+      "consumer_id": "string",
+      "epoch": "bytes"
+    },
+    "StreamDefinition": {
+      "name": "string",
+      "retention_max_age_ms": "u64?",
+      "retention_max_bytes": "u64?",
+      "max_ack_pending": "u64",
+      "max_ack_pending_bytes": "u64",
+      "ack_wait_ms": "u64",
+      "max_deliveries": "u32"
+    },
+    "CreateStreamRequest": {
+      "stream": "string",
+      "retention_max_age_ms": "u64?",
+      "retention_max_bytes": "u64?"
+    },
+    "CreateStreamResponse": {
+      "outcome": "ProvisionOutcome",
+      "definition": "StreamDefinition"
+    },
+    "StreamPubItem": {
+      "key": "bytes",
+      "payload": "bytes"
+    },
+    "StreamServicePublishRequest": {
+      "stream": "string",
+      "items": "StreamPubItem[]"
+    },
+    "StreamServicePublishResponse": {
+      "seqs": "u64[]"
+    },
+    "FetchLimits": {
+      "max_messages": "u32",
+      "max_key_messages": "u32",
+      "max_key_batches": "u32",
+      "max_bytes": "u32"
+    },
+    "FetchRequest": {
+      "stream": "string",
+      "group": "string",
+      "identity": "ConsumerIdentity",
+      "limits": "FetchLimits",
+      "wait_ms": "u32"
+    },
+    "StreamMessage": {
+      "seq": "u64",
+      "timestamp": "u64",
+      "payload": "bytes"
+    },
+    "FetchBatch": {
+      "receipt": "bytes",
+      "key": "bytes",
+      "messages": "StreamMessage[]"
+    },
+    "FetchResponse": {
+      "lease_ms": "u64",
+      "batches": "FetchBatch[]"
+    },
+    "JoinGroupRequest": {
+      "stream": "string",
+      "group": "string",
+      "session_id": "string"
+    },
+    "JoinGroupResponse": {
+      "ack_floor": "u64",
+      "epoch": "bytes",
+      "consumer_id": "string"
+    },
+    "LeaveGroupRequest": {
+      "stream": "string",
+      "group": "string",
+      "identity": "ConsumerIdentity"
+    },
+    "LeaveGroupResponse": {},
+    "BatchUpdate": {
+      "receipt": "bytes",
+      "completed": "u32",
+      "disposition": "BatchDisposition"
+    },
+    "UpdateBatchRequest": {
+      "stream": "string",
+      "group": "string",
+      "identity": "ConsumerIdentity",
+      "receipt": "bytes",
+      "completed": "u32",
+      "disposition": "BatchDisposition"
+    },
+    "UpdateBatchResponse": {},
+    "UpdateBatchesRequest": {
+      "stream": "string",
+      "group": "string",
+      "identity": "ConsumerIdentity",
+      "updates": "BatchUpdate[]"
+    },
+    "UpdateFailure": {
+      "receipt": "bytes",
+      "code": "UpdateFailureCode"
+    },
+    "UpdateBatchesResponse": {
+      "failures": "UpdateFailure[]"
+    },
+    "SeekRequest": {
+      "stream": "string",
+      "group": "string",
+      "target": "SeekTarget"
+    },
+    "SeekResponse": {},
+    "StreamExistsRequest": {
+      "stream": "string"
+    },
+    "StreamExistsResponse": {
+      "exists": "bool"
+    },
+    "DescribeStreamRequest": {
+      "stream": "string"
+    },
+    "DescribeStreamResponse": {
+      "definition": "StreamDefinition"
+    },
+    "DeleteStreamRequest": {
+      "stream": "string"
+    },
+    "DeleteStreamResponse": {},
+    "DlsEntry": {
+      "seq": "u64",
+      "reason": "string",
+      "attempts": "u32",
+      "key": "bytes"
+    },
+    "PeekDlsRequest": {
+      "stream": "string",
+      "group": "string",
+      "limit": "u32",
+      "offset": "u32"
+    },
+    "PeekDlsResponse": {
+      "entries": "DlsEntry[]"
+    },
+    "MoveToStreamRequest": {
+      "stream": "string",
+      "group": "string",
+      "seq": "u64"
+    },
+    "MoveToStreamResponse": {},
+    "DeleteDlsRequest": {
+      "stream": "string",
+      "group": "string",
+      "seq": "u64"
+    },
+    "DeleteDlsResponse": {},
+    "PurgeDlsRequest": {
+      "stream": "string",
+      "group": "string"
+    },
+    "PurgeDlsResponse": {
+      "purged": "u32"
     }
   },
-  "commandFlags": {
-    "store": {
-      "MAP_SET": {
-        "HAS_TTL": 1
-      }
+  "ops": {
+    "session_hello": {
+      "id": 1,
+      "req": "SessionHello",
+      "res": "SessionReady"
     },
-    "queue": {
-      "Q_CREATE": {
-        "HAS_VISIBILITY_TIMEOUT": 1,
-        "HAS_MAX_DELIVERIES": 2
-      },
-      "Q_PUSH": {
-        "HAS_PRIORITY": 1
-      }
+    "map_set": {
+      "id": 10,
+      "req": "MapSetRequest",
+      "res": "MapSetResponse"
     },
-    "pubsub": {
-      "PUB": {
-        "RETAIN": 1,
-        "HAS_TTL": 2,
-        "CLEAR": 4
-      }
+    "map_get": {
+      "id": 11,
+      "req": "MapGetRequest",
+      "res": "MapGetResponse"
     },
-    "stream": {
-      "S_CREATE": {
-        "HAS_MAX_AGE": 1,
-        "HAS_MAX_BYTES": 2
-      },
-      "S_UPDATE_BATCH": {
-        "RETRY": 1,
-        "RELEASE": 2
-      }
+    "map_delete": {
+      "id": 12,
+      "req": "MapDeleteRequest",
+      "res": "MapDeleteResponse"
+    },
+    "map_increment": {
+      "id": 13,
+      "req": "MapIncrementRequest",
+      "res": "MapIncrementResponse"
+    },
+    "map_clear_all": {
+      "id": 14,
+      "req": "MapClearAllRequest",
+      "res": "MapClearAllResponse"
+    },
+    "map_clear_prefix": {
+      "id": 15,
+      "req": "MapClearPrefixRequest",
+      "res": "MapClearPrefixResponse"
+    },
+    "create_queue": {
+      "id": 20,
+      "req": "CreateQueueRequest",
+      "res": "CreateQueueResponse"
+    },
+    "push": {
+      "id": 21,
+      "req": "PushRequest",
+      "res": "PushResponse"
+    },
+    "consume": {
+      "id": 22,
+      "req": "ConsumeRequest",
+      "res": "ConsumeResponse"
+    },
+    "ack": {
+      "id": 23,
+      "req": "AckRequest",
+      "res": "AckResponse"
+    },
+    "nack": {
+      "id": 24,
+      "req": "NackRequest",
+      "res": "NackResponse"
+    },
+    "queue_exists": {
+      "id": 25,
+      "req": "QueueExistsRequest",
+      "res": "QueueExistsResponse"
+    },
+    "describe_queue": {
+      "id": 26,
+      "req": "DescribeQueueRequest",
+      "res": "DescribeQueueResponse"
+    },
+    "delete_queue": {
+      "id": 27,
+      "req": "DeleteQueueRequest",
+      "res": "DeleteQueueResponse"
+    },
+    "peek_dlq": {
+      "id": 28,
+      "req": "PeekDlqRequest",
+      "res": "PeekDlqResponse"
+    },
+    "move_to_queue": {
+      "id": 29,
+      "req": "MoveToQueueRequest",
+      "res": "MoveToQueueResponse"
+    },
+    "delete_dlq": {
+      "id": 30,
+      "req": "DeleteDlqRequest",
+      "res": "DeleteDlqResponse"
+    },
+    "purge_dlq": {
+      "id": 31,
+      "req": "PurgeDlqRequest",
+      "res": "PurgeDlqResponse"
+    },
+    "publish": {
+      "id": 40,
+      "req": "PublishRequest",
+      "res": "PublishResponse"
+    },
+    "subscribe": {
+      "id": 41,
+      "req": "SubscribeRequest",
+      "res": "SubscribeResponse"
+    },
+    "unsubscribe": {
+      "id": 42,
+      "req": "UnsubscribeRequest",
+      "res": "UnsubscribeResponse"
+    },
+    "create_stream": {
+      "id": 50,
+      "req": "CreateStreamRequest",
+      "res": "CreateStreamResponse"
+    },
+    "stream_publish": {
+      "id": 51,
+      "req": "StreamServicePublishRequest",
+      "res": "StreamServicePublishResponse"
+    },
+    "fetch": {
+      "id": 52,
+      "req": "FetchRequest",
+      "res": "FetchResponse"
+    },
+    "join_group": {
+      "id": 53,
+      "req": "JoinGroupRequest",
+      "res": "JoinGroupResponse"
+    },
+    "update_batch": {
+      "id": 54,
+      "req": "UpdateBatchRequest",
+      "res": "UpdateBatchResponse"
+    },
+    "update_batches": {
+      "id": 55,
+      "req": "UpdateBatchesRequest",
+      "res": "UpdateBatchesResponse"
+    },
+    "seek": {
+      "id": 56,
+      "req": "SeekRequest",
+      "res": "SeekResponse"
+    },
+    "stream_exists": {
+      "id": 57,
+      "req": "StreamExistsRequest",
+      "res": "StreamExistsResponse"
+    },
+    "describe_stream": {
+      "id": 58,
+      "req": "DescribeStreamRequest",
+      "res": "DescribeStreamResponse"
+    },
+    "delete_stream": {
+      "id": 59,
+      "req": "DeleteStreamRequest",
+      "res": "DeleteStreamResponse"
+    },
+    "leave_group": {
+      "id": 60,
+      "req": "LeaveGroupRequest",
+      "res": "LeaveGroupResponse"
+    },
+    "peek_dls": {
+      "id": 61,
+      "req": "PeekDlsRequest",
+      "res": "PeekDlsResponse"
+    },
+    "move_to_stream": {
+      "id": 62,
+      "req": "MoveToStreamRequest",
+      "res": "MoveToStreamResponse"
+    },
+    "delete_dls": {
+      "id": 63,
+      "req": "DeleteDlsRequest",
+      "res": "DeleteDlsResponse"
+    },
+    "purge_dls": {
+      "id": 64,
+      "req": "PurgeDlsRequest",
+      "res": "PurgeDlsResponse"
     }
-  },
-  "limits": {
-    "QUEUE_MAX_PUSH_ITEMS": 10000,
-    "STREAM_MAX_PUBLISH_BATCH": 65536,
-    "STREAM_MAX_FETCH_BATCH_SIZE": 65536,
-    "STREAM_MAX_KEY_BATCH_SIZE": 1024,
-    "STREAM_MAX_KEY_BYTES": 65535
   }
 }

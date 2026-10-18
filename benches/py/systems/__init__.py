@@ -1,0 +1,9 @@
+from typing import Protocol
+
+
+class BenchSystem(Protocol):
+    name: str
+
+    async def setup(self) -> None: ...
+    async def push(self, i: int) -> None: ...
+    async def teardown(self) -> None: ...

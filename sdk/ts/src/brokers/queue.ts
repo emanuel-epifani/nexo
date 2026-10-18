@@ -1,18 +1,13 @@
-import { NexoConnection } from '../transport/tcp/connection';
+import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { DEFAULT_CONFIG } from '../config';
 import { ConnectionClosedError, ProtocolError, RequestTimeoutError, RequestCancelledError } from '../errors';
 import { runConcurrent } from '../utils/concurrent';
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
-import {
-  FLAG_QUEUE_Q_CREATE_HAS_MAX_DELIVERIES,
-  FLAG_QUEUE_Q_CREATE_HAS_VISIBILITY_TIMEOUT,
-  FLAG_QUEUE_Q_PUSH_HAS_PRIORITY,
-  ProvisionStatus as WireProvisionStatus,
-  QueueOpcode,
-} from '../protocol/generated';
-import { Cursor } from '../protocol/codec';
+import { decodeData, encodeData } from '../data';
+import { ProvisionOutcome as ProtoProvisionOutcome } from '../gen/wire_codec';
+import type { QueueDefinition as ProtoQueueDefinition } from '../gen/wire_codec';
 
 const CONSUME_TIMEOUT_MARGIN_MS = 5000;
 
@@ -52,147 +47,134 @@ export interface DlqPeekOptions {
   offset?: number;
 }
 
-function readQueueDefinition(cursor: Cursor): QueueDefinition {
+function hexId(id: Uint8Array): string {
+  return Buffer.from(id).toString('hex');
+}
+
+function unhexId(hex: string): Uint8Array {
+  const buf = Buffer.from(hex, 'hex');
+  if (buf.length !== 16) throw new ProtocolError(`Invalid message id: ${hex}`);
+  return buf;
+}
+
+function readQueueDefinition(def: ProtoQueueDefinition): QueueDefinition {
   return {
-    name: cursor.readString(),
+    name: def.name,
     config: {
-      visibilityTimeoutMs: Number(cursor.readU64()),
-      maxDeliveries: cursor.readU32(),
+      visibilityTimeoutMs: Number(def.visibilityTimeoutMs),
+      maxDeliveries: def.maxDeliveries,
     },
   };
 }
 
-function readProvisionStatus(cursor: Cursor): ProvisionOutcome {
-  const status = cursor.readU8();
-  if (status === WireProvisionStatus.CREATED) return 'created';
-  if (status === WireProvisionStatus.UNCHANGED) return 'unchanged';
-  throw new ProtocolError(`Unknown queue provision status: ${status}`);
+function readProvisionOutcome(outcome: ProtoProvisionOutcome): ProvisionOutcome {
+  if (outcome === ProtoProvisionOutcome.CREATED) return 'created';
+  if (outcome === ProtoProvisionOutcome.UNCHANGED) return 'unchanged';
+  throw new ProtocolError(`Unknown queue provision outcome: ${outcome}`);
 }
 
 const QueueCommands = {
-  create: async (conn: NexoConnection, name: string, options: QueueCreateOptions): Promise<ProvisionResult<QueueDefinition>> => {
-    const hasVto = options.visibilityTimeoutMs !== undefined;
-    const hasDeliveries = options.maxDeliveries !== undefined;
-    const flags = (hasVto ? FLAG_QUEUE_Q_CREATE_HAS_VISIBILITY_TIMEOUT : 0x00) | (hasDeliveries ? FLAG_QUEUE_Q_CREATE_HAS_MAX_DELIVERIES : 0x00);
-    const res = await conn.send(QueueOpcode.Q_CREATE, w => {
-      w.string(name).u8(flags);
-      if (hasVto) w.u64(options.visibilityTimeoutMs!);
-      if (hasDeliveries) w.u32(options.maxDeliveries!);
-    });
+  create: async (session: NexoSession, name: string, options: QueueCreateOptions): Promise<ProvisionResult<QueueDefinition>> => {
+    const res = await session.invoke(o => session.clients.queue.createQueue({
+      queue: name,
+      visibilityTimeoutMs: options.visibilityTimeoutMs !== undefined ? BigInt(options.visibilityTimeoutMs) : undefined,
+      maxDeliveries: options.maxDeliveries,
+    }, o));
     return {
-      status: readProvisionStatus(res.cursor),
-      definition: readQueueDefinition(res.cursor),
+      status: readProvisionOutcome(res.outcome),
+      definition: readQueueDefinition(res.definition!),
     };
   },
 
-  describe: async (conn: NexoConnection, name: string): Promise<QueueDefinition> => {
-    const res = await conn.send(QueueOpcode.Q_DESCRIBE, w => w.string(name));
-    return readQueueDefinition(res.cursor);
+  describe: async (session: NexoSession, name: string): Promise<QueueDefinition> => {
+    const res = await session.invoke(o => session.clients.queue.describeQueue({ queue: name }, o));
+    return readQueueDefinition(res.definition!);
   },
 
-  exists: async (conn: NexoConnection, name: string): Promise<boolean> => {
-    const res = await conn.send(QueueOpcode.Q_EXISTS, w => w.string(name));
-    return res.cursor.readU8() === 1;
+  exists: async (session: NexoSession, name: string): Promise<boolean> => {
+    const res = await session.invoke(o => session.clients.queue.queueExists({ queue: name }, o));
+    return res.exists;
   },
 
-  delete: (conn: NexoConnection, name: string) =>
-    conn.send(QueueOpcode.Q_DELETE, w => w.string(name)),
+  delete: (session: NexoSession, name: string) =>
+    session.invoke(o => session.clients.queue.deleteQueue({ queue: name }, o)),
 
-  push: (conn: NexoConnection, name: string, data: any, options: QueuePushOptions) => {
-    const hasPriority = options.priority !== undefined;
-    const flags = hasPriority ? FLAG_QUEUE_Q_PUSH_HAS_PRIORITY : 0x00;
-    return conn.send(QueueOpcode.Q_PUSH, w => {
-      w.string(name).u32(1).u8(flags);
-      if (hasPriority) w.u8(options.priority!);
-      w.anyWithLen(data);
-    });
+  push: (session: NexoSession, name: string, data: any, options: QueuePushOptions) =>
+    session.invoke(o => session.clients.queue.push({
+      queue: name,
+      items: [{ payload: encodeData(data), priority: options.priority }],
+    }, o)),
+
+  pushBatch: (session: NexoSession, name: string, items: { data: any, options?: QueuePushOptions }[]) =>
+    session.invoke(o => session.clients.queue.push({
+      queue: name,
+      items: items.map(item => ({ payload: encodeData(item.data), priority: item.options?.priority })),
+    }, o)),
+
+  consume: async <T>(session: NexoSession, name: string, batchSize: number, waitMs: number, signal?: AbortSignal): Promise<{ id: string, deliveryToken: bigint, data: T }[]> => {
+    const res = await session.invoke(o => session.clients.queue.consume({
+      queue: name,
+      batchSize,
+      waitMs,
+    }, o), { timeoutMs: waitMs + CONSUME_TIMEOUT_MARGIN_MS, signal });
+    return res.messages.map(m => ({
+      id: hexId(m.id),
+      deliveryToken: m.deliveryToken,
+      data: decodeData(m.payload) as T,
+    }));
   },
 
-  pushBatch: (conn: NexoConnection, name: string, items: { data: any, options?: QueuePushOptions }[]) => {
-    return conn.send(QueueOpcode.Q_PUSH, w => {
-      w.string(name).u32(items.length);
-      for (const item of items) {
-        const hasPriority = item.options?.priority !== undefined;
-        const flags = hasPriority ? FLAG_QUEUE_Q_PUSH_HAS_PRIORITY : 0x00;
-        w.u8(flags);
-        if (hasPriority) w.u8(item.options!.priority!);
-        w.anyWithLen(item.data);
-      }
-    });
+  ack: (session: NexoSession, name: string, id: string, deliveryToken: bigint) =>
+    session.invokeFireAndForget(o => session.clients.queue.ack({
+      queue: name,
+      id: unhexId(id),
+      deliveryToken,
+    }, o)),
+
+  nack: (session: NexoSession, name: string, id: string, deliveryToken: bigint, reason: string) =>
+    session.invokeFireAndForget(o => session.clients.queue.nack({
+      queue: name,
+      id: unhexId(id),
+      deliveryToken,
+      reason,
+    }, o)),
+
+  peekDLQ: async <T>(session: NexoSession, name: string, limit: number, offset: number): Promise<{ total: number, items: { id: string, data: T, attempts: number, failureReason: string }[] }> => {
+    const res = await session.invoke(o => session.clients.queue.peekDlq({
+      queue: name,
+      limit,
+      offset,
+    }, o));
+    return {
+      total: res.total,
+      items: res.messages.map(m => ({
+        id: hexId(m.id),
+        data: decodeData(m.payload) as T,
+        attempts: m.attempts,
+        failureReason: m.failureReason,
+      })),
+    };
   },
 
-  consume: async <T>(conn: NexoConnection, name: string, batchSize: number, waitMs: number, signal?: AbortSignal): Promise<{ id: string, deliveryToken: bigint, data: T }[]> => {
-    const res = await conn.send(QueueOpcode.Q_CONSUME, w => {
-      w.string(name).u32(batchSize).u32(waitMs);
-    }, { timeoutMs: waitMs + CONSUME_TIMEOUT_MARGIN_MS, signal });
-
-    const count = res.cursor.readU32();
-    if (count === 0) return [];
-
-    const messages: { id: string; deliveryToken: bigint; data: T }[] = [];
-    for (let i = 0; i < count; i++) {
-      const idHex = res.cursor.readUUID();
-      const deliveryToken = res.cursor.readU64();
-      const payloadLen = res.cursor.readU32();
-      const data = res.cursor.decodeAnyFromBuffer(payloadLen);
-      messages.push({ id: idHex, deliveryToken, data });
-    }
-    return messages;
+  moveToQueue: async (session: NexoSession, name: string, messageId: string): Promise<boolean> => {
+    const res = await session.invoke(o => session.clients.queue.moveToQueue({
+      queue: name,
+      messageId: unhexId(messageId),
+    }, o));
+    return res.found;
   },
 
-  ack: (conn: NexoConnection, name: string, id: string, deliveryToken: bigint) =>
-    conn.sendFireAndForget(QueueOpcode.Q_ACK, w => w.uuid(id).u64(deliveryToken).string(name)),
-
-  nack: (conn: NexoConnection, name: string, id: string, deliveryToken: bigint, reason: string) =>
-    conn.sendFireAndForget(QueueOpcode.Q_NACK, w => w
-      .uuid(id)
-      .u64(deliveryToken)
-      .string(name)
-      .string(reason)
-    ),
-
-  // DLQ Commands
-  peekDLQ: async <T>(conn: NexoConnection, name: string, limit: number, offset: number): Promise<{ total: number, items: { id: string, data: T, attempts: number, failureReason: string }[] }> => {
-    const res = await conn.send(QueueOpcode.Q_PEEK_DLQ, w => w
-      .string(name)
-      .u32(limit)
-      .u32(offset)
-    );
-
-    const total = res.cursor.readU32();
-    const count = res.cursor.readU32();
-
-    const items: { id: string; data: T; attempts: number; failureReason: string }[] = [];
-    for (let i = 0; i < count; i++) {
-      const idHex = res.cursor.readUUID();
-      const payloadLen = res.cursor.readU32();
-      const data = res.cursor.decodeAnyFromBuffer(payloadLen);
-      const attempts = res.cursor.readU32();
-      const failureReason = res.cursor.readString();
-      items.push({ id: idHex, data, attempts, failureReason });
-    }
-    return { total, items };
+  deleteDLQ: async (session: NexoSession, name: string, messageId: string): Promise<boolean> => {
+    const res = await session.invoke(o => session.clients.queue.deleteDlq({
+      queue: name,
+      messageId: unhexId(messageId),
+    }, o));
+    return res.found;
   },
 
-  moveToQueue: async (conn: NexoConnection, name: string, messageId: string): Promise<boolean> => {
-    const res = await conn.send(QueueOpcode.Q_MOVE_TO_QUEUE, w => w
-      .string(name)
-      .uuid(messageId)
-    );
-    return res.cursor.readU8() === 1;
-  },
-
-  deleteDLQ: async (conn: NexoConnection, name: string, messageId: string): Promise<boolean> => {
-    const res = await conn.send(QueueOpcode.Q_DELETE_DLQ, w => w
-      .string(name)
-      .uuid(messageId)
-    );
-    return res.cursor.readU8() === 1;
-  },
-
-  purgeDLQ: async (conn: NexoConnection, name: string): Promise<number> => {
-    const res = await conn.send(QueueOpcode.Q_PURGE_DLQ, w => w.string(name));
-    return res.cursor.readU32();
+  purgeDLQ: async (session: NexoSession, name: string): Promise<number> => {
+    const res = await session.invoke(o => session.clients.queue.purgeDlq({ queue: name }, o));
+    return res.purged;
   },
 };
 
@@ -202,7 +184,7 @@ const QueueCommands = {
  */
 export class NexoDLQ<T = any> {
   constructor(
-    private conn: NexoConnection,
+    private session: NexoSession,
     private queueName: string,
     private logger: Logger
   ) { }
@@ -216,7 +198,7 @@ export class NexoDLQ<T = any> {
     const limit = options.limit ?? DEFAULT_CONFIG.queue.peek.limit;
     const offset = options.offset ?? DEFAULT_CONFIG.queue.peek.offset;
     this.logger.debug(`[DLQ:${this.queueName}] Peeking ${limit} messages at offset ${offset}`);
-    return QueueCommands.peekDLQ<T>(this.conn, this.queueName, limit, offset);
+    return QueueCommands.peekDLQ<T>(this.session, this.queueName, limit, offset);
   }
 
   /**
@@ -227,7 +209,7 @@ export class NexoDLQ<T = any> {
    */
   async replay(messageId: string): Promise<boolean> {
     this.logger.debug(`[DLQ:${this.queueName}] Moving message ${messageId} to main queue`);
-    return QueueCommands.moveToQueue(this.conn, this.queueName, messageId);
+    return QueueCommands.moveToQueue(this.session, this.queueName, messageId);
   }
 
   /**
@@ -237,7 +219,7 @@ export class NexoDLQ<T = any> {
    */
   async delete(messageId: string): Promise<boolean> {
     this.logger.debug(`[DLQ:${this.queueName}] Deleting message ${messageId}`);
-    return QueueCommands.deleteDLQ(this.conn, this.queueName, messageId);
+    return QueueCommands.deleteDLQ(this.session, this.queueName, messageId);
   }
 
   /**
@@ -246,7 +228,7 @@ export class NexoDLQ<T = any> {
    */
   async purge(): Promise<number> {
     this.logger.debug(`[DLQ:${this.queueName}] Purging all messages`);
-    return QueueCommands.purgeDLQ(this.conn, this.queueName);
+    return QueueCommands.purgeDLQ(this.session, this.queueName);
   }
 }
 
@@ -257,7 +239,7 @@ class QueueSubscription<T> {
   private terminalError: unknown = null;
 
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly session: NexoSession,
     private readonly queueName: string,
     private readonly logger: Logger,
     private readonly callback: QueueHandler<T>,
@@ -307,16 +289,16 @@ class QueueSubscription<T> {
 
   private async loop(): Promise<void> {
     while (this.active) {
-      if (!this.conn.isConnected) {
+      if (!this.session.isConnected) {
         await new Promise(r => setTimeout(r, DEFAULT_CONFIG.connection.backoff.short));
         continue;
       }
 
       try {
-        if (!this.conn.isConnected) continue;
+        if (!this.session.isConnected) continue;
 
         this.abortController = new AbortController();
-        const messages = await QueueCommands.consume<T>(this.conn, this.queueName, this.batchSize, this.waitMs, this.abortController.signal);
+        const messages = await QueueCommands.consume<T>(this.session, this.queueName, this.batchSize, this.waitMs, this.abortController.signal);
         this.abortController = null;
 
         if (messages.length === 0) continue;
@@ -325,12 +307,12 @@ class QueueSubscription<T> {
           if (!this.active) return;
           try {
             await this.callback(msg.data, { id: msg.id });
-            QueueCommands.ack(this.conn, this.queueName, msg.id, msg.deliveryToken);
+            QueueCommands.ack(this.session, this.queueName, msg.id, msg.deliveryToken);
           } catch (e: any) {
-            if (!this.conn.isConnected) return;
+            if (!this.session.isConnected) return;
             const reason = e instanceof Error ? e.message : String(e);
             this.logger.error(`[Queue:${this.queueName}] Consumer error, sending NACK. Reason: ${reason}`);
-            QueueCommands.nack(this.conn, this.queueName, msg.id, msg.deliveryToken, reason);
+            QueueCommands.nack(this.session, this.queueName, msg.id, msg.deliveryToken, reason);
           }
         });
 
@@ -338,7 +320,7 @@ class QueueSubscription<T> {
         this.abortController = null;
         if (!this.active) break;
         if (e instanceof RequestCancelledError) break;
-        if (!this.conn.isConnected || e instanceof ConnectionClosedError || e instanceof RequestTimeoutError || e.code === 'ECONNRESET') {
+        if (!this.session.isConnected || e instanceof ConnectionClosedError || e instanceof RequestTimeoutError || e.code === 'ECONNRESET') {
           await new Promise(r => setTimeout(r, DEFAULT_CONFIG.connection.backoff.short));
           continue;
         }
@@ -354,11 +336,11 @@ export class NexoQueue<T = any> {
   private readonly _dlq: NexoDLQ<T>;
 
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly session: NexoSession,
     public readonly name: string,
     private readonly logger: Logger
   ) {
-    this._dlq = new NexoDLQ<T>(conn, name, logger);
+    this._dlq = new NexoDLQ<T>(session, name, logger);
   }
 
   /**
@@ -370,12 +352,12 @@ export class NexoQueue<T = any> {
   }
 
   async push(data: T, options: QueuePushOptions = {}): Promise<void> {
-    await QueueCommands.push(this.conn, this.name, data, options);
+    await QueueCommands.push(this.session, this.name, data, options);
   }
 
   async pushBatch(items: { data: T, options?: QueuePushOptions }[]): Promise<void> {
     if (items.length === 0) return;
-    await QueueCommands.pushBatch(this.conn, this.name, items);
+    await QueueCommands.pushBatch(this.session, this.name, items);
   }
 
   /**
@@ -391,8 +373,8 @@ export class NexoQueue<T = any> {
     if (batchSize < 1) throw new Error(`batchSize must be >= 1, got ${batchSize}`);
     if (concurrency < 1) throw new Error(`concurrency must be >= 1, got ${concurrency}`);
 
-    await QueueCommands.describe(this.conn, this.name);
-    const sub = new QueueSubscription<T>(this.conn, this.name, this.logger, callback, batchSize, waitMs, concurrency, DEFAULT_CONFIG.queue.stopTimeoutMs);
+    await QueueCommands.describe(this.session, this.name);
+    const sub = new QueueSubscription<T>(this.session, this.name, this.logger, callback, batchSize, waitMs, concurrency, DEFAULT_CONFIG.queue.stopTimeoutMs);
     sub.start();
 
     return new Subscription(
@@ -406,28 +388,28 @@ export class NexoQueue<T = any> {
 
 export class NexoQueueFacade {
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly session: NexoSession,
     private readonly logger: Logger,
   ) { }
 
   create(name: string, options: QueueCreateOptions = {}): Promise<ProvisionResult<QueueDefinition>> {
-    return QueueCommands.create(this.conn, name, options);
+    return QueueCommands.create(this.session, name, options);
   }
 
   describe(name: string): Promise<QueueDefinition> {
-    return QueueCommands.describe(this.conn, name);
+    return QueueCommands.describe(this.session, name);
   }
 
   async get<T = any>(name: string): Promise<NexoQueue<T>> {
-    await QueueCommands.describe(this.conn, name);
-    return new NexoQueue<T>(this.conn, name, this.logger);
+    await QueueCommands.describe(this.session, name);
+    return new NexoQueue<T>(this.session, name, this.logger);
   }
 
   exists(name: string): Promise<boolean> {
-    return QueueCommands.exists(this.conn, name);
+    return QueueCommands.exists(this.session, name);
   }
 
   async delete(name: string): Promise<void> {
-    await QueueCommands.delete(this.conn, name);
+    await QueueCommands.delete(this.session, name);
   }
 }

@@ -26,6 +26,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: System :: Networking",
 ]
+dependencies = [
+]
 
 [project.urls]
 Repository = "https://github.com/emanuel-epifani/nexo.git"
@@ -38,8 +40,8 @@ dev = [
     "mypy>=2.3",
 ]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools.packages]
+find = {include = ["nexo*"]}
 
 [tool.setuptools.package-data]
 nexo = ["py.typed"]

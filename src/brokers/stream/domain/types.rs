@@ -53,6 +53,15 @@ pub fn fetch_batch_header_bytes(key_len: usize) -> u64 {
 
 pub const FETCH_PAGE_HEADER_BYTES: u64 = 12;
 
+// ---------------------------------------------------------------------------
+// Wire limits (server-side admission caps on request sizes)
+// ---------------------------------------------------------------------------
+
+pub const STREAM_MAX_PUBLISH_BATCH: usize = 65_536;
+pub const STREAM_MAX_FETCH_BATCH_SIZE: usize = 65_536;
+pub const STREAM_MAX_KEY_BATCH_SIZE: usize = 1_024;
+pub const STREAM_MAX_KEY_BYTES: usize = 65_535;
+
 /// Lane scheduling states for `key_lanes.state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i64)]

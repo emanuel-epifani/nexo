@@ -13,9 +13,9 @@ The operational overhead is disproportionate to the actual problems being solved
 
 ## The Solution
 
-Nexo is an **all-in-one broker** designed to make project setup, local development, and developer experience as smooth as possible. One binary, one TCP connection, one SDK — four communication models ready to use out of the box.
+Nexo is an **all-in-one broker** designed to make project setup, local development, and developer experience as smooth as possible. One binary, one gRPC connection, one SDK — four communication models ready to use out of the box.
 
-- **Unified:** One TCP connection for Caching, Pub/Sub, Queues, and Streams.
+- **Unified:** One gRPC connection for Caching, Pub/Sub, Queues, and Streams.
 - **Simple:** Deploy a single binary. No clusters to manage. No JVMs to tune.
 - **Fast:** Built in Rust on top of Tokio for extreme throughput and incredibly low latency.
 - **Consistent:** Same setup locally and in production. One Docker container, one endpoint.
@@ -33,7 +33,7 @@ services:
     ports: ["7654:7654"]
 ```
 
-Same image, same protocol, same guarantees — from your laptop to your Kubernetes cluster. The dev loop stays fast, the surprises stay out of production.
+Same image, same API, same guarantees — from your laptop to your Kubernetes cluster. The dev loop stays fast, the surprises stay out of production.
 
 ## Performance
 
@@ -124,7 +124,7 @@ This is why Pub/Sub is the lowest-latency primitive: there is no round-trip. The
 
 ## Broker Semantics
 
-All brokers share a **single TCP connection**. One read loop demultiplexes incoming frames and routes them to the right broker. A slow consumer in one broker never blocks the others.
+All brokers share a **single gRPC connection**. HTTP/2 multiplexes concurrent calls to the right broker, while a session stream carries server pushes. A slow consumer in one broker never blocks the others.
 
 ### Store
 

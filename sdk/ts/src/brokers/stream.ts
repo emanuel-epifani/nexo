@@ -1,8 +1,9 @@
-import { NexoConnection } from '../transport/tcp/connection';
+import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { DEFAULT_CONFIG } from '../config';
 import {
   ConnectionClosedError,
+  ErrorCode,
   NexoError,
   NotConnectedError,
   ProtocolError,
@@ -11,20 +12,20 @@ import {
 } from '../errors';
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
-import { Cursor } from '../protocol/codec';
+import { decodeData, encodeData } from '../data';
+import { ProvisionOutcome as ProtoProvisionOutcome } from '../gen/wire_codec';
 import {
-  ErrorCode,
-  FLAG_STREAM_S_CREATE_HAS_MAX_AGE,
-  FLAG_STREAM_S_CREATE_HAS_MAX_BYTES,
-  FLAG_STREAM_S_UPDATE_BATCH_RELEASE,
-  FLAG_STREAM_S_UPDATE_BATCH_RETRY,
-  ProvisionStatus as WireProvisionStatus,
-  STREAM_MAX_FETCH_BATCH_SIZE,
-  STREAM_MAX_KEY_BATCH_SIZE,
-  STREAM_MAX_KEY_BYTES,
-  STREAM_MAX_PUBLISH_BATCH,
-  StreamOpcode,
-} from '../protocol/generated';
+  BatchDisposition,
+  SeekTarget,
+  UpdateFailureCode,
+  type FetchResponse,
+  type StreamDefinition as ProtoStreamDefinition,
+} from '../gen/wire_codec';
+
+const STREAM_MAX_PUBLISH_BATCH = 65_536;
+const STREAM_MAX_FETCH_BATCH_SIZE = 65_536;
+const STREAM_MAX_KEY_BATCH_SIZE = 1_024;
+const STREAM_MAX_KEY_BYTES = 65_535;
 
 const FETCH_MAX_BYTES = 10 * 1024 * 1024;
 const FETCH_PAGE_MIN_BYTES = 54;
@@ -35,16 +36,16 @@ const FETCH_TIMEOUT_MARGIN_MS = 5000;
 const CANCELLATION_SETTLE_MS = 100;
 const textEncoder = new TextEncoder();
 
-function encodeStreamKey(w: { u16(value: number): any; bytes(value: Uint8Array): any }, key?: string | Uint8Array): void {
-  if (key === undefined) {
-    w.u16(0);
-    return;
-  }
+function encodeStreamKey(key?: string | Uint8Array): Uint8Array {
+  if (key === undefined) return new Uint8Array(0);
   const keyBytes = typeof key === 'string' ? textEncoder.encode(key) : key;
   if (keyBytes.length === 0) throw new Error('Stream key must not be empty');
   if (keyBytes.length > STREAM_MAX_KEY_BYTES) throw new Error(`Stream key exceeds ${STREAM_MAX_KEY_BYTES} bytes`);
-  w.u16(keyBytes.length);
-  w.bytes(keyBytes);
+  return keyBytes;
+}
+
+function hexBytes(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('hex');
 }
 
 export interface RetentionOptions {
@@ -121,61 +122,53 @@ export interface DlsPeekOptions {
   offset?: number;
 }
 
-function readStreamDefinition(cursor: Cursor): StreamDefinition {
-  const name = cursor.readString();
-  const flags = cursor.readU8();
-  const retention: StreamRetentionConfiguration = {
-    maxAgeMs: flags & FLAG_STREAM_S_CREATE_HAS_MAX_AGE ? Number(cursor.readU64()) : null,
-    maxBytes: flags & FLAG_STREAM_S_CREATE_HAS_MAX_BYTES ? Number(cursor.readU64()) : null,
-  };
+function readStreamDefinition(def: ProtoStreamDefinition): StreamDefinition {
   return {
-    name,
+    name: def.name,
     config: {
-      retention,
-      maxAckPending: Number(cursor.readU64()),
-      maxAckPendingBytes: Number(cursor.readU64()),
-      ackWaitMs: Number(cursor.readU64()),
-      maxDeliveries: cursor.readU32(),
+      retention: {
+        maxAgeMs: def.retentionMaxAgeMs !== undefined ? Number(def.retentionMaxAgeMs) : null,
+        maxBytes: def.retentionMaxBytes !== undefined ? Number(def.retentionMaxBytes) : null,
+      },
+      maxAckPending: Number(def.maxAckPending),
+      maxAckPendingBytes: Number(def.maxAckPendingBytes),
+      ackWaitMs: Number(def.ackWaitMs),
+      maxDeliveries: def.maxDeliveries,
     },
   };
 }
 
-function readProvisionStatus(cursor: Cursor): ProvisionOutcome {
-  const status = cursor.readU8();
-  if (status === WireProvisionStatus.CREATED) return 'created';
-  if (status === WireProvisionStatus.UNCHANGED) return 'unchanged';
-  throw new ProtocolError(`Unknown stream provision status: ${status}`);
+function readProvisionOutcome(outcome: ProtoProvisionOutcome): ProvisionOutcome {
+  if (outcome === ProtoProvisionOutcome.CREATED) return 'created';
+  if (outcome === ProtoProvisionOutcome.UNCHANGED) return 'unchanged';
+  throw new ProtocolError(`Unknown stream provision outcome: ${outcome}`);
 }
 
 const StreamCommands = {
-  create: async (conn: NexoConnection, name: string, options: StreamCreateOptions): Promise<ProvisionResult<StreamDefinition>> => {
-    const retention = options.retention;
-    const hasMaxAge = retention?.maxAgeMs !== undefined;
-    const hasMaxBytes = retention?.maxBytes !== undefined;
-    const flags = (hasMaxAge ? FLAG_STREAM_S_CREATE_HAS_MAX_AGE : 0x00) | (hasMaxBytes ? FLAG_STREAM_S_CREATE_HAS_MAX_BYTES : 0x00);
-    const res = await conn.send(StreamOpcode.S_CREATE, w => {
-      w.string(name).u8(flags);
-      if (hasMaxAge) w.u64(retention!.maxAgeMs!);
-      if (hasMaxBytes) w.u64(retention!.maxBytes!);
-    });
+  create: async (session: NexoSession, name: string, options: StreamCreateOptions): Promise<ProvisionResult<StreamDefinition>> => {
+    const res = await session.invoke(o => session.clients.stream.createStream({
+      stream: name,
+      retentionMaxAgeMs: options.retention?.maxAgeMs !== undefined ? BigInt(options.retention.maxAgeMs) : undefined,
+      retentionMaxBytes: options.retention?.maxBytes !== undefined ? BigInt(options.retention.maxBytes) : undefined,
+    }, o));
     return {
-      status: readProvisionStatus(res.cursor),
-      definition: readStreamDefinition(res.cursor),
+      status: readProvisionOutcome(res.outcome),
+      definition: readStreamDefinition(res.definition!),
     };
   },
 
-  describe: async (conn: NexoConnection, name: string): Promise<StreamDefinition> => {
-    const res = await conn.send(StreamOpcode.S_DESCRIBE, w => w.string(name));
-    return readStreamDefinition(res.cursor);
+  describe: async (session: NexoSession, name: string): Promise<StreamDefinition> => {
+    const res = await session.invoke(o => session.clients.stream.describeStream({ stream: name }, o));
+    return readStreamDefinition(res.definition!);
   },
 
-  exists: async (conn: NexoConnection, name: string): Promise<boolean> => {
-    const res = await conn.send(StreamOpcode.S_EXISTS, w => w.string(name));
-    return res.cursor.readU8() === 1;
+  exists: async (session: NexoSession, name: string): Promise<boolean> => {
+    const res = await session.invoke(o => session.clients.stream.streamExists({ stream: name }, o));
+    return res.exists;
   },
 
-  delete: (conn: NexoConnection, name: string) =>
-    conn.send(StreamOpcode.S_DELETE, w => w.string(name)),
+  delete: (session: NexoSession, name: string) =>
+    session.invoke(o => session.clients.stream.deleteStream({ stream: name }, o)),
 };
 
 function isRecoverableMembershipError(error: unknown): boolean {
@@ -201,42 +194,35 @@ export interface DecodedFetchPage<T> {
   batches: DecodedBatch<T>[];
 }
 
-const MIN_BATCH_WIRE_BYTES = 42;
-const MIN_EVENT_WIRE_BYTES = 20;
+// Approximate per-item wire cost used only for local byte-budget accounting;
+// the authoritative max_bytes enforcement happens server-side.
+const EVENT_WIRE_BYTES = 32;
+const BATCH_WIRE_BYTES = 40;
 
 function malformedFetchPage(reason: string): ProtocolError {
   return new ProtocolError(`Malformed fetch page: ${reason}`);
 }
 
-export function decodeFetchPage<T>(cursor: Cursor, limits: FetchPageLimits): DecodedFetchPage<T> {
-  if (cursor.buf.length > limits.maxBytes) {
-    throw malformedFetchPage('response exceeds the requested byte budget');
-  }
-  const leaseMs = Number(cursor.readU64());
+export function decodeFetchPage<T>(response: FetchResponse, limits: FetchPageLimits): DecodedFetchPage<T> {
+  const leaseMs = Number(response.leaseMs);
   if (!Number.isFinite(leaseMs) || leaseMs <= 0 || leaseMs > 0x7fffffff) {
     throw malformedFetchPage('lease_ms is not a valid timer duration');
   }
-  const remaining = () => cursor.buf.length - cursor.offset;
-  const batchCount = cursor.readU32();
-  if (
-    batchCount > limits.maxMessages ||
-    batchCount > Math.floor(remaining() / MIN_BATCH_WIRE_BYTES)
-  ) {
-    throw malformedFetchPage('batch count exceeds the payload');
+  if (response.batches.length > limits.maxMessages) {
+    throw malformedFetchPage('batch count exceeds the requested limits');
   }
   const seenReceipts = new Set<string>();
   const seenKeys = new Set<string>();
   let totalMessages = 0;
+  let totalBytes = 0;
   let keyedCount = 0;
   const batches: DecodedBatch<T>[] = [];
-  for (let i = 0; i < batchCount; i++) {
-    const batchStart = cursor.offset;
-    const receipt = cursor.readUUID();
+  for (const proto of response.batches) {
+    const receipt = hexBytes(proto.receipt);
     if (seenReceipts.has(receipt)) throw malformedFetchPage('duplicate receipt');
     seenReceipts.add(receipt);
-    const keyLen = cursor.readU16();
-    const key = keyLen > 0 ? Buffer.from(cursor.readBuffer(keyLen)) : undefined;
-    const count = cursor.readU32();
+    const key = proto.key.length > 0 ? Buffer.from(proto.key) : undefined;
+    const count = proto.messages.length;
     if (count === 0) throw malformedFetchPage('empty batch');
     if (key === undefined) {
       if (count !== 1) throw malformedFetchPage('keyless batch must be a singleton');
@@ -248,7 +234,7 @@ export function decodeFetchPage<T>(cursor: Cursor, limits: FetchPageLimits): Dec
       if (count > limits.maxKeyMessages) {
         throw malformedFetchPage('keyed batch exceeds max_key_messages');
       }
-      const hexKey = Buffer.from(key).toString('hex');
+      const hexKey = key.toString('hex');
       if (seenKeys.has(hexKey)) {
         throw malformedFetchPage('same key leased twice in one page');
       }
@@ -258,31 +244,29 @@ export function decodeFetchPage<T>(cursor: Cursor, limits: FetchPageLimits): Dec
     if (totalMessages > limits.maxMessages) {
       throw malformedFetchPage('more messages than requested');
     }
-    if (count > Math.floor(remaining() / MIN_EVENT_WIRE_BYTES)) {
-      throw malformedFetchPage('message count exceeds the payload');
-    }
     const messages: { seq: bigint; data: T }[] = [];
     let prevSeq = -1n;
-    for (let j = 0; j < count; j++) {
-      const seq = cursor.readU64();
-      cursor.readU64(); // skip timestamp
-      const payloadLen = cursor.readU32();
-      let data = cursor.decodeAnyFromBuffer(payloadLen) as T;
-      if (data instanceof Uint8Array) data = Buffer.from(data) as T;
-      if (key !== undefined && seq <= prevSeq) {
+    let wireBytes = BATCH_WIRE_BYTES;
+    for (const event of proto.messages) {
+      const data = decodeData(event.payload) as T;
+      if (key !== undefined && event.seq <= prevSeq) {
         throw malformedFetchPage('keyed batch out of order');
       }
-      prevSeq = seq;
-      messages.push({ seq, data });
+      prevSeq = event.seq;
+      wireBytes += event.payload.length + EVENT_WIRE_BYTES;
+      messages.push({ seq: event.seq, data });
     }
-    batches.push({ receipt, key, messages, wireBytes: cursor.offset - batchStart });
+    totalBytes += wireBytes;
+    if (totalBytes > limits.maxBytes + FETCH_PAGE_MIN_BYTES) {
+      throw malformedFetchPage('response exceeds the requested byte budget');
+    }
+    batches.push({ receipt, key, messages, wireBytes });
   }
-  if (remaining() !== 0) throw malformedFetchPage('trailing bytes');
   return { leaseMs, batches };
 }
 
 interface ConsumerSession {
-  readonly epoch: string;
+  readonly epoch: Uint8Array;
   readonly consumerId: string;
   valid: boolean;
 }
@@ -308,7 +292,7 @@ interface LeasedBatch<T> {
 
 interface QueuedUpdate<T> {
   completed: number;
-  flags: number;
+  disposition: BatchDisposition;
   terminal: boolean;
   batch: LeasedBatch<T>;
 }
@@ -364,7 +348,7 @@ class StreamSubscription<T> {
   private renewTimer: NodeJS.Timeout | null = null;
 
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly conn: NexoSession,
     private readonly streamName: string,
     private readonly group: string,
     private readonly logger: Logger,
@@ -412,7 +396,7 @@ class StreamSubscription<T> {
     this.poke();
     for (const b of this.batches.values()) {
       if (!b.running && !b.terminal && !b.dead && !b.settled && b.session.valid) {
-        this.enqueueUpdate(b, FLAG_STREAM_S_UPDATE_BATCH_RELEASE, true);
+        this.enqueueUpdate(b, BatchDisposition.RELEASE, true);
       }
     }
     const drainedInGrace = await this.waitDrainedUntil(performance.now() + this.stopTimeoutMs);
@@ -423,9 +407,9 @@ class StreamSubscription<T> {
         if (b.running && b.pendingCalls > 0) {
           this.callsAbandoned = true;
           this.abortCall(b);
-          this.enqueueUpdate(b, FLAG_STREAM_S_UPDATE_BATCH_RETRY, true);
+          this.enqueueUpdate(b, BatchDisposition.RETRY, true);
         } else {
-          this.enqueueUpdate(b, FLAG_STREAM_S_UPDATE_BATCH_RELEASE, true);
+          this.enqueueUpdate(b, BatchDisposition.RELEASE, true);
         }
       }
       await this.waitDrainedUntil(performance.now() + FETCH_TIMEOUT_MARGIN_MS);
@@ -570,13 +554,13 @@ class StreamSubscription<T> {
 
   private async join(): Promise<void> {
     if (!this.conn.isConnected) throw new NotConnectedError();
-    const res = await this.conn.send(StreamOpcode.S_JOIN, w => w
-      .string(this.streamName)
-      .string(this.group)
-    );
-    res.cursor.readU64(); // ack_floor (unused client-side)
-    const epoch = res.cursor.readUUID();
-    const consumerId = res.cursor.readString();
+    const res = await this.conn.invoke(o => this.conn.clients.stream.joinGroup({
+      stream: this.streamName,
+      group: this.group,
+      sessionId: this.conn.sessionId,
+    }, o));
+    const epoch = res.epoch;
+    const consumerId = res.consumerId;
     const session: ConsumerSession = { epoch, consumerId, valid: true };
     if (!this.active || this.stopping || this.fatalError !== null || this.session !== null) {
       session.valid = false;
@@ -707,12 +691,15 @@ class StreamSubscription<T> {
 
   private async leaveMember(session: ConsumerSession): Promise<void> {
     if (!this.conn.isConnected) return;
-    const sent = this.conn.send(StreamOpcode.S_LEAVE, w => w
-      .string(this.streamName)
-      .string(this.group)
-      .string(session.consumerId)
-      .uuid(session.epoch)
-      , { timeoutMs: FETCH_TIMEOUT_MARGIN_MS }).then(() => true, () => false);
+    const sent = this.conn.invoke(o => this.conn.clients.stream.leaveGroup({
+      stream: this.streamName,
+      group: this.group,
+      identity: {
+        sessionId: this.conn.sessionId,
+        consumerId: session.consumerId,
+        epoch: session.epoch,
+      },
+    }, o), { timeoutMs: FETCH_TIMEOUT_MARGIN_MS }).then(() => true, () => false);
     const settled = await this.withDeadline(sent, FETCH_TIMEOUT_MARGIN_MS)
       .catch(() => 'timeout' as const);
     if (settled === 'timeout') throw new Error('Stream member leave timed out');
@@ -758,17 +745,22 @@ class StreamSubscription<T> {
   private async fetch(session: ConsumerSession, req: FetchRequest): Promise<void> {
     let res;
     try {
-      res = await this.conn.send(StreamOpcode.S_FETCH, w => w
-        .string(this.streamName)
-        .string(this.group)
-        .string(session.consumerId)
-        .uuid(session.epoch)
-        .u32(req.maxMessages)
-        .u32(req.maxKeyMessages)
-        .u32(req.maxKeyBatches)
-        .u32(req.maxBytes)
-        .u32(req.waitMs)
-        , { timeoutMs: req.waitMs + FETCH_TIMEOUT_MARGIN_MS });
+      res = await this.conn.invoke(o => this.conn.clients.stream.fetch({
+        stream: this.streamName,
+        group: this.group,
+        identity: {
+          sessionId: this.conn.sessionId,
+          consumerId: session.consumerId,
+          epoch: session.epoch,
+        },
+        limits: {
+          maxMessages: req.maxMessages,
+          maxKeyMessages: req.maxKeyMessages,
+          maxKeyBatches: req.maxKeyBatches,
+          maxBytes: req.maxBytes,
+        },
+        waitMs: req.waitMs,
+      }, o), { timeoutMs: req.waitMs + FETCH_TIMEOUT_MARGIN_MS });
     } catch (error) {
       this.unreserve(req);
       this.onRpcError(session, error);
@@ -778,7 +770,7 @@ class StreamSubscription<T> {
     if (session !== this.session || !session.valid) return;
     let page: DecodedFetchPage<T>;
     try {
-      page = decodeFetchPage<T>(res.cursor, req);
+      page = decodeFetchPage<T>(res, req);
     } catch (error) {
       this.fail(error);
       return;
@@ -828,7 +820,7 @@ class StreamSubscription<T> {
       this.bufferedMessages += d.messages.length;
       this.bufferedBytes += d.wireBytes;
       if (this.stopping || this.fatalError !== null) {
-        this.enqueueUpdate(batch, FLAG_STREAM_S_UPDATE_BATCH_RELEASE, true);
+        this.enqueueUpdate(batch, BatchDisposition.RELEASE, true);
       } else {
         this.ready.push(batch);
       }
@@ -837,7 +829,7 @@ class StreamSubscription<T> {
     this.poke();
   }
 
-  private enqueueUpdate(batch: LeasedBatch<T>, flags: number, terminal: boolean): void {
+  private enqueueUpdate(batch: LeasedBatch<T>, disposition: BatchDisposition, terminal: boolean): void {
     if (batch.dead || batch.settled) return;
     if (terminal) batch.terminal = true;
     if (!batch.session.valid) {
@@ -849,7 +841,7 @@ class StreamSubscription<T> {
     if (existing !== undefined && existing.terminal && !terminal) return;
     this.updateQueue.set(batch.receipt, {
       completed: batch.completed,
-      flags,
+      disposition,
       terminal,
       batch,
     });
@@ -878,14 +870,20 @@ class StreamSubscription<T> {
     }
     let res;
     try {
-      res = await this.conn.send(StreamOpcode.S_UPDATE_BATCHES, w => {
-        w.string(this.streamName)
-          .string(this.group)
-          .string(session.consumerId)
-          .uuid(session.epoch)
-          .u32(items.length);
-        for (const [receipt, u] of items) w.uuid(receipt).u32(u.completed).u8(u.flags);
-      });
+      res = await this.conn.invoke(o => this.conn.clients.stream.updateBatches({
+        stream: this.streamName,
+        group: this.group,
+        identity: {
+          sessionId: this.conn.sessionId,
+          consumerId: session.consumerId,
+          epoch: session.epoch,
+        },
+        updates: items.map(([receipt, u]) => ({
+          receipt: Buffer.from(receipt, 'hex'),
+          completed: u.completed,
+          disposition: u.disposition,
+        })),
+      }, o));
     } catch (error) {
       this.onRpcError(session, error);
       return;
@@ -893,19 +891,15 @@ class StreamSubscription<T> {
     if (!session.valid || this.session !== session) return;
     let failures: Map<string, number>;
     try {
-      const count = res.cursor.readU32();
-      if (count > sent.size) throw new ProtocolError('more failures than sent updates');
+      if (res.failures.length > sent.size) throw new ProtocolError('more failures than sent updates');
       failures = new Map();
-      for (let i = 0; i < count; i++) {
-        const receipt = res.cursor.readUUID();
-        const code = res.cursor.readU8();
+      for (const failure of res.failures) {
+        const receipt = hexBytes(failure.receipt);
         if (failures.has(receipt)) {
           throw new ProtocolError('duplicate outcome for a batch receipt');
         }
+        const code = failure.code === UpdateFailureCode.FENCED ? ErrorCode.FENCED : -1;
         failures.set(receipt, code);
-      }
-      if (res.cursor.offset !== res.cursor.buf.length) {
-        throw new ProtocolError('trailing bytes in batch outcome response');
       }
       for (const receipt of failures.keys()) {
         if (!sent.has(receipt)) throw new ProtocolError('outcome for an unknown receipt');
@@ -965,7 +959,7 @@ class StreamSubscription<T> {
     for (const b of this.batches.values()) {
       if (!b.terminal && !b.dead && !b.settled && b.session.valid && b.renewAtMs <= now) {
         b.renewAtMs = now + Math.max(1, Math.floor(b.leaseMs / 3));
-        this.enqueueUpdate(b, 0, false);
+        this.enqueueUpdate(b, BatchDisposition.CHECKPOINT, false);
       }
     }
     this.scheduleRenew();
@@ -985,7 +979,7 @@ class StreamSubscription<T> {
             outcome !== 'aborted'
             && !batch.dead && batch.session.valid && !batch.terminal
           ) {
-            this.enqueueUpdate(batch, FLAG_STREAM_S_UPDATE_BATCH_RETRY, true);
+            this.enqueueUpdate(batch, BatchDisposition.RETRY, true);
           }
           break;
         }
@@ -1084,10 +1078,10 @@ class StreamSubscription<T> {
       this.maybeRelease(batch);
       return;
     }
-    const flags = batch.completed === batch.messages.length
-      ? 0
-      : FLAG_STREAM_S_UPDATE_BATCH_RELEASE;
-    this.enqueueUpdate(batch, flags, true);
+    const disposition = batch.completed === batch.messages.length
+      ? BatchDisposition.CHECKPOINT
+      : BatchDisposition.RELEASE;
+    this.enqueueUpdate(batch, disposition, true);
     this.maybeRelease(batch);
   }
 
@@ -1189,7 +1183,7 @@ class StreamSubscription<T> {
 
 export class NexoStreamDLS {
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly conn: NexoSession,
     private readonly streamName: string,
     private readonly groupName: string,
   ) { }
@@ -1198,50 +1192,45 @@ export class NexoStreamDLS {
   async peek(options: DlsPeekOptions = {}): Promise<DlsEntry[]> {
     const limit = options.limit ?? 100;
     const offset = options.offset ?? 0;
-    const res = await this.conn.send(StreamOpcode.S_PEEK_DLS, w => w
-      .string(this.streamName)
-      .string(this.groupName)
-      .u32(limit)
-      .u32(offset)
-    );
-    const count = res.cursor.readU32();
-    const entries: DlsEntry[] = [];
-    for (let i = 0; i < count; i++) {
-      const seq = res.cursor.readU64();
-      const reason = res.cursor.readString();
-      const attempts = res.cursor.readU32();
-      const keyLen = res.cursor.readU16();
-      const key = keyLen > 0 ? res.cursor.readBuffer(keyLen) : undefined;
-      entries.push({ seq, reason, attempts, key });
-    }
-    return entries;
+    const res = await this.conn.invoke(o => this.conn.clients.stream.peekDls({
+      stream: this.streamName,
+      group: this.groupName,
+      limit,
+      offset,
+    }, o));
+    return res.entries.map(e => ({
+      seq: e.seq,
+      reason: e.reason,
+      attempts: e.attempts,
+      key: e.key.length > 0 ? Buffer.from(e.key) : undefined,
+    }));
   }
 
   /** Move a message from DLS back to the stream for redelivery. */
   async replay(seq: bigint): Promise<void> {
-    await this.conn.send(StreamOpcode.S_MOVE_TO_STREAM, w => w
-      .string(this.streamName)
-      .string(this.groupName)
-      .u64(seq)
-    );
+    await this.conn.invoke(o => this.conn.clients.stream.moveToStream({
+      stream: this.streamName,
+      group: this.groupName,
+      seq,
+    }, o));
   }
 
   /** Delete a message from the DLS permanently. */
   async delete(seq: bigint): Promise<void> {
-    await this.conn.send(StreamOpcode.S_DELETE_DLS, w => w
-      .string(this.streamName)
-      .string(this.groupName)
-      .u64(seq)
-    );
+    await this.conn.invoke(o => this.conn.clients.stream.deleteDls({
+      stream: this.streamName,
+      group: this.groupName,
+      seq,
+    }, o));
   }
 
   /** Purge all messages from the DLS. Returns the count of removed entries. */
   async purge(): Promise<number> {
-    const res = await this.conn.send(StreamOpcode.S_PURGE_DLS, w => w
-      .string(this.streamName)
-      .string(this.groupName)
-    );
-    return res.cursor.readU32();
+    const res = await this.conn.invoke(o => this.conn.clients.stream.purgeDls({
+      stream: this.streamName,
+      group: this.groupName,
+    }, o));
+    return res.purged;
   }
 }
 
@@ -1249,12 +1238,12 @@ export class NexoStreamGroup<T = any> {
   public readonly dls: NexoStreamDLS;
 
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly conn: NexoSession,
     private readonly streamName: string,
     public readonly name: string,
     private readonly logger: Logger,
   ) {
-    this.dls = new NexoStreamDLS(conn, streamName, name);
+    this.dls = new NexoStreamDLS(this.conn, streamName, name);
   }
 
   async subscribe(
@@ -1329,29 +1318,27 @@ export class NexoStreamGroup<T = any> {
     if (target !== 'beginning' && target !== 'end') {
       throw new Error(`Invalid seek target: ${String(target)}`);
     }
-    await this.conn.send(StreamOpcode.S_SEEK, w => w
-      .string(this.streamName)
-      .string(this.name)
-      .u8(target === 'beginning' ? 0 : 1)
-    );
+    await this.conn.invoke(o => this.conn.clients.stream.seek({
+      stream: this.streamName,
+      group: this.name,
+      target: target === 'beginning' ? SeekTarget.BEGINNING : SeekTarget.END,
+    }, o));
   }
 }
 
 export class NexoStream<T = any> {
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly conn: NexoSession,
     public readonly name: string,
     private readonly logger: Logger,
   ) { }
 
   async publish(data: T, options: StreamPublishOptions = {}): Promise<bigint> {
-    const res = await this.conn.send(StreamOpcode.S_PUB, w => {
-      w.string(this.name).u32(1);
-      encodeStreamKey(w, options.key);
-      w.anyWithLen(data);
-    });
-    const count = res.cursor.readU32();
-    return count > 0 ? res.cursor.readU64() : 0n;
+    const res = await this.conn.invoke(o => this.conn.clients.stream.publish({
+      stream: this.name,
+      items: [{ key: encodeStreamKey(options.key), payload: encodeData(data) }],
+    }, o));
+    return res.seqs.length > 0 ? res.seqs[0] : 0n;
   }
 
   async publishBatch(items: StreamPublishItem<T>[]): Promise<bigint[]> {
@@ -1359,19 +1346,11 @@ export class NexoStream<T = any> {
     if (items.length > STREAM_MAX_PUBLISH_BATCH) {
       throw new Error(`Publish batch too large: ${items.length} items (max: ${STREAM_MAX_PUBLISH_BATCH})`);
     }
-    const res = await this.conn.send(StreamOpcode.S_PUB, w => {
-      w.string(this.name).u32(items.length);
-      for (const item of items) {
-        encodeStreamKey(w, item.key);
-        w.anyWithLen(item.data);
-      }
-    });
-    const count = res.cursor.readU32();
-    const seqs: bigint[] = [];
-    for (let i = 0; i < count; i++) {
-      seqs.push(res.cursor.readU64());
-    }
-    return seqs;
+    const res = await this.conn.invoke(o => this.conn.clients.stream.publish({
+      stream: this.name,
+      items: items.map(item => ({ key: encodeStreamKey(item.key), payload: encodeData(item.data) })),
+    }, o));
+    return res.seqs;
   }
 
   group(name: string): NexoStreamGroup<T> {
@@ -1381,7 +1360,7 @@ export class NexoStream<T = any> {
 
 export class NexoStreamFacade {
   constructor(
-    private readonly conn: NexoConnection,
+    private readonly conn: NexoSession,
     private readonly logger: Logger,
   ) { }
 

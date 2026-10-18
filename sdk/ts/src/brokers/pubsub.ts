@@ -1,33 +1,43 @@
 import { DEFAULT_CONFIG } from '../config';
 import { SlowConsumerError } from '../errors';
-import { NexoConnection } from '../transport/tcp/connection';
+import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { Subscription } from '../subscription';
-import { FLAG_PUBSUB_PUB_CLEAR, FLAG_PUBSUB_PUB_HAS_TTL, FLAG_PUBSUB_PUB_RETAIN, PubSubOpcode } from '../protocol/generated';
+import { encodeData } from '../data';
 
 const PubSubCommands = {
-  publish: (conn: NexoConnection, topic: string, data: any, options: PublishOptions) => {
-    const retain = options.retain === true;
+  publish: (session: NexoSession, topic: string, data: any, options: PublishOptions) => {
     if (options.ttl !== undefined && (options.ttl < 0 || !Number.isInteger(options.ttl))) {
       throw new Error(`[PubSub] Invalid ttl: ${options.ttl}`);
     }
-    const hasTtl = options.ttl !== undefined;
-    const flags = (retain ? FLAG_PUBSUB_PUB_RETAIN : 0x00) | (hasTtl ? FLAG_PUBSUB_PUB_HAS_TTL : 0x00);
-    return conn.send(PubSubOpcode.PUB, w => {
-      w.string(topic).u8(flags);
-      if (hasTtl) w.u32(options.ttl!);
-      w.any(data);
-    });
+    return session.invoke(o => session.clients.pubsub.publish({
+      topic,
+      payload: encodeData(data),
+      retain: options.retain === true,
+      clear: false,
+      ttlSeconds: options.ttl,
+    }, o));
   },
 
-  clear: (conn: NexoConnection, topic: string) =>
-    conn.send(PubSubOpcode.PUB, w => w.string(topic).u8(FLAG_PUBSUB_PUB_CLEAR).any(Buffer.alloc(0))),
+  clear: (session: NexoSession, topic: string) =>
+    session.invoke(o => session.clients.pubsub.publish({
+      topic,
+      payload: new Uint8Array(0),
+      retain: false,
+      clear: true,
+    }, o)),
 
-  subscribe: (conn: NexoConnection, pattern: string) =>
-    conn.send(PubSubOpcode.SUB, w => w.string(pattern)),
+  subscribe: (session: NexoSession, pattern: string) =>
+    session.invoke(o => session.clients.pubsub.subscribe({
+      sessionId: session.sessionId,
+      topic: pattern,
+    }, o)),
 
-  unsubscribe: (conn: NexoConnection, pattern: string) =>
-    conn.send(PubSubOpcode.UNSUB, w => w.string(pattern)),
+  unsubscribe: (session: NexoSession, pattern: string) =>
+    session.invoke(o => session.clients.pubsub.unsubscribe({
+      sessionId: session.sessionId,
+      topic: pattern,
+    }, o)),
 };
 
 export interface PublishOptions {
@@ -230,10 +240,10 @@ export class NexoPubSub {
   private readonly wildcard = new PatternTrie();
   private nextListenerId = 1;
 
-  constructor(private readonly conn: NexoConnection, private readonly logger: Logger) {
-    conn.onPush = (topic, data) => this.dispatch(topic, data);
+  constructor(private readonly session: NexoSession, private readonly logger: Logger) {
+    session.onPush = (topic, data) => this.dispatch(topic, data);
 
-    conn.on('reconnect', () => {
+    session.on('reconnect', () => {
       void this.restoreSubscriptions();
     });
   }
@@ -249,11 +259,11 @@ export class NexoPubSub {
   }
 
   async publish(topic: string, data: any, options: PublishOptions): Promise<void> {
-    await PubSubCommands.publish(this.conn, topic, data, options);
+    await PubSubCommands.publish(this.session, topic, data, options);
   }
 
   async clearRetained(topic: string): Promise<void> {
-    await PubSubCommands.clear(this.conn, topic);
+    await PubSubCommands.clear(this.session, topic);
   }
 
   async subscribe<T>(pattern: string, callback: PubSubHandler<T>, options: PubSubSubscribeOptions): Promise<Subscription> {
@@ -325,8 +335,8 @@ export class NexoPubSub {
         if (entry.listeners.size > 0) return;
         try {
           // Best-effort: a dead socket must not make stop() fail.
-          if (entry.wireSubscribed && this.conn.isConnected) {
-            await PubSubCommands.unsubscribe(this.conn, entry.pattern);
+          if (entry.wireSubscribed && this.session.isConnected) {
+            await PubSubCommands.unsubscribe(this.session, entry.pattern);
           }
         } catch (error) {
           this.logger.error(`[PubSub] UNSUB for "${entry.pattern}" failed`, error);
@@ -342,7 +352,7 @@ export class NexoPubSub {
   private ensureWireSubscribed(entry: PatternEntry): Promise<void> {
     return this.enqueueTransition(entry, async () => {
       if (entry.listeners.size === 0 || entry.wireSubscribed) return;
-      await PubSubCommands.subscribe(this.conn, entry.pattern);
+      await PubSubCommands.subscribe(this.session, entry.pattern);
       entry.wireSubscribed = true;
     });
   }
@@ -377,7 +387,7 @@ export class NexoPubSub {
     const results = await Promise.allSettled(entries.map(entry => this.enqueueTransition(entry, async () => {
       entry.wireSubscribed = false;
       if (entry.listeners.size === 0) return;
-      await PubSubCommands.subscribe(this.conn, entry.pattern);
+      await PubSubCommands.subscribe(this.session, entry.pattern);
       entry.wireSubscribed = true;
     })));
     results.forEach((result, index) => {

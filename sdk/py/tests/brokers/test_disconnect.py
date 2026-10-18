@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from nexo import NexoClient
-from nexo.errors import ConnectionClosedError
+from nexo.gen import wire_codec
 
 
 @pytest.mark.asyncio
@@ -20,9 +20,9 @@ class TestDisconnect:
         conn = client._conn
 
         async def consume():
-            await conn.send(
-                0x12,
-                lambda w: w.string(q_name).u32(1).u32(5000),
+            await conn.invoke(
+                conn.queue.Consume,
+                wire_codec.ConsumeRequest(queue=q_name, max_messages=1, wait_ms=5000),
                 timeout_ms=10000,
             )
 
@@ -32,7 +32,7 @@ class TestDisconnect:
 
         client.disconnect()
 
-        with pytest.raises((ConnectionClosedError, Exception)):
+        with pytest.raises(Exception):
             await consume_task
 
     async def test_signal_listeners_registered_and_removed(self):

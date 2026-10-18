@@ -1,0 +1,24 @@
+# Benchmark stack: nexo, Queen MQ, NATS JetStream.
+# All servers run in containers; the client runs on the host and reaches
+# every system through the same published-port path, so the docker-proxy
+# hop is identical for all contenders.
+services:
+  # Queen 2.x is self-contained (embedded raft storage) — no Postgres needed.
+  queen:
+    image: ghcr.io/queen-mq/queen:latest
+    ports:
+      - "6632:6632"
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "--store_dir", "/data"]
+    ports:
+      - "4222:4222"
+
+  nexo:
+    build: ..
+    environment:
+      SERVER_HOST: 0.0.0.0
+      NEXO_LOG: warn
+    ports:
+      - "7654:7654"

@@ -8,7 +8,9 @@ import weakref
 import pytest
 
 from nexo import NexoClient, NexoPubSub, SlowConsumerError
-from nexo.protocol.generated import PubSubOpcode
+import types
+
+from nexo.gen import wire_codec
 from nexo.utils.logger import Logger
 from tests.utils.wait_for import wait_for
 
@@ -16,14 +18,24 @@ from tests.utils.wait_for import wait_for
 class _FakePubSubConnection:
     def __init__(self) -> None:
         self.is_connected = True
+        self.session_id = "mock-session"
         self.on_push = None
         self.on_reconnect = None
         self.unsub_sent = asyncio.Event()
+        self.pubsub = types.SimpleNamespace(
+            Subscribe=self._subscribe,
+            Unsubscribe=self._unsubscribe,
+        )
 
-    async def send(self, opcode, build=None, **kwargs):
-        if opcode == PubSubOpcode.UNSUB:
-            self.unsub_sent.set()
-        return 0, b""
+    async def invoke(self, method, request, *, timeout_ms=None):
+        return await method(request)
+
+    async def _subscribe(self, request, *, timeout=None):
+        return wire_codec.SubscribeResponse()
+
+    async def _unsubscribe(self, request, *, timeout=None):
+        self.unsub_sent.set()
+        return wire_codec.UnsubscribeResponse()
 
 
 class _HeldPayload:
@@ -412,8 +424,7 @@ class TestPubSub:
 
         # Simulate server-initiated disconnect (as would happen for slow consumer)
         conn = slow_client._conn
-        if conn._writer is not None:
-            conn._writer.close()
+        conn.drop_connection()
         await wait_for(lambda: not conn.is_connected, timeout=3.0)
 
         # Fast subscriber should still receive messages

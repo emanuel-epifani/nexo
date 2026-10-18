@@ -1,10 +1,20 @@
 use crate::brokers::store::config::StoreConfig;
-use crate::protocol::DATA_TYPE_INT;
 use bytes::Bytes;
 use dashmap::DashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::time;
+
+/// Stored-value type tag for `incr` results: values written by incr carry
+/// this prefix byte followed by a big-endian i64 so the domain can
+/// distinguish counters from opaque blobs on read.
+const DATA_TYPE_INT: u8 = 0x03;
+
+fn encode_int(val: i64) -> Bytes {
+    let mut buf = vec![DATA_TYPE_INT];
+    buf.extend_from_slice(&val.to_be_bytes());
+    Bytes::from(buf)
+}
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -96,35 +106,27 @@ impl Map {
         count
     }
 
-    pub fn incr(&self, key: &str, delta: i64) -> Result<Bytes, String> {
+    pub fn incr(&self, key: &str, delta: i64) -> Result<i64, String> {
         use dashmap::mapref::entry::Entry as DashEntry;
-
-        fn encode_int(val: i64) -> Bytes {
-            let mut buf = vec![DATA_TYPE_INT];
-            buf.extend_from_slice(&val.to_be_bytes());
-            Bytes::from(buf)
-        }
 
         let entry = self.inner.entry(key.to_string());
         match entry {
             DashEntry::Vacant(v) => {
-                let new_val = delta;
                 v.insert(Entry {
-                    value: encode_int(new_val),
+                    value: encode_int(delta),
                     expires_at: None,
                 });
-                Ok(encode_int(new_val))
+                Ok(delta)
             }
             DashEntry::Occupied(mut o) => {
                 // Check TTL expiry
                 if let Some(expiry) = o.get().expires_at {
                     if Instant::now() >= expiry {
-                        let new_val = delta;
                         o.insert(Entry {
-                            value: encode_int(new_val),
+                            value: encode_int(delta),
                             expires_at: None,
                         });
-                        return Ok(encode_int(new_val));
+                        return Ok(delta);
                     }
                 }
                 // Parse existing value — must be INT type
@@ -140,7 +142,7 @@ impl Map {
                     value: encode_int(new_val),
                     expires_at,
                 });
-                Ok(encode_int(new_val))
+                Ok(new_val)
             }
         }
     }

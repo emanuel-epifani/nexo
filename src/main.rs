@@ -1,7 +1,10 @@
-use nexo::config::Config;
-use nexo::transport::tcp;
-use nexo::NexoEngine;
+use std::sync::Arc;
 use tokio::net::TcpListener;
+
+use nexo::config::Config;
+use nexo::transport::tcp::connection::handle_connection;
+use nexo::transport::tcp::session::SessionRegistry;
+use nexo::NexoEngine;
 
 // ========================================
 // MAIN ENTRY POINT
@@ -23,53 +26,48 @@ async fn main() {
     tracing::debug!("----------------------------");
 
     let engine = NexoEngine::new(config).await;
+    let sessions = Arc::new(SessionRegistry::default());
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
-
-    let listener = TcpListener::bind(&addr).await.expect("Failed to bind");
+    let listener = TcpListener::bind(&addr)
+        .await
+        .expect("Failed to bind TCP listener");
 
     tracing::info!(
         host = %config.server.host,
-        tcp_port = config.server.port,
+        port = config.server.port,
         "Nexo ready"
     );
 
     let server_config = config.server.clone();
-
-    tokio::select! {
-        result = accept_loop(&listener, &engine, &server_config) => {
-            tracing::error!("Accept loop exited unexpectedly: {:?}", result);
-        }
-        _ = shutdown_signal() => {
-            tracing::info!("Shutdown signal received, gracefully stopping...");
-            engine.shutdown().await;
-            tracing::info!("Nexo stopped gracefully");
-        }
-    }
-}
-
-async fn accept_loop(
-    listener: &TcpListener,
-    engine: &NexoEngine,
-    server_config: &nexo::config::ServerConfig,
-) -> Result<(), std::io::Error> {
     loop {
-        let (socket, client_addr) = listener.accept().await?;
-
-        let engine_clone = engine.clone();
-        let server_config_clone = server_config.clone();
-
-        tracing::debug!(client = %client_addr, "New connection accepted");
-
-        tokio::spawn(async move {
-            if let Err(e) =
-                tcp::connection::handle_connection(socket, engine_clone, server_config_clone).await
-            {
-                tracing::error!(client = %client_addr, error = %e, "Connection error");
+        tokio::select! {
+            accept = listener.accept() => {
+                match accept {
+                    Ok((socket, _)) => {
+                        let engine = engine.clone();
+                        let sessions = Arc::clone(&sessions);
+                        let config = server_config.clone();
+                        tokio::spawn(async move {
+                            if let Err(error) =
+                                handle_connection(socket, engine, sessions, config).await
+                            {
+                                tracing::debug!("Connection closed: {error}");
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        tracing::error!("Failed to accept connection: {error}");
+                    }
+                }
             }
-            tracing::debug!(client = %client_addr, "Connection closed");
-        });
+            _ = shutdown_signal() => break,
+        }
     }
+
+    tracing::info!("Shutdown signal received, gracefully stopping...");
+    engine.shutdown().await;
+    tracing::info!("Nexo stopped gracefully");
 }
 
 async fn shutdown_signal() {

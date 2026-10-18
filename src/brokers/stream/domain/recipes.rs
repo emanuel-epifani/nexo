@@ -1880,7 +1880,7 @@ fn fetch(
 
     let max_events = limits
         .max_messages
-        .min(crate::protocol::STREAM_MAX_FETCH_BATCH_SIZE);
+        .min(crate::brokers::stream::domain::types::STREAM_MAX_FETCH_BATCH_SIZE);
     let response_cap = (limits.max_bytes as u64).min(ctx.fetch_response_bytes);
     let mut resp_left = response_cap.saturating_sub(FETCH_PAGE_HEADER_BYTES);
     let mut events_left = max_events.min((epoch.max_pending - epoch.pending).max(0) as usize);
@@ -1893,7 +1893,7 @@ fn fetch(
     // budgets so legal large events are never stranded.
     let key_grant = limits
         .max_key_messages
-        .min(crate::protocol::STREAM_MAX_KEY_BATCH_SIZE)
+        .min(crate::brokers::stream::domain::types::STREAM_MAX_KEY_BATCH_SIZE)
         .min((epoch.max_pending.max(0) as usize / 2).max(1));
     let key_byte_cap = epoch.max_pending_bytes.max(0) as u64 / 2;
     let keyed_cap = limits.max_key_batches.min(events_left);
@@ -2908,11 +2908,11 @@ pub fn update_batches(
     if updates.is_empty() {
         return Ok((Vec::new(), effects));
     }
-    if updates.len() > crate::protocol::STREAM_MAX_FETCH_BATCH_SIZE {
+    if updates.len() > crate::brokers::stream::domain::types::STREAM_MAX_FETCH_BATCH_SIZE {
         return Err(expected(BrokerError::invalid_argument(format!(
             "Update batch too large: {} items (max: {})",
             updates.len(),
-            crate::protocol::STREAM_MAX_FETCH_BATCH_SIZE
+            crate::brokers::stream::domain::types::STREAM_MAX_FETCH_BATCH_SIZE
         ))));
     }
 

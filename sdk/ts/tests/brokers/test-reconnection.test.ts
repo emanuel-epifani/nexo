@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { createQueue, createStream, nexo } from '../nexo';
 import { waitFor } from '../utils/wait-for';
 import { randomUUID } from 'crypto';
 
 // Helper: destroy socket and wait for full reconnect cycle
 async function destroyAndReconnect() {
-    (nexo as any).conn.socket.destroy();
+    (nexo as any).conn.dropConnection();
     await waitFor(() => expect((nexo as any).conn.isConnected).toBe(false));
     await waitFor(() => expect((nexo as any).conn.isConnected).toBe(true), { timeout: 5000 });
 }
@@ -26,6 +26,12 @@ async function sendWithRetry<T>(fn: () => Promise<T>, timeout = 5000): Promise<T
 }
 
 describe('SOCKET RECONNECTION', () => {
+
+    // A previous test's drop may still be inside the reconnect-delay window —
+    // every test must start from a connected session.
+    beforeEach(async () => {
+        await waitFor(() => expect((nexo as any).conn.isConnected).toBe(true), { timeout: 10000 });
+    });
 
     // =========================================
     // BASIC RECONNECT (happy path per broker)
@@ -94,7 +100,7 @@ describe('SOCKET RECONNECTION', () => {
             if (firstDelivery) {
                 firstDelivery = false;
                 // Kill connection BEFORE acking — message is in-flight
-                (nexo as any).conn.socket.destroy();
+                (nexo as any).conn.dropConnection();
                 // Throw to prevent ack (loop will catch ConnectionClosedError anyway)
                 throw new Error('crash before ack');
             }
@@ -119,7 +125,7 @@ describe('SOCKET RECONNECTION', () => {
         const qName = `reconnect-push-err-${randomUUID()}`;
         const q = await createQueue(qName);
 
-        (nexo as any).conn.socket.destroy();
+        (nexo as any).conn.dropConnection();
         await waitFor(() => expect((nexo as any).conn.isConnected).toBe(false));
 
         // push() while disconnected must throw, not hang or cause unhandled rejection
@@ -171,7 +177,7 @@ describe('SOCKET RECONNECTION', () => {
         const sub = await q.subscribe(msg => received.push(msg));
 
         // Kill connection
-        (nexo as any).conn.socket.destroy();
+        (nexo as any).conn.dropConnection();
         await waitFor(() => expect((nexo as any).conn.isConnected).toBe(false));
 
         // Stop consumer WHILE disconnected
@@ -234,7 +240,7 @@ describe('SOCKET RECONNECTION', () => {
             if (firstDelivery) {
                 firstDelivery = false;
                 // Kill connection BEFORE acking — message is in-flight
-                (nexo as any).conn.socket.destroy();
+                (nexo as any).conn.dropConnection();
                 // Throw to prevent ack (loop will catch error and retry)
                 throw new Error('crash before ack');
             }
