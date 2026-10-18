@@ -115,7 +115,7 @@ await theme_topic.subscribe(on_theme)
 
 :::
 
-Retained messages are **persisted to SQLite** and survive server restarts. They have a default **TTL of 1 hour** (configurable via `PUBSUB_DEFAULT_RETAINED_TTL_SECS`), after which they are automatically cleaned up.
+Retained messages are **persisted to an embedded key-value store** and survive server restarts. They have a default **TTL of 1 hour** (configurable via `PUBSUB_DEFAULT_RETAINED_TTL_SECS`), after which they are automatically cleaned up.
 
 To clear a retained message, use `clearRetained()` / `clear_retained()`:
 
@@ -167,8 +167,8 @@ Global, set at server startup.
 
 | Variable | Default | Description |
 |:---|:---|:---|
-| `PUBSUB_ROOT_PERSISTENCE_PATH` | `./data/pubsub` | Directory for retained messages SQLite DB |
+| `PUBSUB_ROOT_PERSISTENCE_PATH` | `./data/pubsub` | Directory for the retained messages store |
 | `PUBSUB_DEFAULT_RETAINED_TTL_SECS` | `3600` (1h) | Default TTL for retained messages when no explicit `ttl` is provided |
 | `PUBSUB_CLEANUP_INTERVAL_SECS` | `60` | Background cleanup interval for expired retained messages |
-| `PUBSUB_RETAINED_FLUSH_MS` | `500` | How often retained messages are flushed to SQLite |
+| `PUBSUB_RETAINED_FLUSH_MS` | `500` | How often changed retained keys are flushed to disk |
 | `PUBSUB_PUSH_CHANNEL_CAPACITY` | `8192` | Per-subscriber bounded channel capacity. When full, the subscriber is disconnected (slow-consumer protection) |

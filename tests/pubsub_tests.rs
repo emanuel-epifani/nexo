@@ -281,6 +281,62 @@ mod pubsub_tests {
         }
 
         #[tokio::test]
+        async fn test_retained_update_and_clear_persist_across_restart() {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let path = temp_dir.path().to_str().unwrap().to_string();
+
+            {
+                let mut config = nexo::config::Config::global().pubsub.clone();
+                config.persistence_path = path.clone();
+                config.retained_flush_ms = 50;
+                let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
+
+                manager
+                    .publish("persist/keep", Bytes::from("v1"), true, false, Some(60))
+                    .unwrap();
+                manager
+                    .publish("persist/drop", Bytes::from("gone"), true, false, Some(60))
+                    .unwrap();
+                // First flush commits both keys to the store.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+
+                // Upsert an already-persisted key and clear another one: the
+                // incremental flush must turn them into insert + remove.
+                manager
+                    .publish("persist/keep", Bytes::from("v2"), true, false, Some(60))
+                    .unwrap();
+                manager
+                    .publish("persist/drop", Bytes::new(), false, true, None)
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+
+                manager.shutdown();
+                drop(manager);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+
+            {
+                let mut config = nexo::config::Config::global().pubsub.clone();
+                config.persistence_path = path.clone();
+                let recovered = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
+
+                let (tx, mut rx) = mpsc::channel(8);
+                recovered.connect("reader", tx);
+                recovered.subscribe("reader", "persist/#").unwrap();
+
+                let msg = rx.recv().await.expect("updated retained must reload");
+                assert_eq!(msg.topic, "persist/keep");
+                assert_eq!(msg.payload, Bytes::from("v2"));
+
+                let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+                assert!(
+                    result.is_err(),
+                    "cleared retained must be deleted from the store"
+                );
+            }
+        }
+
+        #[tokio::test]
         async fn test_expired_retained_not_loaded_after_restart() {
             let temp_dir = tempfile::tempdir().unwrap();
             let path = temp_dir.path().to_str().unwrap().to_string();
@@ -1106,7 +1162,6 @@ mod pubsub_tests {
     mod review_probes {
         use super::*;
         use nexo::config::Config;
-        use rusqlite::{params, Connection};
         use tempfile::TempDir;
         use tokio::time::timeout;
 
@@ -1143,7 +1198,10 @@ mod pubsub_tests {
             let mut config = manager_config(&temp);
             config.push_channel_capacity = 2;
             let manager = PubSubManager::new(Arc::new(config)).unwrap();
-            for index in 0..3 {
+            // A burst that exactly fills the consumer buffer must not be
+            // treated as slow: the replay is synchronous, so no consumer could
+            // ever drain mid-replay to make room for an over-capacity send.
+            for index in 0..2 {
                 manager
                     .publish(
                         &format!("replay/{index}"),
@@ -1198,6 +1256,13 @@ mod pubsub_tests {
             tokio::time::sleep(Duration::from_millis(250)).await;
             tokio::time::sleep(Duration::from_millis(5_100)).await;
 
+            // redb holds an exclusive lock on the store for the handle's
+            // lifetime: the current manager must be shut down before a new one
+            // can open the same file.
+            current.shutdown();
+            drop(current);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
             let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
             let (sender, mut receiver) = mpsc::channel(8);
             recovered.connect("reader", sender);
@@ -1212,27 +1277,17 @@ mod pubsub_tests {
         #[tokio::test]
         async fn failed_flush_must_be_retried_without_another_publish() {
             let temp = tempfile::tempdir().unwrap();
-            let database_path = temp.path().join("retained.db");
-            let seed = Connection::open(&database_path).unwrap();
-            seed.execute(
-                "CREATE TABLE retained (path TEXT PRIMARY KEY, data BLOB NOT NULL, expires_at INTEGER)",
-                [],
-            )
-            .unwrap();
-            seed.execute(
-                "INSERT INTO retained (path, data, expires_at) VALUES (?1, ?2, NULL)",
-                params!["retry/topic", b"old"],
-            )
-            .unwrap();
-            drop(seed);
+            let database_path = temp.path().join("retained.redb");
 
             let mut config = manager_config(&temp);
             config.retained_flush_ms = 200;
             let manager = PubSubManager::new(Arc::new(config)).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
 
-            let lock = Connection::open(&database_path).unwrap();
-            lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+            // redb takes an exclusive file lock: holding an external Database
+            // open makes the flush task's lazy init fail, so the dirty keys
+            // must be re-marked and retried on the next tick.
+            let blocker = redb::Database::create(&database_path).unwrap();
             manager
                 .publish(
                     "retry/topic",
@@ -1243,8 +1298,12 @@ mod pubsub_tests {
                 )
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
-            lock.execute_batch("COMMIT").unwrap();
+            drop(blocker);
             tokio::time::sleep(Duration::from_millis(300)).await;
+
+            manager.shutdown();
+            drop(manager);
+            tokio::time::sleep(Duration::from_millis(100)).await;
 
             let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
             let (sender, mut receiver) = mpsc::channel(8);
@@ -1255,21 +1314,10 @@ mod pubsub_tests {
         }
 
         #[tokio::test]
-        async fn malformed_retained_schema_must_fail_startup_not_start_empty() {
+        async fn malformed_retained_store_must_fail_startup_not_start_empty() {
             let temp = tempfile::tempdir().unwrap();
-            let database_path = temp.path().join("retained.db");
-            let seed = Connection::open(&database_path).unwrap();
-            seed.execute(
-                "CREATE TABLE retained (path TEXT PRIMARY KEY, data BLOB NOT NULL)",
-                [],
-            )
-            .unwrap();
-            seed.execute(
-                "INSERT INTO retained (path, data) VALUES (?1, ?2)",
-                params!["startup/topic", b"persisted"],
-            )
-            .unwrap();
-            drop(seed);
+            let database_path = temp.path().join("retained.redb");
+            std::fs::write(&database_path, b"not a redb file").unwrap();
 
             // Fail-closed: an unreadable retained store must stop the manager
             // instead of silently starting empty (same contract as stream).

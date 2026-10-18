@@ -8,7 +8,7 @@ Nexo stores all data under `./data/` by default:
 data/
 ├── queues/     ← Queue messages (SQLite WAL)
 ├── streams/    ← Stream log + group state (single SQLite WAL database)
-└── pubsub/     ← Pub/Sub retained messages (SQLite)
+└── pubsub/     ← Pub/Sub retained messages (redb)
 ```
 
 In Docker, this directory lives **inside the container** — meaning data is **lost when the container is removed**. To persist data across restarts, mount a Docker volume:

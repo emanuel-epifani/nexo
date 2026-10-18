@@ -2,7 +2,6 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -15,36 +14,38 @@ use crate::brokers::pub_sub::domain::retained::RetainedMessage;
 use crate::brokers::pub_sub::domain::types::{ClientInfo, ClientRegistry, PubSubMessage};
 use crate::brokers::{BrokerError, BrokerErrorKind};
 
+const RETAINED_FILE: &str = "retained.redb";
+
 pub struct PubSubManager {
     tree: Arc<RwLock<Node>>,
     clients: ClientRegistry,
-    retained_dirty: Arc<AtomicBool>,
+    retained_dirty: Arc<Mutex<HashSet<String>>>,
     config: Arc<PubSubConfig>,
     flush_task: Mutex<Option<JoinHandle<()>>>,
     cleanup_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl PubSubManager {
-    /// Startup is fail-closed: a corrupt, locked or legacy retained store must
-    /// stop the engine instead of silently opening empty state — the same
-    /// contract `StreamManager` already enforces on its store.
+    /// Startup is fail-closed: a corrupt or locked retained store must stop
+    /// the engine instead of silently opening empty state — the same contract
+    /// `StreamManager` already enforces on its store.
     pub fn new(config: Arc<PubSubConfig>) -> Result<Self, BrokerError> {
         let tree = Arc::new(RwLock::new(Node::new()));
-        let retained_dirty = Arc::new(AtomicBool::new(false));
+        let retained_dirty = Arc::new(Mutex::new(HashSet::new()));
         let clients = Arc::new(DashMap::new());
-        let persistence_path = format!("{}/retained.db", config.persistence_path);
+        let persistence_path = format!("{}/{RETAINED_FILE}", config.persistence_path);
 
-        let conn = persistence::init_db(&persistence_path).map_err(|e| {
+        let db = persistence::init_db(&persistence_path).map_err(|e| {
             BrokerError::storage(format!(
                 "Failed to initialize retained store at {persistence_path}: {e}"
             ))
         })?;
-        let loaded = persistence::load_all(&conn).map_err(|e| {
+        let loaded = persistence::load_all(&db).map_err(|e| {
             BrokerError::storage(format!(
                 "Failed to load retained messages from {persistence_path}: {e}"
             ))
         })?;
-        drop(conn);
+        drop(db);
 
         {
             let mut root = tree.write();
@@ -54,9 +55,10 @@ impl PubSubManager {
             }
         }
 
-        // Background Flush Task. The connection is opened lazily and the dirty
-        // flag is restored on every failure, so a locked/corrupt store is
-        // retried on the next tick instead of silently dropping the write.
+        // Background Flush Task: writes only the keys touched since the last
+        // tick. The store is opened lazily and failed keys are re-marked, so a
+        // locked/corrupt store is retried instead of silently dropping writes.
+        // Commits fsync synchronously, so they run on the blocking pool.
         let flush_tree = tree.clone();
         let flush_dirty = retained_dirty.clone();
         let flush_ms = config.retained_flush_ms;
@@ -64,35 +66,39 @@ impl PubSubManager {
         let flush_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(flush_ms));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut conn = None;
+            let mut db = None;
             loop {
                 interval.tick().await;
-                if !flush_dirty.swap(false, Ordering::Relaxed) {
+                let keys = std::mem::take(&mut *flush_dirty.lock());
+                if keys.is_empty() {
                     continue;
                 }
-                let active = match conn.as_mut() {
-                    Some(c) => c,
-                    None => match persistence::init_db(&persistence_path) {
-                        Ok(c) => conn.insert(c),
-                        Err(e) => {
-                            tracing::error!("Failed to open retained store for flush: {}", e);
-                            flush_dirty.store(true, Ordering::Relaxed);
-                            continue;
-                        }
-                    },
-                };
+                let updates = Self::collect_updates(&flush_tree, &keys);
+                let prev = db.take();
+                let path = persistence_path.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    let db = match prev {
+                        Some(d) => d,
+                        None => match persistence::init_db(&path) {
+                            Ok(d) => d,
+                            Err(e) => return (None, Err(e)),
+                        },
+                    };
+                    let res = persistence::flush(&db, &updates);
+                    (res.is_ok().then_some(db), res)
+                })
+                .await;
 
-                let entries = {
-                    let root = flush_tree.read();
-                    let mut results = Vec::new();
-                    root.collect_all_retained("", &mut results);
-                    results
-                };
-
-                if let Err(e) = persistence::flush(active, &entries) {
-                    tracing::error!("Failed to flush retained messages to SQLite: {}", e);
-                    conn = None;
-                    flush_dirty.store(true, Ordering::Relaxed);
+                match result {
+                    Ok((handle, Ok(()))) => db = handle,
+                    Ok((_, Err(e))) => {
+                        tracing::error!("Failed to flush retained messages: {}", e);
+                        flush_dirty.lock().extend(keys);
+                    }
+                    Err(e) => {
+                        tracing::error!("Retained flush worker failed: {}", e);
+                        flush_dirty.lock().extend(keys);
+                    }
                 }
             }
         });
@@ -108,13 +114,11 @@ impl PubSubManager {
             interval.tick().await; // skip first
             loop {
                 interval.tick().await;
-                let cleaned = {
+                let removed = {
                     let mut root = cleanup_tree.write();
                     root.cleanup_expired_retained()
                 };
-                if cleaned {
-                    cleanup_dirty.store(true, Ordering::Relaxed);
-                }
+                cleanup_dirty.lock().extend(removed);
             }
         });
 
@@ -129,7 +133,7 @@ impl PubSubManager {
     }
 
     pub fn shutdown(&self) {
-        // Stop the background tasks first: they write to the same SQLite file
+        // Stop the background tasks first: they write to the same store file
         // and would overwrite the state of any manager started after this one.
         if let Some(task) = self.flush_task.lock().take() {
             task.abort();
@@ -138,18 +142,37 @@ impl PubSubManager {
             task.abort();
         }
 
-        let persistence_path = format!("{}/retained.db", self.config.persistence_path);
-        if let Ok(mut conn) = persistence::init_db(&persistence_path) {
-            let entries = {
-                let root = self.tree.read();
-                let mut results = Vec::new();
-                root.collect_all_retained("", &mut results);
-                results
-            };
-            if let Err(e) = persistence::flush(&mut conn, &entries) {
-                tracing::error!("Failed to flush retained messages during shutdown: {}", e);
+        let keys = std::mem::take(&mut *self.retained_dirty.lock());
+        if keys.is_empty() {
+            return;
+        }
+        let persistence_path = format!("{}/{RETAINED_FILE}", self.config.persistence_path);
+        match persistence::init_db(&persistence_path) {
+            Ok(db) => {
+                let updates = Self::collect_updates(&self.tree, &keys);
+                if let Err(e) = persistence::flush(&db, &updates) {
+                    tracing::error!("Failed to flush retained messages during shutdown: {}", e);
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to open retained store during shutdown: {}", e);
             }
         }
+    }
+
+    /// Resolves the current retained value for each dirty path; `None` means
+    /// cleared or expired and becomes a delete in the store.
+    fn collect_updates(
+        tree: &RwLock<Node>,
+        keys: &HashSet<String>,
+    ) -> Vec<persistence::FlushUpdate> {
+        let root = tree.read();
+        keys.iter()
+            .map(|k| {
+                let parts: Vec<&str> = k.split('/').collect();
+                (k.clone(), root.get_retained(&parts))
+            })
+            .collect()
     }
 
     pub fn connect(&self, client_id: &str, sender: mpsc::Sender<Arc<PubSubMessage>>) {
@@ -317,7 +340,7 @@ impl PubSubManager {
             };
             let mut root = self.tree.write();
             root.set_retained(&parts, retained);
-            self.retained_dirty.store(true, Ordering::Relaxed);
+            self.retained_dirty.lock().insert(topic.to_string());
         }
 
         // `clear` is a retained-metadata operation, not a message: it must not

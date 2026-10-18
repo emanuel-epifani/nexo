@@ -198,29 +198,25 @@ impl Node {
         }
     }
 
-    pub(crate) fn collect_all_retained(
-        &self,
-        current_path: &str,
-        results: &mut Vec<(String, Bytes, Option<i64>)>,
-    ) {
-        if let Some(retained) = &self.retained {
-            if !retained.is_expired() {
-                results.push((
-                    current_path.to_string(),
-                    retained.data.clone(),
-                    retained.expires_at_unix.map(|v| v as i64),
-                ));
-            }
+    /// Point lookup used by the retained flush: wildcard branches are skipped
+    /// because retained values can only live on exact-segment paths.
+    pub(crate) fn get_retained(&self, parts: &[&str]) -> Option<(Bytes, Option<u64>)> {
+        let mut current = self;
+        for part in parts {
+            current = current.children.get(*part)?;
         }
-        for (key, child) in &self.children {
-            let next_path = join_path(current_path, key);
-            child.collect_all_retained(&next_path, results);
-        }
+        current
+            .retained
+            .as_ref()
+            .filter(|r| !r.is_expired())
+            .map(|r| (r.data.clone(), r.expires_at_unix))
     }
 
-    fn cleanup_child(child: &mut Option<Box<Node>>) -> bool {
+    fn cleanup_child(child: &mut Option<Box<Node>>, removed: &mut Vec<String>) -> bool {
         if let Some(node) = child.as_mut() {
-            let cleaned = node.cleanup_expired_retained();
+            // Retained values never live under wildcard branches, so the path
+            // passed down is irrelevant — only pruning matters here.
+            let cleaned = node.cleanup_expired_retained_inner("", removed);
             if node.is_empty() {
                 *child = None;
             }
@@ -230,24 +226,34 @@ impl Node {
         }
     }
 
-    pub(crate) fn cleanup_expired_retained(&mut self) -> bool {
+    /// Removes expired retained values and returns their full paths so the
+    /// caller can delete them from the durable store.
+    pub(crate) fn cleanup_expired_retained(&mut self) -> Vec<String> {
+        let mut removed = Vec::new();
+        self.cleanup_expired_retained_inner("", &mut removed);
+        removed
+    }
+
+    fn cleanup_expired_retained_inner(&mut self, path: &str, removed: &mut Vec<String>) -> bool {
         let mut cleaned = false;
 
         if let Some(retained) = &self.retained {
             if retained.is_expired() {
                 self.retained = None;
+                removed.push(path.to_string());
                 cleaned = true;
             }
         }
 
-        self.children.retain(|_, child| {
-            let child_cleaned = child.cleanup_expired_retained();
+        self.children.retain(|key, child| {
+            let child_cleaned =
+                child.cleanup_expired_retained_inner(&join_path(path, key), removed);
             cleaned |= child_cleaned;
             !child.is_empty()
         });
 
-        cleaned |= Self::cleanup_child(&mut self.plus_child);
-        cleaned |= Self::cleanup_child(&mut self.hash_child);
+        cleaned |= Self::cleanup_child(&mut self.plus_child, removed);
+        cleaned |= Self::cleanup_child(&mut self.hash_child, removed);
 
         cleaned
     }

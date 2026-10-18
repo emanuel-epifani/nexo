@@ -118,7 +118,7 @@ This is why Pub/Sub is the lowest-latency primitive: there is no round-trip. The
 | Broker | Storage | On Restart |
 |:---|:---|:---|
 | **Store** | RAM | Lost. Ephemeral cache / shared state. |
-| **Pub/Sub** | RAM + SQLite (retained) | Messages lost; retained topics restored. |
+| **Pub/Sub** | RAM + embedded KV store (retained) | Messages lost; retained topics restored. |
 | **Queue** | SQLite | Survives. Jobs, state, and DLQ restored. |
 | **Stream** | Binary log files | Survives. Full history with retention. |
 
