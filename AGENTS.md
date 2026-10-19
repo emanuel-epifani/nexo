@@ -17,7 +17,6 @@ src/
   config.rs               # env config (dotenv), per-broker sub-configs
   brokers/mod.rs          # neutral types: BrokerError(+Kind), ProvisionOutcome/Result, name validation
   brokers/<broker>/       # store | pub-sub | queue | stream — shape varies, see table below
-  durable/                # shared SQLite WAL writer engine (queue + stream only)
   transport/tcp/          # codec.rs (frame) · session.rs (conn↔session_id) · dispatch.rs (op→manager) · connection.rs (loop, fanout)
   gen/wire_codec.rs       # GENERATED — never edit
 tests/                    # Rust integration tests: one file per broker + common/ helpers + stress_tests.rs
@@ -36,8 +35,8 @@ docs/                     # VitePress user docs (guide/, reference/)
 |---|---|---|
 | store | in-memory map | — |
 | pub-sub | in-memory radix tree | retained msgs only (redb via domain/persistence.rs) |
-| queue | manager.rs + worker.rs (Domain impl) | SQLite WAL via durable/ (domain/: schema+recovery in storage.rs, tx in recipes.rs) |
-| stream | same as queue | same |
+| queue | manager.rs + worker.rs (Domain impl) | SQLite WAL via own durable/ (domain/: schema+recovery in storage.rs, tx in recipes.rs) |
+| stream | same as queue | same layout, independent copy |
 
 **Dependency rule**: `manager.rs` never imports from `transport/` or any adapter — managers return `Result<_, BrokerError>` and neutral types; adapters depend on managers, never the reverse.
 
@@ -53,7 +52,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 
 1. `protocol.json`: op id + req/res types. Any layout break → bump `version` (no unknown-field tolerance).
 2. `node scripts/gen-wire.mjs` — regenerates codecs + fixtures for all three languages. Commit spec + generated files together.
-3. `src/brokers/<broker>/manager.rs` (+ `domain/`, `worker.rs` if durable) — return `BrokerError`; reuse helpers in `brokers/mod.rs` (name validation, config-conflict details).
+3. `src/brokers/<broker>/manager.rs` (+ `domain/`, `worker.rs` + `durable/` if durable) — return `BrokerError`; reuse helpers in `brokers/mod.rs` (name validation, config-conflict details).
 4. `src/transport/tcp/dispatch.rs` — new `Op::` arm in `run()`; decide inline vs spawned in `is_inline()`.
 5. New error code? → `NexoErrorCode` in protocol.json + `detail()` match + `errors.ts`/`errors.py`.
 6. SDK surface: `sdk/ts/src/brokers/<broker>.ts`, `sdk/py/nexo/brokers/<broker>.py` — mirror the API shape of sibling ops.
@@ -68,7 +67,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 | task | start here |
 |---|---|
 | understand an op's flow | `protocol.json` op → `dispatch.rs` arm → `manager.rs` → `domain/` |
-| durability, recovery, transactions | `durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` |
+| durability, recovery, transactions | `brokers/<broker>/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` |
 | sessions, push fanout, pipelining | `transport/tcp/session.rs`, `connection.rs` |
 | SDK call path | `sdk/*/session.{ts,py}` invoke → `brokers/<broker>.*` stub |
 | which tests exist / are required | `sdk/integration-test-matrix.md` |

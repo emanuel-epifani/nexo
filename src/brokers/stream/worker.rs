@@ -1,6 +1,6 @@
 //! Stream `Domain` impl: everything broker-specific the durable engine
 //! needs. The machinery (drain, transaction, savepoints, commit, effects,
-//! shutdown) lives in `crate::durable::engine`.
+//! shutdown) lives in `crate::brokers::stream::durable::engine`.
 //!
 //! `Fetch`/`Seek`/`Leave`/`Disconnect` are barrier requests: they stop the
 //! drain so leases and epoch changes are not held uncommitted behind a bulk
@@ -21,7 +21,7 @@ use crate::brokers::stream::domain::ops::{
 };
 use crate::brokers::stream::domain::recipes::{self, ExecCtx};
 use crate::brokers::BrokerError;
-use crate::durable::{CmdError, Domain, Item, ReplyTx};
+use crate::brokers::stream::durable::{CmdError, Domain, Item, ReplyTx};
 
 /// Max items a merged publish run may carry: bounds the rows one commit
 /// writes so a queued barrier never waits behind an unbounded insert.

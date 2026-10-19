@@ -1,6 +1,5 @@
-//! Durable engine: the shared SQLite-primary pipeline used by the stateful
-//! brokers (queue, stream — and anything else that wants commit-confirmed
-//! durability).
+//! Durable engine: the SQLite-primary pipeline backing the stream broker's
+//! commit-confirmed durability.
 //!
 //! Layout:
 //! - `storage`: `Store` + `Spec` — one WAL database per domain, process
@@ -16,8 +15,7 @@
 //! A domain provides: `Request`/`Reply`/`Continuation`/`Run`/`Effects`/
 //! `Ctx`/`Watches` types plus the dispatch methods (`execute`,
 //! `run_continuation`, `merge_runs`, `apply_effects`). The engine owns
-//! ordering, transactions, aborts and reply-after-commit — every fix and
-//! optimization in that machinery lands on all domains at once.
+//! ordering, transactions, aborts and reply-after-commit.
 
 mod engine;
 mod handle;
@@ -28,6 +26,5 @@ pub use engine::{spawn, Command, Domain, Item};
 pub use handle::{EngineHandle, PendingReply};
 pub use storage::{Spec, Store};
 pub use types::{
-    exec, expected, fatal, now_millis, query_one, query_vec, sql, Admission, CmdError, ExecCtx,
-    ReplyTx, Stats, R,
+    exec, expected, fatal, now_millis, query_one, query_vec, sql, CmdError, ReplyTx, R,
 };

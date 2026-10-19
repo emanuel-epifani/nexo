@@ -24,7 +24,7 @@ use crate::brokers::stream::domain::types::{
 };
 use crate::brokers::stream::options::SeekTarget;
 use crate::brokers::{config_conflict_error, BrokerError, ProvisionOutcome, ProvisionResult};
-use crate::durable::{exec, expected, fatal, query_one, query_vec, sql, CmdError, R};
+use crate::brokers::stream::durable::{exec, expected, fatal, query_one, query_vec, sql, CmdError, R};
 use bytes::Bytes;
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ const GROUP_GC_BATCH: usize = 64;
 pub const INIT_PAGE: i64 = 512;
 
 /// Batch context carrying the fetch response byte budget — the one knob
-/// recipes need that the shared `durable::ExecCtx` does not model.
+/// recipes need that `durable::ExecCtx` does not model.
 #[derive(Clone, Copy)]
 pub struct ExecCtx {
     pub now_ms: u64,
@@ -5127,7 +5127,7 @@ mod tests {
         let orphan_epoch;
         let active_epoch;
         {
-            let mut store = crate::durable::Store::open(
+            let mut store = crate::brokers::stream::durable::Store::open(
                 dir.path(),
                 crate::brokers::stream::domain::storage::SPEC,
             )
@@ -5161,7 +5161,7 @@ mod tests {
                 tx.commit().unwrap();
             }
         }
-        let mut store = crate::durable::Store::open(
+        let mut store = crate::brokers::stream::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -6009,7 +6009,7 @@ mod tests {
         let identity;
         let epoch_id;
         {
-            let mut store = crate::durable::Store::open(
+            let mut store = crate::brokers::stream::durable::Store::open(
                 dir.path(),
                 crate::brokers::stream::domain::storage::SPEC,
             )
@@ -6069,7 +6069,7 @@ mod tests {
             );
         }
 
-        let mut store = crate::durable::Store::open(
+        let mut store = crate::brokers::stream::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -6705,7 +6705,7 @@ mod tests {
         };
         let config = test_config();
         {
-            let mut store = crate::durable::Store::open(
+            let mut store = crate::brokers::stream::durable::Store::open(
                 dir.path(),
                 crate::brokers::stream::domain::storage::SPEC,
             )
@@ -6740,7 +6740,7 @@ mod tests {
             assert_eq!(lane.attempts, 1);
         }
 
-        let mut store = crate::durable::Store::open(
+        let mut store = crate::brokers::stream::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -6913,7 +6913,7 @@ mod tests {
             fetch_response_bytes: 1 << 20,
         };
         {
-            let mut store = crate::durable::Store::open(
+            let mut store = crate::brokers::stream::durable::Store::open(
                 dir.path(),
                 crate::brokers::stream::domain::storage::SPEC,
             )
@@ -7007,7 +7007,7 @@ mod tests {
             );
         }
 
-        let mut store = crate::durable::Store::open(
+        let mut store = crate::brokers::stream::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )

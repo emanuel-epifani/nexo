@@ -1,5 +1,5 @@
 //! Queue domain storage: schema, spec and crash recovery for the shared
-//! `queues.sqlite3` (lifecycle machinery lives in `crate::durable::storage`).
+//! `queues.sqlite3` (lifecycle machinery lives in `crate::brokers::queue::durable::storage`).
 //!
 //! `synchronous = NORMAL` is deliberate: a successful commit promises
 //! crash-consistency of the database file, not survival of a power loss, and
@@ -14,7 +14,7 @@ use crate::brokers::queue::domain::types::{
     DB_FILE_NAME, LOCK_FILE_NAME, MSG_INFLIGHT, MSG_READY, SCHEMA_VERSION,
 };
 use crate::brokers::BrokerError;
-use crate::durable::{now_millis, Spec, Store};
+use crate::brokers::queue::durable::{now_millis, Spec, Store};
 
 /// Bound on a single recovery slice so startup stays responsive on stores
 /// with many in-flight leases; the sweep loops until clean.

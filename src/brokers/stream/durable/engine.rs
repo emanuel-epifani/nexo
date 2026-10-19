@@ -1,4 +1,4 @@
-//! The writer pipeline shared by every durable domain.
+//! The stream broker's durable writer pipeline.
 //!
 //! A dedicated thread owns `Store` — the only task touching SQLite.
 //! Commands arrive on a bounded channel, are drained into one transaction
@@ -28,9 +28,11 @@ use tokio::sync::mpsc;
 use tracing::{error, warn};
 
 use crate::brokers::BrokerError;
-use crate::durable::handle::EngineHandle;
-use crate::durable::storage::Store;
-use crate::durable::types::{install_stats, now_millis, Admission, CmdError, ReplyTx, Stats};
+use crate::brokers::stream::durable::handle::EngineHandle;
+use crate::brokers::stream::durable::storage::Store;
+use crate::brokers::stream::durable::types::{
+    install_stats, now_millis, Admission, CmdError, ReplyTx, Stats,
+};
 
 /// Max commands coalesced into one commit. Bounded so a barrier command's
 /// effects never wait behind an arbitrarily large write batch.

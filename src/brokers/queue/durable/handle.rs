@@ -8,8 +8,8 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::brokers::BrokerError;
-use crate::durable::engine::{Command, Domain};
-use crate::durable::types::{Admission, Stats};
+use crate::brokers::queue::durable::engine::{Command, Domain};
+use crate::brokers::queue::durable::types::{Admission, Stats};
 
 /// Shared submit-path state: command channel, admission budget, watch
 /// registry, writer stats and the closed flag. The manager keeps one
