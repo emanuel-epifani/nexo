@@ -4,6 +4,8 @@ Project overview: see [README.md](./README.md) and [docs/guide/introduction.md](
 
 Nexo is a single-binary, four-broker message server (store / pub-sub / queue / stream) behind one framed TCP socket, with TS + Python SDKs generated from one wire contract.
 
+**Design intent**: single-node by choice — Nexo trades horizontal scale for developer experience (four brokers, one Docker container). Throughput is the #1 priority: maximize ops/sec, even at the expense of latency.
+
 ## Repo map
 
 ```
@@ -76,7 +78,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 
 - **Alignment**: any feature/behavior change is verified across `src/`, `sdk/ts/`, `sdk/py/`, `docs/` — state explicitly if one is not impacted.
 - **Test parity**: Rust + both SDKs per the matrix. Unit tests only for algorithmically complex logic.
-- **Performance**: before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
+- **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
 - **Complexity**: no accidental O(n)+ scans on hot paths — pick better data structures (domain-inherent O(n) like fan-out/drain is fine).
 - **Lint**: strict clippy/rustc denies (`unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` — Cargo.toml) — `cargo clippy --all-targets` must be clean.
 - **Refactors**: prefer clean breaks over compat layers while pre-production. Removed features leave no residual references.
@@ -105,4 +107,7 @@ Release: `node scripts/release.js` → bump/checks/tag; pushing `v*` triggers CI
 
 ## Commits
 
-[Conventional Commits](https://www.conventionalcommits.org/) — full legend in [docs/commit-conventions.md](./docs/commit-conventions.md). One commit per feature/refactor; cross-scope changes (broker + SDKs + tests + docs) in a single commit; `git commit --amend` to keep squashing until complete.
+[Conventional Commits](https://www.conventionalcommits.org/) — `type(scope): description`, lowercase, no period (`feat|fix|perf|refactor|chore|docs|test|ci|build`; scope = broker name, `transport`, `sdk-ts`, `sdk-py`, `docs`, `ci`, or none for cross-cutting).
+
+- **Never commit without explicit approval** — propose the message and wait for the ok.
+- **One commit per feature/refactor** — cross-scope changes (broker + SDKs + tests + docs) in a single commit; once approved, `git commit --amend` keeps squashing until complete.

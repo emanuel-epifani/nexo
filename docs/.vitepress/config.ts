@@ -24,12 +24,6 @@ const docsSidebar = [
       { text: 'Deployment', link: '/guide/deployment' },
     ],
   },
-  {
-    text: 'Releases',
-    items: [
-      { text: 'Changelog', link: '/changelog' },
-    ],
-  },
 ]
 
 const referenceSidebar = [
@@ -64,7 +58,6 @@ export default defineConfig({
 
     sidebar: {
       '/guide/': docsSidebar,
-      '/changelog': docsSidebar,
       '/reference/': referenceSidebar,
     },
 
