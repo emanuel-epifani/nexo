@@ -3,8 +3,9 @@
 //! enforces global uniqueness so two sockets cannot claim the same id.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
 
 #[derive(Default)]
 pub struct SessionRegistry {
@@ -13,11 +14,11 @@ pub struct SessionRegistry {
 
 impl SessionRegistry {
     pub fn register(&self, session_id: &str) -> bool {
-        self.inner.lock().unwrap().insert(Arc::from(session_id))
+        self.inner.lock().insert(Arc::from(session_id))
     }
 
     pub fn unregister(&self, session_id: &str) {
-        self.inner.lock().unwrap().remove(session_id);
+        self.inner.lock().remove(session_id);
     }
 }
 

@@ -568,8 +568,8 @@ fn expire_leases(conn: &Connection, now_ms: u64) -> Result<(QueueReply, Effects)
         let config = match config_cache.get(queue_id) {
             Some(c) => c,
             None => {
-                config_cache.insert(queue_id.clone(), parse_config(json)?);
-                config_cache.get(queue_id).unwrap()
+                let parsed = parse_config(json)?;
+                config_cache.entry(queue_id.clone()).or_insert(parsed)
             }
         };
         let queue = QueueRow {
