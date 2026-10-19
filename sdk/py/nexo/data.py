@@ -1,7 +1,7 @@
 """Client-side payload serialization shared across SDKs: user values travel as
 opaque ``bytes`` on the wire, prefixed by a one-byte DataType tag so SDKs on
 both ends can reconstruct ints, strings, JSON and raw buffers.
-This is a payload contract, not a wire contract — gRPC owns the wire."""
+This is a payload contract between SDKs, not part of the wire format."""
 
 from __future__ import annotations
 

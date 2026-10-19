@@ -59,7 +59,7 @@ Provisioning is safe to repeat when the effective configuration is identical. A 
 
 ## Max Payload Size
 
-Nexo enforces a maximum message size per request to prevent memory exhaustion from oversized or malicious requests. Any message exceeding this limit is rejected at the gRPC layer before allocating memory.
+Nexo enforces a maximum message size per request to prevent memory exhaustion from oversized or malicious requests. Any message exceeding this limit is rejected at the transport layer before allocating memory.
 
 The default limit is **10 MB**. To increase it (e.g. for large stream messages or queue payloads):
 
@@ -72,7 +72,7 @@ docker run -p 7654:7654 -e MAX_PAYLOAD_SIZE=52428800 emanuelepifani/nexo  # 50MB
 | Variable | Default | Description |
 |:---|:---|:---|
 | `SERVER_HOST` | `127.0.0.1` | Bind address (set to `0.0.0.0` to expose on all interfaces, e.g. in Docker) |
-| `SERVER_SOCKET_TCP_PORT` | `7654` | Client gRPC port |
+| `SERVER_SOCKET_TCP_PORT` | `7654` | Client TCP port |
 | `NEXO_LOG` | `error` | Log level (`error`, `warn`, `info`, `debug`, `trace`) |
 | `MAX_PAYLOAD_SIZE` | `10485760` | Max request message size in bytes (10 MB) |
 | `QUEUE_ROOT_PERSISTENCE_PATH` | `./data/queues` | Queue data directory |

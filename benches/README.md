@@ -6,7 +6,7 @@ message to a durable stream/queue and awaiting the server-side ack**
 
 | System | Path measured | Durability |
 |---|---|---|
-| nexo | `stream.publish` → gRPC unary → SQLite WAL | default durable |
+| nexo | `stream.publish` → framed TCP op → SQLite WAL | default durable |
 | Queen MQ | `POST /api/v1/push` → HTTP/1.1 JSON → embedded raft commit | default |
 | NATS JetStream | `js.publish` → NATS protocol → file store | File storage, PubAck |
 
@@ -15,7 +15,7 @@ same concurrency (sequential leg + 50 workers), same client→server hop
 (clients on host, all servers behind published Docker ports).
 
 This answers "where does nexo sit vs competitors", not the before/after
-of the gRPC refactor — that comparison lives in
+of the transport refactor — that comparison lives in
 `sdk/ts/tests/brokers/test-stress.test.ts` / `sdk/py/tests/brokers/test_stress.py`
 docstrings.
 
@@ -35,7 +35,7 @@ uv run python runner.py nexo queen nats
 ## Measured (Apple Silicon, all servers in Docker on the same host)
 
 ```
-TS runner   nexo(gRPC)   seq 5.9k ops/s (p50 0.15ms)   conc 13.8k
+TS runner   nexo         seq 5.9k ops/s (p50 0.15ms)   conc 13.8k
             jetstream    seq 6.1k        (p50 0.16ms)   conc 47.2k
             queen(http)  seq 2.1k        (p50 0.47ms)   conc 16.5k
 
