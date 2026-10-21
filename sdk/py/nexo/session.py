@@ -28,8 +28,8 @@ from .errors import (
 )
 from .data import decode_data
 from .utils.logger import Logger
-from .gen import wire_codec as _wc
-from .gen.wire_codec import Cursor, Writer
+from .wire import wire_codec as _wc
+from .wire.wire_codec import Cursor, Writer
 
 ResT = TypeVar("ResT")
 

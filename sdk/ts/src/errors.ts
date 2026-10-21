@@ -1,4 +1,4 @@
-import { Cursor, decodeErrorDetail as decodeErrorDetailWire, NexoErrorCode } from './gen/wire_codec';
+import { Cursor, decodeErrorDetail as decodeErrorDetailWire, NexoErrorCode } from './wire/wire_codec';
 
 /**
  * Stable SDK error codes — kept identical to the former wire protocol values

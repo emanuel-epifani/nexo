@@ -1128,7 +1128,7 @@ class TestStream:
             await nexo.stream.delete(name)
 
 
-from nexo.gen import wire_codec
+from nexo.wire import wire_codec
 
 
 def _page_response(batches, lease_ms=30000):

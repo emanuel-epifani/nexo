@@ -12,8 +12,8 @@ import {
   RequestTimeoutError,
 } from './errors';
 import { decodeData } from './data';
-import { Cursor, Writer, FrameType, writeFrameHeader, decodeFrameHeader } from './gen/wire_codec';
-import { FRAME_HEADER_SIZE, META_OK, META_ERROR } from './gen/wire_codec';
+import { Cursor, Writer, FrameType, writeFrameHeader, decodeFrameHeader } from './wire/wire_codec';
+import { FRAME_HEADER_SIZE, META_OK, META_ERROR } from './wire/wire_codec';
 import {
   OP_IDS,
   RES_DECODERS,
@@ -128,7 +128,7 @@ import {
   type UpdateBatchResponse,
   type UpdateBatchesRequest,
   type UpdateBatchesResponse,
-} from './gen/wire_codec';
+} from './wire/wire_codec';
 
 /** Options accepted by every generated-style client method. */
 export interface RpcCallOptions {

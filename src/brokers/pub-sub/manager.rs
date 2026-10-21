@@ -363,15 +363,15 @@ impl PubSubManager {
         let mut zombies = Vec::new();
 
         for client_id in matched {
-            if let Some(info) = self.clients.get(client_id.as_ref()) {
+            match self.clients.get(client_id.as_ref()) { Some(info) => {
                 match info.sender.try_send(msg.clone()) {
                     Ok(()) => sent_count += 1,
                     Err(mpsc::error::TrySendError::Full(_)) => zombies.push(client_id),
                     Err(mpsc::error::TrySendError::Closed(_)) => zombies.push(client_id),
                 }
-            } else {
+            } _ => {
                 zombies.push(client_id);
-            }
+            }}
         }
 
         for client_id in zombies {

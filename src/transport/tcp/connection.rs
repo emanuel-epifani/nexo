@@ -12,9 +12,9 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::brokers::pub_sub::PubSubMessage;
 use crate::config::ServerConfig;
-use crate::gen::wire_codec::{decode_op, encode_error_detail, encode_pub_sub_message};
-use crate::gen::wire_codec::{ErrorDetail as WireErrorDetail, NexoErrorCode, PubSubMessage as PushProto};
-use crate::gen::wire_codec::{PayloadWriter, META_ERROR};
+use crate::wire::wire_codec::{decode_op, encode_error_detail, encode_pub_sub_message};
+use crate::wire::wire_codec::{ErrorDetail as WireErrorDetail, NexoErrorCode, PubSubMessage as PushProto};
+use crate::wire::wire_codec::{PayloadWriter, META_ERROR};
 use crate::transport::tcp::codec::{NexoCodec, OutboundFrame};
 use crate::transport::tcp::dispatch::{dispatch, is_inline_op, ConnState};
 use crate::transport::tcp::session::{ConnSession, SessionRegistry};

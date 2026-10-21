@@ -6,7 +6,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
 use super::retained::RetainedMessage;
 
-const RETAINED: TableDefinition<&str, &[u8]> = TableDefinition::new("retained");
+const RETAINED: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("retained");
 const NO_EXPIRY: u64 = 0;
 
 pub(crate) type FlushUpdate = (String, Option<(Bytes, Option<u64>)>);

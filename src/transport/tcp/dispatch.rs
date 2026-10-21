@@ -12,8 +12,8 @@ use crate::brokers::stream::{
     STREAM_MAX_FETCH_BATCH_SIZE, STREAM_MAX_KEY_BATCH_SIZE, STREAM_MAX_PUBLISH_BATCH,
 };
 use crate::brokers::{BrokerError, BrokerErrorKind, ProvisionOutcome as DomainOutcome};
-use crate::gen::wire_codec::ResPayload as Payload;
-use crate::gen::wire_codec::*;
+use crate::wire::wire_codec::ResPayload as Payload;
+use crate::wire::wire_codec::*;
 use crate::transport::tcp::session::{require, ConnSession, SessionErr, SessionRegistry};
 use crate::NexoEngine;
 

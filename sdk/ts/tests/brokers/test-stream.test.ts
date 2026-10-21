@@ -19,7 +19,7 @@ import {
     type FetchResponse,
     type StreamMessage,
     type UpdateBatchesResponse,
-} from '../../src/gen/wire_codec';
+} from '../../src/wire/wire_codec';
 import { encodeData } from '../../src/data';
 import { ErrorCode } from '../../src/errors';
 import { Logger } from '../../src/utils/logger';

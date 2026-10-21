@@ -6,8 +6,8 @@ import { runConcurrent } from '../utils/concurrent';
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
 import { decodeData, encodeData } from '../data';
-import { ProvisionOutcome as ProtoProvisionOutcome } from '../gen/wire_codec';
-import type { QueueDefinition as ProtoQueueDefinition } from '../gen/wire_codec';
+import { ProvisionOutcome as ProtoProvisionOutcome } from '../wire/wire_codec';
+import type { QueueDefinition as ProtoQueueDefinition } from '../wire/wire_codec';
 
 const CONSUME_TIMEOUT_MARGIN_MS = 5000;
 

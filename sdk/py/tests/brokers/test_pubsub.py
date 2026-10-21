@@ -10,7 +10,7 @@ import pytest
 from nexo import NexoClient, NexoPubSub, SlowConsumerError
 import types
 
-from nexo.gen import wire_codec
+from nexo.wire import wire_codec
 from nexo.utils.logger import Logger
 from tests.utils.wait_for import wait_for
 

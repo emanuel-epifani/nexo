@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
-import { decodeValue, encodeValue } from '../src/gen/wire_codec';
+import { decodeValue, encodeValue } from '../src/wire/wire_codec';
 
 const fixtures = JSON.parse(
     readFileSync(new URL('../../codec-fixtures.json', import.meta.url), 'utf8'),

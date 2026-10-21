@@ -1,7 +1,7 @@
 //! Codec conformance: every message type must round-trip the canonical wire
 //! bytes generated from protocol.json into sdk/codec-fixtures.json.
 
-use nexo::gen::wire_codec::fixture_roundtrip;
+use nexo::wire::wire_codec::fixture_roundtrip;
 use serde_json::Value;
 
 fn unhex(s: &str) -> Vec<u8> {

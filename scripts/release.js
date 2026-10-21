@@ -225,9 +225,9 @@ async function main() {
     "sdk/py/uv.lock",
     "protocol.json",
     "scripts/gen-wire.mjs",
-    "src/gen/",
-    "sdk/ts/src/gen/",
-    "sdk/py/nexo/gen/",
+    "src/wire/",
+    "sdk/ts/src/wire/",
+    "sdk/py/nexo/wire/",
     "sdk/codec-fixtures.json",
   ].filter((p) => fs.existsSync(path.join(ROOT_DIR, p)));
   run(`git add ${filesToStage.join(" ")}`);

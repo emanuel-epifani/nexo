@@ -1,6 +1,6 @@
 pub mod brokers;
 pub mod config;
-pub mod gen;
+pub mod wire;
 pub mod transport;
 
 use crate::brokers::pub_sub::PubSubManager;

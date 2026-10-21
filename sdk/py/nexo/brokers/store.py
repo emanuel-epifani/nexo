@@ -4,7 +4,7 @@ from typing import Any, Optional, TypeVar
 
 from ..data import decode_data, encode_data
 from ..session import NexoSession
-from ..gen import wire_codec
+from ..wire import wire_codec
 
 T = TypeVar("T")
 

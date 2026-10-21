@@ -11,7 +11,7 @@ from ..errors import SlowConsumerError
 from ..session import NexoSession
 from ..subscription import Subscription
 from ..utils.logger import Logger
-from ..gen import wire_codec
+from ..wire import wire_codec
 
 
 T = TypeVar("T")

@@ -21,7 +21,7 @@ from ..data import decode_data, encode_data
 from ..session import NexoSession
 from ..subscription import Subscription
 from ..utils.logger import Logger
-from ..gen import wire_codec
+from ..wire import wire_codec
 
 from ..errors import ErrorCode
 

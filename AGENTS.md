@@ -18,7 +18,7 @@ src/
   brokers/mod.rs          # neutral types: BrokerError(+Kind), ProvisionOutcome/Result, name validation
   brokers/<broker>/       # store | pub-sub | queue | stream — shape varies, see table below
   transport/tcp/          # codec.rs (frame) · session.rs (conn↔session_id) · dispatch.rs (op→manager) · connection.rs (loop, fanout)
-  gen/wire_codec.rs       # GENERATED — never edit
+  wire/wire_codec.rs      # GENERATED — never edit
 tests/                    # Rust integration tests: one file per broker + common/ helpers + stress_tests.rs
 sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts (stubs) · data.ts · errors.ts
 sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py · data.py · errors.py

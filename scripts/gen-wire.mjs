@@ -29,9 +29,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC = JSON.parse(fs.readFileSync(path.join(ROOT, "protocol.json"), "utf8"));
 
 const OUTPUTS = [
-  ["src/gen/wire_codec.rs", genRust],
-  ["sdk/ts/src/gen/wire_codec.ts", genTs],
-  ["sdk/py/nexo/gen/wire_codec.py", genPy],
+  ["src/wire/wire_codec.rs", genRust],
+  ["sdk/ts/src/wire/wire_codec.ts", genTs],
+  ["sdk/py/nexo/wire/wire_codec.py", genPy],
   ["sdk/codec-fixtures.json", genFixtures],
 ];
 

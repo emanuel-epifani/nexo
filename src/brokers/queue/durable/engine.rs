@@ -315,13 +315,13 @@ impl<D: Domain> Worker<D> {
                         Ok(mut sp) => {
                             match self.domain.run_continuation(&sp, &cont, &ctx) {
                                 Ok(fx) => {
-                                    if let Err(e) = sp.commit() {
+                                    match sp.commit() { Err(e) => {
                                         fatal = Some(BrokerError::storage(format!(
                                             "Savepoint release failed: {e}"
                                         )));
-                                    } else {
+                                    } _ => {
                                         D::merge_effects(&mut effects, fx);
-                                    }
+                                    }}
                                 }
                                 Err(CmdError::Expected(e)) => {
                                     warn!("{} continuation dropped domain error: {e}", self.label);
@@ -364,7 +364,7 @@ impl<D: Domain> Worker<D> {
                             };
                             match executed {
                                 Ok((results, fx)) => {
-                                    if let Err(e) = sp.commit() {
+                                    match sp.commit() { Err(e) => {
                                         abort_commands(
                                             replies,
                                             &BrokerError::storage(format!(
@@ -375,14 +375,14 @@ impl<D: Domain> Worker<D> {
                                         fatal = Some(BrokerError::storage(format!(
                                             "Savepoint release failed: {e}"
                                         )));
-                                    } else {
+                                    } _ => {
                                         D::merge_effects(&mut effects, fx);
                                         for (reply, result) in
                                             replies.into_iter().zip(results.into_iter())
                                         {
                                             outcomes.push(Outcome { reply, result });
                                         }
-                                    }
+                                    }}
                                 }
                                 Err(CmdError::Expected(e)) => {
                                     let _ = sp.rollback();

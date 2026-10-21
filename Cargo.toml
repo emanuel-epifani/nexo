@@ -1,7 +1,7 @@
 [package]
 name = "nexo"
 version = "7.0.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
@@ -24,6 +24,9 @@ redb = "4.3.0"
 unsafe_code = "deny"
 unused = "deny"
 deprecated = "deny"
+future_incompatible = "deny"
+rust_2018_idioms = "deny"
+rust_2024_compatibility = "deny"
 
 [lints.clippy]
 unwrap_used = "deny"

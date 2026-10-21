@@ -6,7 +6,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from nexo.gen import wire_codec
+from nexo.wire import wire_codec
 
 FIXTURES = json.loads(
     (Path(__file__).parents[2] / "codec-fixtures.json").read_text()

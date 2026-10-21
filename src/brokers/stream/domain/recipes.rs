@@ -3701,7 +3701,7 @@ fn expire_leases(conn: &Connection, now_ms: u64) -> Result<(StreamReply, Effects
         std::collections::HashMap::new();
 
     macro_rules! epoch_for {
-        ($id:expr) => {{
+        ($id:expr_2021) => {{
             if !epoch_cache.contains_key($id) {
                 if let Some(e) = load_epoch(conn, $id)? {
                     epoch_cache.insert(*$id, e);

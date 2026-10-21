@@ -13,14 +13,14 @@ import {
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
 import { decodeData, encodeData } from '../data';
-import { ProvisionOutcome as ProtoProvisionOutcome } from '../gen/wire_codec';
+import { ProvisionOutcome as ProtoProvisionOutcome } from '../wire/wire_codec';
 import {
   BatchDisposition,
   SeekTarget,
   UpdateFailureCode,
   type FetchResponse,
   type StreamDefinition as ProtoStreamDefinition,
-} from '../gen/wire_codec';
+} from '../wire/wire_codec';
 
 const STREAM_MAX_PUBLISH_BATCH = 65_536;
 const STREAM_MAX_FETCH_BATCH_SIZE = 65_536;

@@ -10,9 +10,9 @@
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use crate::gen::wire_codec::{decode_frame_header, encode_frame_header};
-use crate::gen::wire_codec::{FrameHeader, FrameType, PayloadCursor, PayloadWriter};
-use crate::gen::wire_codec::{FRAME_HEADER_SIZE, META_OK, PROTOCOL_VERSION};
+use crate::wire::wire_codec::{decode_frame_header, encode_frame_header};
+use crate::wire::wire_codec::{FrameHeader, FrameType, PayloadCursor, PayloadWriter};
+use crate::wire::wire_codec::{FRAME_HEADER_SIZE, META_OK, PROTOCOL_VERSION};
 
 #[derive(Debug)]
 pub struct InboundFrame {

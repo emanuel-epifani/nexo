@@ -20,7 +20,7 @@ from ..session import NexoSession
 from ..subscription import Subscription
 from ..utils.concurrent import run_concurrent
 from ..utils.logger import Logger
-from ..gen import wire_codec
+from ..wire import wire_codec
 
 QUEUE_MAX_PUSH_ITEMS = 1024
 
