@@ -325,10 +325,10 @@ pub fn push(
             }
             text.push_str("(?1,?,?,?,?,?,?,?,?,?,?)");
         }
-        // Values must be materialized before `params` borrows them.
-        let ids: Vec<Vec<u8>> = chunk
+        // Keep inserts local in the (queue_id, id) index. FIFO uses ready_seq.
+        let ids: Vec<[u8; 16]> = chunk
             .iter()
-            .map(|_| Uuid::new_v4().into_bytes().to_vec())
+            .map(|_| Uuid::now_v7().into_bytes())
             .collect();
         let seqs: Vec<i64> = (0..chunk.len())
             .map(|i| base + (chunk_idx * INSERT_CHUNK + i) as i64)

@@ -56,7 +56,7 @@ Test names are listed as `ts:` and `py:` for easy grep matching.
 |---|---|---|---|
 | queue_full_lifecycle | Create, push, subscribe, consume, ack | should handle full lifecycle: Push -> Subscribe -> Ack | full_lifecycle_push_subscribe_ack |
 | queue_priority | Higher priority message consumed before lower | should respect priority (High before Low) | priority_high_before_low |
-| queue_push_batch | Push batch of messages, verify all consumable | should push batch of messages | push_batch |
+| queue_push_batch | All messages in a batch are consumable with distinct UUIDv7 IDs | should push batch of messages | push_batch |
 | queue_push_batch_mixed_priority | Batch with mixed priorities, ordering respected | should push batch with mixed priorities | push_batch_mixed_priorities |
 | queue_push_batch_empty | Empty pushBatch handled gracefully | should handle empty pushBatch gracefully | empty_push_batch |
 | queue_nack_dlq | Explicit NACK persists failure reason in DLQ | Should handle explicit NACK and persist failure reason in DLQ | nack_persists_failure_reason |

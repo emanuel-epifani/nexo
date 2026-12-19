@@ -3,25 +3,27 @@
 Last full run: 2026-09-12 (direct-reader transport + writer batching)
 MacBook Pro M4 Pro | Battery High Performance
 Stream rows refreshed 2026-10-03: local release server, protocol 10.
-Other rows retain the historical full run. Stream batch latency samples
+Queue rows refreshed 2026-12-19 with UUIDv7 on a local release server.
+Each queue row shows the run with median throughput out of three.
+Other rows retain the historical full run. Queue and stream batch latency samples
 are amortized per event, not atomic-call or end-to-end latency.
 Stream consumption uses batch_size=100 and concurrency=10.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET            ~58,600 ops/sec | (measured post-codegen)
   STORE GET             97,869 ops/sec | p50: 0.50ms | p99: 0.68ms | MAX: 0.75ms
-  QUEUE PUSH            75,318 ops/sec | p50: 0.65ms | p99: 0.81ms | MAX: 1.62ms
-  QUEUE PUSH BATCH     326,959 ops/sec | p50: 0.13ms | p99: 0.43ms | MAX: 0.44ms
+  QUEUE PUSH            50,060 ops/sec | p50: 0.96ms | p99: 2.05ms | MAX: 4.36ms
+  QUEUE PUSH BATCH     365,570 ops/sec | p50: 0.13ms | p99: 0.17ms | MAX: 0.18ms
   STREAM PUBLISH        50,518 ops/sec | p50: 0.91ms | p99: 2.65ms | MAX: 3.38ms
   STREAM PUB BATCH     368,109 ops/sec | p50: 0.12ms | p99: 0.19ms | MAX: 0.20ms
   PUBSUB PUBLISH        78,686 ops/sec | p50: 0.62ms | p99: 0.80ms | MAX: 1.13ms
-  QUEUE CONSUME+ACK     90,428 ops/sec
+  QUEUE CONSUME+ACK     43,146 ops/sec
   STREAM SUB+ACK        66,205 ops/sec
 
 LATENCY (100k sequential ops):
   STORE SET            ~13,300 ops/sec | (measured post-codegen)
   STORE GET             16,251 ops/sec | p50: 0.06ms | p99: 0.13ms | MAX: 0.28ms
-  QUEUE PUSH            13,756 ops/sec | p50: 0.07ms | p99: 0.15ms | MAX: 3.65ms
+  QUEUE PUSH             8,119 ops/sec | p50: 0.12ms | p99: 0.16ms | MAX: 2.27ms
   STREAM PUBLISH         8,872 ops/sec | p50: 0.11ms | p99: 0.16ms | MAX: 8.14ms
   PUBSUB PUBLISH        14,598 ops/sec | p50: 0.07ms | p99: 0.14ms | MAX: 0.30ms
 

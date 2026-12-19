@@ -368,14 +368,16 @@ class TestQueue:
             {"data": "msg3"},
         ])
 
-        received: list[str] = []
+        ids: list[str] = []
         sub = await q.subscribe(
-            lambda data: received.append(data),
+            lambda _, meta: ids.append(meta["id"]),
             batch_size=10, wait_ms=500, concurrency=1,
         )
 
-        await wait_for(lambda: len(received) == 3)
+        await wait_for(lambda: len(ids) == 3)
         await sub.stop()
+        assert len(set(ids)) == 3
+        assert all(uuid.UUID(hex=message_id).version == 7 for message_id in ids)
         await nexo.queue.delete(q_name)
 
     async def test_push_batch_mixed_priorities(self, nexo: NexoClient):

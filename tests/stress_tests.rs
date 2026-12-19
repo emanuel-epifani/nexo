@@ -1,9 +1,12 @@
 //! NEXO Native Manager Performance Tests
 //!
 //! Full suite: `cargo test --release --test stress_tests bench_ -- --test-threads=1 --nocapture`
+//! Queue depth: `cargo test --release --test stress_tests bench_queue_depth -- --ignored --nocapture`
 //! Stream: `cargo test --release --test stress_tests stream::bench_stream_ -- --test-threads=1 --nocapture`
 //!
 //! Calls managers directly; no TCP, SDK or container is part of the measured path.
+//! Queue, 2026-12-19, release medians of 3 runs, UUIDv4 → UUIDv7 with contiguous IDs (msg/s):
+//! sequential 20,549 → 30,772, concurrent x16 86,327 → 157,153, batch 100 83,018 → 463,647.
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.
@@ -163,6 +166,76 @@ mod stress_tests {
     mod queue {
         use super::*;
         const COUNT: usize = 500_000;
+
+        /// Depth is the initial backlog for push and mixed. Pop and ack drain
+        /// N FIFO messages after push. Mixed counts confirmed deliveries,
+        /// with latency measured from the consume request through ack.
+        #[tokio::test]
+        #[ignore = "release benchmark with up to one million pending messages"]
+        async fn bench_queue_depth() {
+            const BATCH: usize = 100;
+            const N: usize = 20_000;
+            let payload = Bytes::from_static(&[42; 64]);
+            let batch = vec![(payload.clone(), 0); BATCH];
+            for depth in [0, 100_000, 1_000_000] {
+                let (manager, _tmp) = setup_queue_manager().await;
+                let q = format!("depth_{depth}");
+                manager
+                    .create_queue(q.clone(), QueueCreateOptions::default())
+                    .await
+                    .unwrap();
+                for _ in 0..depth / BATCH {
+                    manager.push_batch(q.clone(), batch.clone()).await.unwrap();
+                }
+
+                let mut push = Benchmark::start(&format!("QUEUE depth={depth} PUSH x100"), N);
+                for _ in 0..N / BATCH {
+                    let start = Instant::now();
+                    manager.push_batch(q.clone(), batch.clone()).await.unwrap();
+                    push.record(start.elapsed());
+                }
+                push.stop();
+
+                let mut deliveries = Vec::with_capacity(N);
+                let mut pop = Benchmark::start(&format!("QUEUE depth={depth} POP"), N);
+                for _ in 0..N {
+                    let start = Instant::now();
+                    let msg = manager.pop(&q).await.unwrap().expect("prefilled queue");
+                    pop.record(start.elapsed());
+                    deliveries.push((msg.id, msg.delivery_token));
+                }
+                pop.stop();
+                let mut ack = Benchmark::start(&format!("QUEUE depth={depth} ACK"), N);
+                for (id, token) in deliveries {
+                    let start = Instant::now();
+                    assert!(manager.ack(&q, id, token).await.unwrap());
+                    ack.record(start.elapsed());
+                }
+                ack.stop();
+
+                let mut mixed = Benchmark::start(&format!("QUEUE depth={depth} PUSH + POP + ACK"), N);
+                let producer = async {
+                    for _ in 0..N {
+                        manager.push(q.clone(), payload.clone(), 0).await.unwrap();
+                    }
+                };
+                let consumer = async {
+                    for _ in 0..N {
+                        let start = Instant::now();
+                        let mut page = manager
+                            .consume_batch(q.clone(), Some(1), Some(5000))
+                            .await
+                            .unwrap();
+                        let msg = page.pop().expect("producer stalled");
+                        assert!(manager.ack(&q, msg.id, msg.delivery_token).await.unwrap());
+                        mixed.record(start.elapsed());
+                    }
+                };
+                tokio::join!(producer, consumer);
+                mixed.stop();
+                manager.shutdown().await;
+            }
+        }
 
         #[tokio::test]
         async fn bench_queue_throughput() {

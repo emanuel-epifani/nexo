@@ -355,13 +355,15 @@ describe('QUEUE', () => {
             { data: 'msg3' },
         ]);
 
-        const received: string[] = [];
-        const sub = await q.subscribe(async (data) => {
-            received.push(data);
+        const ids: string[] = [];
+        const sub = await q.subscribe(async (_, meta) => {
+            ids.push(meta.id);
         }, { batchSize: 10, waitMs: 500, concurrency: 1 });
 
-        await waitFor(() => expect(received.length).toBe(3));
+        await waitFor(() => expect(ids.length).toBe(3));
         await sub.stop();
+        expect(new Set(ids).size).toBe(3);
+        for (const id of ids) expect(id).toMatch(/^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/);
         await nexo.queue.delete(qName);
     });
 

@@ -38,6 +38,7 @@ mod queue_tests {
             // Pop
             let msg = manager.pop(&q).await.unwrap().expect("Should pop message");
             assert_eq!(msg.payload, Bytes::from("payload"));
+            assert_eq!(msg.id.get_version_num(), 7);
 
             // Ack
             assert!(
@@ -243,6 +244,8 @@ mod queue_tests {
             let m3 = manager.pop(&q).await.unwrap().unwrap();
             assert_eq!(m3.attempts, 3);
             let msg_id = m3.id;
+            assert_eq!(m1.id, msg_id);
+            assert_eq!(m2.id, msg_id);
 
             // Wait for visibility timeout + buffer for actor to wake up and process
             tokio::time::sleep(Duration::from_millis(visibility_timeout + 150)).await;
@@ -268,6 +271,7 @@ mod queue_tests {
                 .await.unwrap()
                 .expect("Message should be back in main queue");
             assert_eq!(replayed.payload, Bytes::from("fail_me"));
+            assert_eq!(replayed.id, msg_id);
             // After move_to_queue (attempts=0) + pop (attempts++), should be 1
             assert_eq!(
                 replayed.attempts, 1,
@@ -1330,14 +1334,23 @@ mod queue_tests {
                 .await
                 .unwrap();
 
-            let items: Vec<(Bytes, u8)> = (0..5)
+            // Cross a SQL insert chunk boundary in a single request.
+            const COUNT: usize = 201;
+            let items: Vec<(Bytes, u8)> = (0..COUNT)
                 .map(|i| (Bytes::from(format!("msg_{}", i)), 0))
                 .collect();
             manager.push_batch(q.clone(), items).await.unwrap();
 
-            for i in 0..5 {
-                let msg = manager.pop(&q).await.unwrap().expect("Should pop message");
+            let messages = manager
+                .consume_batch(q.clone(), Some(COUNT), Some(0))
+                .await
+                .unwrap();
+            assert_eq!(messages.len(), COUNT);
+            let mut ids = std::collections::HashSet::new();
+            for (i, msg) in messages.iter().enumerate() {
                 assert_eq!(msg.payload, Bytes::from(format!("msg_{}", i)));
+                assert_eq!(msg.id.get_version_num(), 7);
+                assert!(ids.insert(msg.id));
             }
             assert!(manager.pop(&q).await.unwrap().is_none(), "Queue should be empty");
         }

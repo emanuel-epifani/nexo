@@ -50,6 +50,8 @@ Delete the resource from an administrative process with `client.queue.delete("em
 
 All queues share a **single embedded SQLite database** (`queues.sqlite3` under the persistence directory, WAL mode). A dedicated writer thread owns the database; every command executes inside a SQLite transaction and replies are sent **only after the transaction commits**.
 
+Each message gets a UUIDv7 when it enters the queue. Both SDKs expose it as 32 hexadecimal characters without hyphens. The ID stays the same across retries and DLQ replay. Its timestamp can reveal when the ID was generated. Delivery order follows priority and FIFO within each priority, so use the ID only to identify the message.
+
 - **Durability**: with `synchronous = NORMAL`, a commit promises crash-consistency of the database file — a process crash never loses an acknowledged `push`, while an OS crash or power loss may lose the last unsynced commits. Consecutive commands are merged into bounded batches, amortizing transaction cost across the whole batch.
 - **Backpressure**: storage commands pass through a bounded channel (count and bytes); when it fills, publishers wait for capacity instead of dropping messages.
 - **Recovery**: on startup the engine reconciles durable state — in-flight leases are requeued or moved to the DLQ by `maxDeliveries` — without loading payloads into memory. Restart time is proportional to in-flight messages, not queue depth.
