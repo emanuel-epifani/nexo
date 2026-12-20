@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = { version = "0.3", features = ["sink"] }
 bytes = { version = "1", features = ["serde"] }
 dashmap = "6.2.1"
@@ -16,9 +15,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-rusqlite = { version = "0.40.2", features = ["bundled", "uuid", "time"] }
-parking_lot = "0.12"
-redb = "4.3.0"
+rusqlite = { version = "0.44.0", features = ["bundled", "uuid", "time"] }
+parking_lot = "0.13"
+redb = "5.0.1"
 
 [lints.rust]
 unsafe_code = "deny"

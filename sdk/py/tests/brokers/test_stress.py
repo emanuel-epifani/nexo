@@ -1,34 +1,31 @@
 """Nexo Python SDK — Stress / Benchmark Suite
 
-Last full run: 2026-09-12 (direct-reader transport + writer batching)
+Last full run: 2026-12-20 (rust 1.100 toolchain + upgraded deps: tokio 1.55,
+rusqlite 0.44, redb 5, parking_lot 0.13), median of 3 runs.
 MacBook Pro M4 Pro | Battery High Performance
-Stream rows refreshed 2026-10-03: local release server, protocol 10.
-Queue rows refreshed 2026-12-19 with UUIDv7 on a local release server.
-Each queue row shows the run with median throughput out of three.
-Other rows retain the historical full run. Queue and stream batch latency samples
-are amortized per event, not atomic-call or end-to-end latency.
-Stream consumption uses batch_size=100 and concurrency=10.
+Queue and stream batch latency samples are amortized per event, not atomic-call
+or end-to-end latency. Stream consumption uses batch_size=100 and concurrency=10.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
-  STORE SET            ~58,600 ops/sec | (measured post-codegen)
-  STORE GET             97,869 ops/sec | p50: 0.50ms | p99: 0.68ms | MAX: 0.75ms
-  QUEUE PUSH            50,060 ops/sec | p50: 0.96ms | p99: 2.05ms | MAX: 4.36ms
-  QUEUE PUSH BATCH     365,570 ops/sec | p50: 0.13ms | p99: 0.17ms | MAX: 0.18ms
-  STREAM PUBLISH        50,518 ops/sec | p50: 0.91ms | p99: 2.65ms | MAX: 3.38ms
-  STREAM PUB BATCH     368,109 ops/sec | p50: 0.12ms | p99: 0.19ms | MAX: 0.20ms
-  PUBSUB PUBLISH        78,686 ops/sec | p50: 0.62ms | p99: 0.80ms | MAX: 1.13ms
-  QUEUE CONSUME+ACK     43,146 ops/sec
-  STREAM SUB+ACK        66,205 ops/sec
+  STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms
+  STORE GET             59,656 ops/sec | p50: 0.83ms | p99: 1.13ms | MAX: 1.57ms
+  QUEUE PUSH            51,856 ops/sec | p50: 0.93ms | p99: 1.91ms | MAX: 2.92ms
+  QUEUE PUSH BATCH     399,742 ops/sec | p50: 0.11ms | p99: 0.17ms | MAX: 0.22ms
+  STREAM PUBLISH        48,179 ops/sec | p50: 1.00ms | p99: 1.94ms | MAX: 2.98ms
+  STREAM PUB BATCH     394,139 ops/sec | p50: 0.12ms | p99: 0.14ms | MAX: 0.14ms
+  PUBSUB PUBLISH        51,324 ops/sec | p50: 0.94ms | p99: 1.40ms | MAX: 2.96ms
+  QUEUE CONSUME+ACK     43,179 ops/sec
+  STREAM SUB+ACK        62,017 ops/sec
 
 LATENCY (100k sequential ops):
-  STORE SET            ~13,300 ops/sec | (measured post-codegen)
-  STORE GET             16,251 ops/sec | p50: 0.06ms | p99: 0.13ms | MAX: 0.28ms
-  QUEUE PUSH             8,119 ops/sec | p50: 0.12ms | p99: 0.16ms | MAX: 2.27ms
-  STREAM PUBLISH         8,872 ops/sec | p50: 0.11ms | p99: 0.16ms | MAX: 8.14ms
-  PUBSUB PUBLISH        14,598 ops/sec | p50: 0.07ms | p99: 0.14ms | MAX: 0.30ms
+  STORE SET             13,216 ops/sec | p50: 0.07ms | p99: 0.15ms | MAX: 1.26ms
+  STORE GET             12,966 ops/sec | p50: 0.07ms | p99: 0.15ms | MAX: 8.92ms
+  QUEUE PUSH             8,490 ops/sec | p50: 0.11ms | p99: 0.21ms | MAX: 1.84ms
+  STREAM PUBLISH         7,864 ops/sec | p50: 0.12ms | p99: 0.23ms | MAX: 6.99ms
+  PUBSUB PUBLISH        13,040 ops/sec | p50: 0.07ms | p99: 0.15ms | MAX: 0.81ms
 
 UTILS:
-  run_concurrent     9,130,926 ops/sec
+  run_concurrent     9,168,459 ops/sec
 """
 from __future__ import annotations
 

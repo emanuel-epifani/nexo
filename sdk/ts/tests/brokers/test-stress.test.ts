@@ -1,37 +1,35 @@
 /**
  * Nexo TS SDK — Stress / Benchmark Suite
  *
- * Last full run: 2026-09-12 (direct-reader transport + writer batching)
+ * Last full run: 2026-12-20 (rust 1.100 toolchain + upgraded deps: tokio 1.55,
+ * rusqlite 0.44, redb 5, parking_lot 0.13), median of 3 runs.
  * MacBook Pro M4 Pro | Battery High Performance
- * Stream rows refreshed 2026-10-03: local release server, protocol 10.
- * Queue rows refreshed 2026-12-19 with UUIDv7 on a local release server.
- * Each queue row shows the run with median throughput out of three.
- * Other rows retain the historical full run. Queue and stream batch latency samples
+ * Historical codec-comparison rows retained below. Queue and stream batch latency samples
  * are amortized per event, not atomic-call or end-to-end latency.
  * Stream consumption uses batchSize=100 and concurrency=10.
  *
  * THROUGHPUT (50k ops, 50 concurrent workers):
- *   STORE SET            251,252 ops/sec | p50: 0.16ms | p99: 0.98ms | MAX: 1.77ms
- *   STORE GET            290,500 ops/sec | p50: 0.15ms | p99: 0.95ms | MAX: 1.33ms
- *   QUEUE PUSH           158,794 ops/sec | p50: 0.27ms | p99: 1.68ms | MAX: 3.12ms
- *   QUEUE PUSH BATCH     373,979 ops/sec | p50: 0.13ms | p99: 0.15ms | MAX: 0.15ms
- *   STREAM PUBLISH       157,892 ops/sec | p50: 0.26ms | p99: 2.77ms | MAX: 12.03ms
- *   STREAM PUB BATCH     464,659 ops/sec | p50: 0.11ms | p99: 0.12ms | MAX: 0.12ms
- *   PUBSUB PUBLISH       205,920 ops/sec | p50: 0.23ms | p99: 1.06ms | MAX: 1.37ms
- *   QUEUE CONSUME+ACK     82,946 ops/sec
- *   STREAM SUB+ACK        90,497 ops/sec
+ *   STORE SET            221,608 ops/sec | p50: 0.20ms | p99: 0.88ms | MAX: 2.59ms
+ *   STORE GET            257,304 ops/sec | p50: 0.18ms | p99: 0.31ms | MAX: 3.01ms
+ *   QUEUE PUSH           181,927 ops/sec | p50: 0.25ms | p99: 1.99ms | MAX: 2.65ms
+ *   QUEUE PUSH BATCH     469,793 ops/sec | p50: 0.10ms | p99: 0.12ms | MAX: 0.12ms
+ *   STREAM PUBLISH       165,724 ops/sec | p50: 0.26ms | p99: 1.72ms | MAX: 3.03ms
+ *   STREAM PUB BATCH     640,537 ops/sec | p50: 0.07ms | p99: 0.11ms | MAX: 0.12ms
+ *   PUBSUB PUBLISH       244,159 ops/sec | p50: 0.19ms | p99: 0.31ms | MAX: 2.29ms
+ *   QUEUE CONSUME+ACK     82,983 ops/sec
+ *   STREAM SUB+ACK        99,472 ops/sec
  *
  * LATENCY (100k sequential ops):
- *   STORE SET             44,289 ops/sec | p50: 0.02ms | p99: 0.06ms | MAX: 1.00ms  (hand-written codec)
- *   STORE SET             ~8,900 ops/sec | p50: 0.10ms | p99: 0.46ms                (gRPC/connect-node)
- *   STORE SET            ~43,600 ops/sec seq / ~183,000-210,000 ops/sec conc       (generated positional codec)
- *   STORE GET             48,647 ops/sec | p50: 0.02ms | p99: 0.04ms | MAX: 0.80ms
- *   QUEUE PUSH            15,644 ops/sec | p50: 0.06ms | p99: 0.10ms | MAX: 3.22ms
- *   STREAM PUBLISH        13,511 ops/sec | p50: 0.07ms | p99: 0.11ms | MAX: 7.60ms
- *   PUBSUB PUBLISH        39,393 ops/sec | p50: 0.02ms | p99: 0.06ms | MAX: 0.64ms
+ *   STORE SET             49,770 ops/sec | p50: 0.02ms | p99: 0.04ms | MAX: 0.91ms
+ *   STORE SET             ~8,900 ops/sec | p50: 0.10ms | p99: 0.46ms                (gRPC/connect-node, historical)
+ *   STORE SET            ~43,600 ops/sec seq / ~183,000-210,000 ops/sec conc       (generated positional codec, historical)
+ *   STORE GET             47,561 ops/sec | p50: 0.02ms | p99: 0.04ms | MAX: 1.51ms
+ *   QUEUE PUSH            17,004 ops/sec | p50: 0.05ms | p99: 0.10ms | MAX: 1.75ms
+ *   STREAM PUBLISH        14,905 ops/sec | p50: 0.06ms | p99: 0.12ms | MAX: 4.89ms
+ *   PUBSUB PUBLISH        48,543 ops/sec | p50: 0.02ms | p99: 0.04ms | MAX: 0.62ms
  *
  * UTILS:
- *   runConcurrent     26,987,523 ops/sec
+ *   runConcurrent     24,760,387 ops/sec
  */
 import { describe, expect, it } from "vitest";
 import { BenchmarkProbe } from "../utils/benchmark-misure";

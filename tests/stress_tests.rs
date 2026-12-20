@@ -7,6 +7,9 @@
 //! Calls managers directly; no TCP, SDK or container is part of the measured path.
 //! Queue, 2026-12-19, release medians of 3 runs, UUIDv4 → UUIDv7 with contiguous IDs (msg/s):
 //! sequential 20,549 → 30,772, concurrent x16 86,327 → 157,153, batch 100 83,018 → 463,647.
+//! Refreshed 2026-12-20 (rust 1.100 + upgraded deps, medians of 3 runs): sequential 32,879,
+//! concurrent x16 175,523, batch 100 637,377. Stream publish write-confirmed 26,197,
+//! stream concurrent x16 145,903, pubsub exact-match 10,497,200, wildcard 8,352,562.
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.
