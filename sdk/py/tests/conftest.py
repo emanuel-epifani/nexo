@@ -94,7 +94,7 @@ def _kill_server() -> None:
 # Pytest session-scoped fixtures (equivale a vitest globalSetup)
 # ============================================================
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def nexo_server():
     host = DEFAULT_HOST
     port = DEFAULT_PORT
@@ -122,7 +122,7 @@ def nexo_server():
 
 
 @pytest_asyncio.fixture(scope="session")
-async def nexo() -> NexoClient:
+async def nexo(nexo_server) -> NexoClient:
     import asyncio
 
     client = await NexoClient.connect()

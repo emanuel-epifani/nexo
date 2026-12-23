@@ -19,11 +19,12 @@ src/
   brokers/<broker>/       # store | pub-sub | queue | stream — shape varies, see table below
   transport/tcp/          # codec.rs (frame) · session.rs (conn↔session_id) · dispatch.rs (op→manager) · connection.rs (loop, fanout)
   wire/wire_codec.rs      # GENERATED — never edit
-tests/                    # Rust integration tests: one file per broker + common/ helpers + stress_tests.rs
-sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts (stubs) · data.ts · errors.ts
-sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py · data.py · errors.py
-sdk/{ts,py}/tests/        # E2E vs real server (spawned on :7654 by global-setup.ts / conftest.py)
-sdk/integration-test-matrix.md  # scenario IDs → test names; parity source of truth
+test-matrix.md            # scenario catalog — single source of truth for test parity (SDK E2E + Rust)
+scripts/check-test-parity.mjs  # matrix ↔ implementation parity gate (+ node:test self-tests)
+tests/                    # Rust integration: <broker>_tests/main.rs + per-behavior modules, stress_tests/ per broker, common/ helpers
+sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts (stream/ is a package: types, commands, decoder, subscription, dls, group, stream) · data.ts · errors.ts
+sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py (stream/ package mirrors TS) · data.py · errors.py
+sdk/{ts,py}/tests/        # e2e/ (vs real server spawned on :7654 by global-setup.ts / conftest.py) · unit/ (fakes, no server) · stress/
 sdk/codec-fixtures.json   # GENERATED canonical wire bytes — never edit
 benches/                  # nexo vs NATS vs Queen (docker-compose) — see benches/README.md
 docs/                     # VitePress user docs (guide/, reference/)
@@ -36,7 +37,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 | store | in-memory map | — |
 | pub-sub | in-memory radix tree | retained msgs only (redb via domain/persistence.rs) |
 | queue | manager.rs + worker.rs (Domain impl) | SQLite WAL via own durable/ (domain/: schema+recovery in storage.rs, tx in recipes.rs) |
-| stream | same as queue | same layout, independent copy |
+| stream | same as queue | same layout, independent copy; tx split into domain/recipes/ package (rows, lanes, recovery, membership, provisioning, publish, fetch, updates, dls, expiry, retention, gc + tests/) |
 
 **Dependency rule**: `manager.rs` never imports from `transport/` or any adapter — managers return `Result<_, BrokerError>` and neutral types; adapters depend on managers, never the reverse.
 
@@ -50,14 +51,14 @@ docs/                     # VitePress user docs (guide/, reference/)
 
 ## Adding a feature (new op or behavior)
 
-1. `protocol.json`: op id + req/res types. Any layout break → bump `version` (no unknown-field tolerance).
-2. `node scripts/gen-wire.mjs` — regenerates codecs + fixtures for all three languages. Commit spec + generated files together.
-3. `src/brokers/<broker>/manager.rs` (+ `domain/`, `worker.rs` + `durable/` if durable) — return `BrokerError`; reuse helpers in `brokers/mod.rs` (name validation, config-conflict details).
-4. `src/transport/tcp/dispatch.rs` — new `Op::` arm in `run()`; decide inline vs spawned in `is_inline()`.
-5. New error code? → `NexoErrorCode` in protocol.json + `detail()` match + `errors.ts`/`errors.py`.
-6. SDK surface: `sdk/ts/src/brokers/<broker>.ts`, `sdk/py/nexo/brokers/<broker>.py` — mirror the API shape of sibling ops.
-7. `sdk/integration-test-matrix.md` — new scenario ID row(s).
-8. Tests (all three): `tests/<broker>_tests.rs` via `tests/common/` helpers; `sdk/ts/tests/brokers/test-*.test.ts`; `sdk/py/tests/brokers/test_*.py`. Happy path + edge + error paths. Regression tests for bugfixes live in the broker's own test file, never standalone.
+1. `test-matrix.md` — declare new scenario ID row(s) first; `node scripts/check-test-parity.mjs` then lists what's missing.
+2. `protocol.json`: op id + req/res types. Any layout break → bump `version` (no unknown-field tolerance).
+3. `node scripts/gen-wire.mjs` — regenerates codecs + fixtures for all three languages. Commit spec + generated files together.
+4. `src/brokers/<broker>/manager.rs` (+ `domain/`, `worker.rs` + `durable/` if durable) — return `BrokerError`; reuse helpers in `brokers/mod.rs` (name validation, config-conflict details).
+5. `src/transport/tcp/dispatch.rs` — new `Op::` arm in `run()`; decide inline vs spawned in `is_inline()`.
+6. New error code? → `NexoErrorCode` in protocol.json + `detail()` match + `errors.ts`/`errors.py`.
+7. SDK surface: `sdk/ts/src/brokers/<broker>.ts`, `sdk/py/nexo/brokers/<broker>.py` (`stream/` is a package directory in both SDKs) — mirror the API shape of sibling ops.
+8. Tests (all three): Rust in `tests/<broker>_tests/<behavior>.rs` via `tests/common/` helpers; TS in `sdk/ts/tests/e2e/<broker>/<behavior>.test.ts`; Python in `sdk/py/tests/e2e/<broker>/test_<behavior>.py`. Happy path + edge + error paths. Regression tests for bugfixes live in the broker's own behavior module, never standalone. Mock/fake-based SDK tests live in `sdk/*/tests/unit/` and are not matrix-tracked.
 9. `docs/guide/<broker>.md` / `docs/reference/` if user-facing.
 10. Run the local gate `scripts/check.sh` (codegen sync, clippy, all test suites, SDK type checks). Perf-sensitive changes: before/after numbers from the three stress files.
 11. One conventional commit containing spec + generated + code + tests + docs.
@@ -67,17 +68,17 @@ docs/                     # VitePress user docs (guide/, reference/)
 | task | start here |
 |---|---|
 | understand an op's flow | `protocol.json` op → `dispatch.rs` arm → `manager.rs` → `domain/` |
-| durability, recovery, transactions | `brokers/<broker>/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` |
+| durability, recovery, transactions | `brokers/<broker>/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` (stream: `domain/recipes/` package) |
 | sessions, push fanout, pipelining | `transport/tcp/session.rs`, `connection.rs` |
 | SDK call path | `sdk/*/session.{ts,py}` invoke → `brokers/<broker>.*` stub |
-| which tests exist / are required | `sdk/integration-test-matrix.md` |
-| performance expectations | docstrings in `tests/stress_tests.rs`, `test-stress.test.ts`, `test_stress.py` |
+| which tests exist / are required | `test-matrix.md` (checked by `scripts/check-test-parity.mjs`) |
+| performance expectations | docstrings in `tests/stress_tests/main.rs`, `test-stress.test.ts`, `test_stress.py` |
 
 ## Cross-cutting rules
 
 - **Alignment**: any feature/behavior change is verified across `src/`, `sdk/ts/`, `sdk/py/`, `docs/` — state explicitly if one is not impacted.
-- **Test parity**: Rust + both SDKs per the matrix. Unit tests only for algorithmically complex logic.
-- **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
+- **Test parity**: matrix-first — declare the scenario row in `test-matrix.md` before implementing, then tag the test with `// @scenario <id>` (Rust/TS) or `# @scenario <id>` (Python) directly above its declaration. `node scripts/check-test-parity.mjs` enforces exactly one implementation per language per active row; unit tests (fakes/mocks) are untracked. Unit tests only for algorithmically complex logic.
+- **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests/main.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
 - **Complexity**: no accidental O(n)+ scans on hot paths — pick better data structures (domain-inherent O(n) like fan-out/drain is fine).
 - **Lint**: strict clippy/rustc denies (`unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` — Cargo.toml) — `cargo clippy --all-targets` must be clean.
 - **Refactors**: prefer clean breaks over compat layers while pre-production. Removed features leave no residual references.
@@ -90,11 +91,12 @@ docs/                     # VitePress user docs (guide/, reference/)
 scripts/check.sh                   # local gate: codegen sync + clippy + tests + SDK type checks
 cargo run                          # local server on 127.0.0.1:7654 (env via .env, see config.rs)
 cargo clippy --all-targets         # lint — must be clean
-cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, codec_fixtures)
+cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, stress_tests, codec_fixtures)
+node scripts/check-test-parity.mjs # matrix ↔ test parity gate (+ node --test scripts/check-test-parity.test.mjs)
 cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture
-cd sdk/ts && npm test              # vitest E2E (spawns server on :7654)
+cd sdk/ts && npm test              # vitest: `unit` project (no server) + `server` project E2E/stress (spawns server on :7654)
 cd sdk/ts && npm run build
-cd sdk/py && pytest                # pytest E2E (spawns server on :7654)
+cd sdk/py && pytest                # pytest: tests/unit without server, tests/e2e + tests/stress spawn server on :7654
 cd sdk/py && mypy nexo && uv build
 node scripts/gen-wire.mjs          # regenerate wire codecs + fixtures
 node scripts/gen-wire.mjs --check  # verify generated files in sync (CI/release gate)

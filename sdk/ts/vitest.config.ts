@@ -5,12 +5,27 @@ export default defineConfig({
     globals: true,
     testTimeout: 10000000,
     hookTimeout: 10000000,
-    include: ['tests/**/*.test.ts'],
-    setupFiles: ['./tests/file-setup.ts'],
-    globalSetup: ['./tests/global-setup.ts'],
     fileParallelism: false,
     sequence: {
       concurrent: false,
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['tests/unit/**/*.test.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'server',
+          include: ['tests/e2e/**/*.test.ts', 'tests/stress/**/*.test.ts'],
+          setupFiles: ['./tests/file-setup.ts'],
+          globalSetup: ['./tests/global-setup.ts'],
+        },
+      },
+    ],
   },
 });

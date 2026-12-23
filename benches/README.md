@@ -16,7 +16,7 @@ same concurrency (sequential leg + 50 workers), same client→server hop
 
 This answers "where does nexo sit vs competitors", not the before/after
 of the transport refactor — that comparison lives in
-`sdk/ts/tests/brokers/test-stress.test.ts` / `sdk/py/tests/brokers/test_stress.py`
+`sdk/ts/tests/stress/test-stress.test.ts` / `sdk/py/tests/stress/test_stress.py`
 docstrings.
 
 ## Run
