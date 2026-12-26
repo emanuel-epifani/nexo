@@ -37,9 +37,6 @@ const KEY_GC_PAGE: usize = 64;
 /// Groups reclaimed per GC slice; each group deletes its epoch rows + group
 /// row atomically (deferred `active_epoch` FK).
 const GROUP_GC_BATCH: usize = 64;
-/// Keys initialized per `InitEpoch` slice.
-pub const INIT_PAGE: i64 = 512;
-
 /// Batch context carrying the fetch response byte budget — the one knob
 /// recipes need that `durable::ExecCtx` does not model.
 #[derive(Clone, Copy)]
@@ -51,6 +48,7 @@ pub struct ExecCtx {
 
 // ---------------------------------------------------------------------------
 
+mod discovery;
 mod dls;
 mod expiry;
 mod fetch;
@@ -64,12 +62,13 @@ mod retention;
 mod rows;
 mod updates;
 
+use discovery::discover_keyed;
 use dls::{dls_point_op, peek_dls, purge_dls, try_unpark_lane};
 use expiry::expire_leases;
 use fetch::fetch;
-use gc::{gc_slice, init_epoch, prune_keys};
+use gc::{gc_slice, prune_keys};
 use lanes::{
-    CLEAR_LEASE, LANE_COLS, ensure_lane, lane_row, load_lane, load_lane_by_receipt, park_lane,
+    CLEAR_LEASE, LANE_COLS, lane_row, load_lane, load_lane_by_receipt, park_lane,
     reclaim_keyless_lease, reclaim_lane_lease, recompute_lane, set_lane_ready, set_lane_waiting,
 };
 #[cfg(test)]
@@ -83,7 +82,7 @@ use recovery::load_config_for_stream;
 use retention::retention_tick;
 use rows::{
     EpochRow, GroupRow, LaneRow, StreamRow, blob8, blob16, config_json,
-    first_retained_seq_in_range, id_in_list, in_list, insert_range, key_boundary_pos, key_tail_pos,
+    first_retained_seq_in_range, id_in_list, in_list, insert_range, key_tail_pos,
     load_epoch, load_group, load_stream, next_event_pos, opt_blob8, parse_config, require_epoch,
     require_group, require_stream, save_epoch, seq_in_list, take_ticket,
 };
@@ -205,9 +204,8 @@ pub fn run_continuation(
     ctx: &ExecCtx,
 ) -> Result<(StreamReply, Effects), CmdError> {
     match cont {
-        Continuation::InitEpoch { epoch_id } => init_epoch(conn, epoch_id),
         Continuation::ExpireLeases => expire_leases(conn, ctx.now_ms),
-        Continuation::Retention => retention_tick(conn, ctx),
+        Continuation::Retention { after } => retention::retention_page(conn, ctx, *after),
         Continuation::Gc => gc_slice(conn),
         Continuation::PruneKeys { after } => prune_keys(conn, *after),
     }

@@ -76,7 +76,7 @@ pub(crate) fn install_stats(stats: Arc<Stats>) {
     ENGINE_STATS.with(|s| *s.borrow_mut() = Some(stats));
 }
 
-fn bump_sql() {
+pub(crate) fn bump_sql() {
     ENGINE_STATS.with(|s| {
         if let Some(stats) = s.borrow().as_ref() {
             stats.sql_stmts.fetch_add(1, Ordering::Relaxed);

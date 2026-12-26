@@ -19,9 +19,7 @@ pub struct EpochRow {
     pub group_id: [u8; 16],
     pub stream_id: [u8; 16],
     pub start_after: u64,
-    pub initialized: bool,
-    pub init_cursor: i64,
-    pub init_target: i64,
+    pub scanned_seq: u64,
     pub keyless_cursor: u64,
     pub keyless_ticket: i64,
     pub next_ticket: i64,
@@ -190,8 +188,8 @@ pub(super) fn require_group(conn: &Connection, stream_id: &[u8; 16], name: &str)
 pub(super) fn load_epoch(conn: &Connection, epoch_id: &[u8; 16]) -> R<Option<EpochRow>> {
     query_one(
         conn,
-        "SELECT id, group_id, stream_id, start_after_seq, initialized, init_key_cursor,
-                init_key_target, keyless_cursor_pos, keyless_ticket, next_ready_ticket,
+        "SELECT id, group_id, stream_id, start_after_seq, scanned_seq,
+                keyless_cursor_pos, keyless_ticket, next_ready_ticket,
                 pending_count, pending_bytes, max_pending, max_pending_bytes
          FROM group_epochs WHERE id = ?1",
         [epoch_id.as_slice()],
@@ -201,16 +199,14 @@ pub(super) fn load_epoch(conn: &Connection, epoch_id: &[u8; 16]) -> R<Option<Epo
                 r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?,
                 blob8(r, 3, "start_after_seq")?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
+                blob8(r, 4, "scanned_seq")?,
+                blob8(r, 5, "keyless_cursor_pos")?,
                 r.get::<_, i64>(6)?,
-                blob8(r, 7, "keyless_cursor_pos")?,
+                r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, i64>(9)?,
                 r.get::<_, i64>(10)?,
                 r.get::<_, i64>(11)?,
-                r.get::<_, i64>(12)?,
-                r.get::<_, i64>(13)?,
             ))
         },
     )
@@ -222,9 +218,7 @@ pub(super) fn load_epoch(conn: &Connection, epoch_id: &[u8; 16]) -> R<Option<Epo
             group_id,
             stream_id,
             start_after,
-            initialized,
-            init_cursor,
-            init_target,
+            scanned_seq,
             keyless_cursor,
             keyless_ticket,
             next_ticket,
@@ -238,9 +232,7 @@ pub(super) fn load_epoch(conn: &Connection, epoch_id: &[u8; 16]) -> R<Option<Epo
                 group_id: blob16(&group_id, "group id")?,
                 stream_id: blob16(&stream_id, "stream id")?,
                 start_after,
-                initialized: initialized != 0,
-                init_cursor,
-                init_target,
+                scanned_seq,
                 keyless_cursor,
                 keyless_ticket,
                 next_ticket,
@@ -271,15 +263,13 @@ pub(super) fn save_epoch(conn: &Connection, epoch: &EpochRow) -> R<()> {
     sql(
         exec(
             conn,
-            "UPDATE group_epochs SET initialized=?2, init_key_cursor=?3, init_key_target=?4,
-                keyless_cursor_pos=?5, keyless_ticket=?6, next_ready_ticket=?7,
-                pending_count=?8, pending_bytes=?9
+            "UPDATE group_epochs SET scanned_seq=?2,
+                keyless_cursor_pos=?3, keyless_ticket=?4, next_ready_ticket=?5,
+                pending_count=?6, pending_bytes=?7
              WHERE id=?1",
             params![
                 epoch.id.as_slice(),
-                epoch.initialized as i64,
-                epoch.init_cursor,
-                epoch.init_target,
+                encode_u64(epoch.scanned_seq).as_slice(),
                 encode_u64(epoch.keyless_cursor).as_slice(),
                 epoch.keyless_ticket,
                 epoch.next_ticket,
@@ -299,31 +289,6 @@ pub(super) fn take_ticket(epoch: &mut EpochRow) -> R<i64> {
         .checked_add(1)
         .ok_or_else(|| fatal("Ready ticket counter exhausted", ""))?;
     Ok(ticket)
-}
-
-/// Greatest `key_pos` of `key_id` whose event seq is `<= seq_boundary`.
-/// Position and seq are correlated within a key, so this is the last position
-/// already "consumed" for a lane starting after `seq_boundary`.
-pub(super) fn key_boundary_pos(
-    conn: &Connection,
-    stream_id: &[u8; 16],
-    key_id: i64,
-    seq_boundary: u64,
-) -> R<u64> {
-    query_one(
-        conn,
-        "SELECT key_pos FROM events WHERE stream_id=?1 AND key_id=?2 AND seq<=?3
-         ORDER BY seq DESC LIMIT 1",
-        params![
-            stream_id.as_slice(),
-            key_id,
-            encode_u64(seq_boundary).as_slice()
-        ],
-        |r| blob8(r, 0, "key_pos"),
-    )
-    .optional()
-    .map_err(|e| fatal("Cannot resolve key boundary", e))
-    .map(|o| o.unwrap_or(0))
 }
 
 /// First retained event position strictly above `pos` for a key.

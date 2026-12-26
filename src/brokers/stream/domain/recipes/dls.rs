@@ -156,8 +156,10 @@ pub(super) fn try_unpark_lane(conn: &Connection, epoch: &mut EpochRow, key_id: i
     }
     let has_members = query_one(
         conn,
-        "SELECT 1 FROM dls_ranges WHERE epoch_id=?1 AND key_id=?2
-         AND first_seq IS NOT NULL LIMIT 1",
+        "SELECT 1 FROM dls_ranges r JOIN events e ON e.stream_id=r.stream_id
+             AND e.key_id=r.key_id AND e.key_pos>=r.first_pos
+             AND (r.last_pos IS NULL OR e.key_pos<=r.last_pos)
+         WHERE r.epoch_id=?1 AND r.key_id=?2 LIMIT 1",
         params![epoch.id.as_slice(), key_id],
         |r| r.get::<_, i64>(0),
     )

@@ -9,8 +9,7 @@
 //! Key flow: `submit()` validates, charges admission, sends the command, and
 //! returns a `PendingReply`; convenience methods (`publish`, `fetch`, ...)
 //! build requests on top of the same path. `fetch` additionally implements
-//! the long-poll loop: an empty page parks on a per-group watch and is woken
-//! by post-commit effects.
+//! the long-poll loop: an empty page waits for a stream publish or a group change.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -55,8 +54,52 @@ pub struct JoinGroupResult {
     pub epoch: [u8; 16],
 }
 
-/// Completion handle for a submitted command.
-pub type PendingReply = crate::brokers::stream::durable::PendingReply<StreamDomain>;
+/// Completion handle for a submitted command. Unwraps the worker's
+/// internal envelope: an empty page that stopped mid-scan carries a chained
+/// resubmission, driven here so the public `StreamRequest`/`StreamReply`
+/// keep their V2 shape. Zero-wait chains pin to the tail snapshot of the
+/// first slice (`through`) so they cannot chase live appends forever.
+pub struct PendingReply {
+    pending: crate::brokers::stream::durable::PendingReply<StreamDomain>,
+    tx: Option<mpsc::WeakSender<Command>>,
+}
+
+impl PendingReply {
+    pub async fn wait(self) -> Result<StreamReply, BrokerError> {
+        self.wait_until(None).await
+    }
+
+    async fn wait_until(self, deadline: Option<Instant>) -> Result<StreamReply, BrokerError> {
+        let mut out = self.pending.wait().await?;
+        let mut through = None;
+        while let Some(more) = out.more.take() {
+            let (op, scanned, tail) = *more;
+            if deadline.map_or_else(|| scanned >= *through.get_or_insert(tail), |d| {
+                Instant::now() >= d
+            }) {
+                break;
+            }
+            let tx = self
+                .tx
+                .as_ref()
+                .and_then(|tx| tx.upgrade())
+                .ok_or_else(|| BrokerError::storage("Stream storage unavailable"))?;
+            let (reply, rx) = oneshot::channel();
+            tx.send(Command {
+                op,
+                bytes: 0,
+                reply: Some(reply),
+            })
+            .await
+            .map_err(|_| BrokerError::storage("Stream storage unavailable"))?;
+            drop(tx);
+            out = rx
+                .await
+                .map_err(|_| BrokerError::storage("Stream storage unavailable"))??;
+        }
+        Ok(out.reply)
+    }
+}
 
 pub struct StreamManager {
     engine: EngineHandle<StreamDomain>,
@@ -169,7 +212,10 @@ impl StreamManager {
         }
         self.validate(&request)?;
         let bytes = Self::admission_bytes(&request);
-        self.engine.submit(request, bytes).await
+        let tx = matches!(request, StreamRequest::Fetch { .. })
+            .then(|| self.engine.sender().downgrade());
+        let pending = self.engine.submit(request, bytes).await?;
+        Ok(PendingReply { pending, tx })
     }
 
     /// Pre-queue validation: cheap checks that must fail before the command
@@ -263,14 +309,18 @@ impl StreamManager {
         )
     }
 
-    fn group_watcher(&self, stream: &str, group: &str) -> watch::Receiver<u64> {
-        self.engine
-            .watches()
-            .entry(stream.to_string())
-            .or_default()
+    /// `(published, group)` receivers for one stream entry. Subscribing
+    /// marks the current version as seen, so a later `changed()` observes
+    /// every commit signal — including ones sent before the wait starts.
+    fn group_watcher(&self, stream: &str, group: &str) -> (watch::Receiver<u64>, watch::Receiver<u64>) {
+        let entry = self.engine.watches().entry(stream.to_string()).or_default();
+        let published = entry.published.subscribe();
+        let group_rx = entry
+            .groups
             .entry(group.to_string())
             .or_insert_with(|| watch::channel(0u64).0)
-            .subscribe()
+            .subscribe();
+        (published, group_rx)
     }
 
     // ------------------------------------------------------------------
@@ -447,8 +497,10 @@ impl StreamManager {
         loop {
             // Subscribe BEFORE submitting so a commit landing between the two
             // is observed as a version bump instead of a missed wakeup.
-            let mut watcher = self.group_watcher(name, group);
-            let version = *watcher.borrow();
+            // `changed()` remembers every bump since the subscription, so no
+            // manual version comparison is needed before parking. Zero-wait
+            // fetches never park and skip the watch allocation entirely.
+            let watchers = deadline.map(|_| self.group_watcher(name, group));
             let reply = self
                 .submit(StreamRequest::Fetch {
                     name: name.to_string(),
@@ -457,26 +509,27 @@ impl StreamManager {
                     limits,
                 })
                 .await?
-                .wait()
+                .wait_until(deadline)
                 .await?;
             match reply {
                 StreamReply::Fetch(page) if !page.batches.is_empty() => return Ok(page),
-                StreamReply::Fetch(page) => empty = page,
+                StreamReply::Fetch(page) => {
+                    empty = page;
+                }
                 other => return Err(Self::unexpected(other)),
             }
-            let Some(deadline) = deadline else {
+            let (Some(deadline), Some((mut published, mut watcher))) = (deadline, watchers)
+            else {
                 return Ok(empty);
             };
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Ok(empty);
             }
-            if *watcher.borrow() != version {
-                continue; // work arrived between subscribe and submit
-            }
             tokio::select! {
                 // Sender dropped (stream deleted) also resolves the wait:
                 // the resubmission then fails NOT_FOUND.
+                _ = published.changed() => continue,
                 _ = watcher.changed() => continue,
                 _ = tokio::time::sleep(remaining) => return Ok(empty),
             }

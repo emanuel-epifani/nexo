@@ -28,3 +28,4 @@ pub use storage::{Spec, Store};
 pub use types::{
     exec, expected, fatal, now_millis, query_one, query_vec, sql, CmdError, ReplyTx, R,
 };
+pub(crate) use types::bump_sql;

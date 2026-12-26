@@ -453,3 +453,540 @@ fn bulk_keyless_completions_delete_in_one_run() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn dormant_members_materialize_nothing_on_publish() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    // Two dormant members: one plain join, one seeked — neither ever fetches
+    // before the publish.
+    let dormant = new_member(&mut conn, "s", "g", "connDormant", &ctx);
+    {
+        let tx = conn.transaction().unwrap();
+        join(&tx, "s", "g2", "connS", &ctx).unwrap();
+        seek(&tx, "s", "g2", &SeekTarget::Beginning, &ctx).unwrap();
+        tx.commit().unwrap();
+    }
+    publish(&conn, "s", &[keyed(b"a", b"1"), keyless(b"z")], &ctx).unwrap();
+    let lanes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(lanes, 0, "publish alone must not materialize lanes");
+
+    let page = fetch_page(&conn, "s", &dormant, 2, 1, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 2);
+    for batch in &page.batches {
+        assert_eq!(
+            upd(
+                &conn,
+                "s",
+                &dormant,
+                batch.receipt,
+                1,
+                BatchDisposition::Checkpoint,
+                &ctx
+            ),
+            None
+        );
+    }
+    let lanes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(lanes, 0, "drained lanes leave no rows behind");
+}
+
+#[test]
+fn confirmation_ahead_of_scan_keeps_sparse_fence_without_duplicates() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    // A1 B1 A2: with one keyed batch per fetch the scan cannot represent B
+    // on the first pass, but batch growth still pulls A2 into A's lease.
+    publish(
+        &conn,
+        "s",
+        &[keyed(b"a", b"1"), keyed(b"b", b"1"), keyed(b"a", b"2")],
+        &ctx,
+    )
+    .unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![1, 3], "A1 and A2 batch together");
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            2,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+    // The cursor resolved A2 ahead of the scan watermark: the lane survives
+    // as a sparse fence instead of being deleted.
+    let lane = lane_of(&conn, &c.epoch, b"a");
+    assert_eq!(lane.state, LaneState::Empty as i64);
+    assert_eq!(lane.cursor_pos, 2);
+
+    publish(&conn, "s", &[keyed(b"a", b"3")], &ctx).unwrap();
+
+    // Next fetch discovers B behind the fence; A3 is still beyond the scan.
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![2], "only B1 is due");
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![4], "A3 exactly once");
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+
+    assert!(fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx)
+        .batches
+        .is_empty());
+    let rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM key_lanes WHERE epoch_id=?1",
+            [c.epoch.as_slice()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0, "no lane rows survive the full drain");
+    let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
+    let stream = require_stream(&conn, "s").unwrap();
+    assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 4);
+}
+
+#[test]
+fn parked_lane_covers_unseen_publish_and_purge_releases_only_new_work() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.max_deliveries = 1;
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    publish(&conn, "s", &[keyed(b"a", b"1")], &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let page = fetch_page(&conn, "s", &c, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![1]);
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            0,
+            BatchDisposition::Retry,
+            &ctx
+        ),
+        None
+    );
+    assert_eq!(
+        lane_of(&conn, &c.epoch, b"a").state,
+        LaneState::Parked as i64
+    );
+
+    // A2 is published after the scan watermark passed: it joins the parked
+    // open tail range without creating any lane row or redelivery.
+    publish(&conn, "s", &[keyed(b"a", b"2")], &ctx).unwrap();
+    let (reply, _) = peek_dls(&conn, "s", "g", 10, 0).unwrap();
+    let StreamReply::DlsEntries(entries) = reply else {
+        panic!("expected dls entries")
+    };
+    assert_eq!(
+        entries.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![1, 2],
+        "peek covers the unseen publish inside the open tail range"
+    );
+    purge_dls(&conn, "s", "g").unwrap();
+    publish(&conn, "s", &[keyed(b"a", b"3")], &ctx).unwrap();
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![3], "only post-purge work is due");
+}
+
+/// Regression for the sparse-lane leak: two full cycles of 1,100 distinct
+/// keys must drain completely — after the final ACK no state=0 fence rows
+/// may survive, without any extra poll. Batch growth across scan slices
+/// used to re-enqueue work beyond the watermark, pinning one row per key.
+#[test]
+fn sparse_keys_leave_no_lane_rows_after_full_drain() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    let keys: Vec<Vec<u8>> = (0..1100u32).map(|i| i.to_be_bytes().to_vec()).collect();
+    for cycle in 0..2u8 {
+        for chunk in keys.chunks(256) {
+            publish(
+                &conn,
+                "s",
+                &chunk
+                    .iter()
+                    .map(|k| PubItem {
+                        key: Bytes::copy_from_slice(k),
+                        payload: Bytes::copy_from_slice(&[cycle]),
+                    })
+                    .collect::<Vec<_>>(),
+                &ctx,
+            )
+            .unwrap();
+        }
+    }
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let mut seen: Vec<u64> = Vec::new();
+    while seen.len() < 2200 {
+        let page = fetch_page(&conn, "s", &c, 128, 32, 128, 1 << 20, &ctx);
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seen.len());
+        let run: Vec<BatchUpdate> = page
+            .batches
+            .iter()
+            .map(|b| {
+                seen.extend(b.messages.iter().map(|m| m.seq));
+                BatchUpdate {
+                    receipt: b.receipt,
+                    completed: b.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                }
+            })
+            .collect();
+        let (outcomes, _) = update_batches(&conn, "s", "g", &c, &run, &ctx).unwrap();
+        assert!(outcomes.iter().all(|o| o.is_none()));
+    }
+    let mut sorted = seen.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, (1..=2200).collect::<Vec<_>>(), "every event exactly once");
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "no lane rows survive the final ACK");
+}
+
+/// A sparse fence whose guarded events expired is retired by retention, and
+/// post-expiry publishes are discovered exactly once.
+#[test]
+fn retention_retires_empty_scan_fences() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.retention.max_age_ms = Some(100);
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    publish(
+        &conn,
+        "s",
+        &[keyed(b"a", b"1"), keyed(b"b", b"1"), keyed(b"a", b"2")],
+        &ctx,
+    )
+    .unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    // Fetch A1+A2 in one batch (limit 1 keyed batch), ack both: the cursor
+    // resolves A2 ahead of the scan watermark, leaving a state=0 fence.
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![1, 3]);
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            2,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+    assert_eq!(
+        lane_of(&conn, &c.epoch, b"a").state,
+        LaneState::Empty as i64,
+        "ahead-of-scan resolution leaves a sparse fence"
+    );
+
+    // A3 lands much later, so the age cutoff expires only the original
+    // prefix and keeps it.
+    let late = ExecCtx {
+        now_ms: 1_000,
+        ..ctx
+    };
+    publish(&conn, "s", &[keyed(b"a", b"3")], &late).unwrap();
+    retention_tick(&conn, &late).unwrap();
+
+    assert!(
+        lane_opt(&conn, &c.epoch, b"a").is_none(),
+        "retention retires the expired empty fence"
+    );
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &ctx);
+    let a3: Vec<u64> = page
+        .batches
+        .iter()
+        .flat_map(seqs)
+        .filter(|s| *s == 4)
+        .collect();
+    assert_eq!(a3.len(), 1, "A3 delivered exactly once");
+}
+
+/// Span-skip: a long contiguous run of one locked key is crossed in a
+/// single slice once 32 consecutive rows prove the key — equal seq/pos
+/// deltas at the endpoints rule out interleaving — instead of being walked
+/// row by row. An interleaved foreign key breaks the proof and the scan
+/// falls back to normal slicing.
+#[test]
+fn discovery_skips_proven_contiguous_locked_spans() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(&conn, "s", &[keyed(b"a", b"1")], &ctx).unwrap();
+    let slow = new_member(&mut conn, "s", "g", "connSlow", &ctx);
+    let fast = new_member(&mut conn, "s", "g", "connFast", &ctx);
+    // Hold A1: the lane stays leased for the whole scan.
+    let page = fetch_page(&conn, "s", &slow, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![1]);
+    let held = page.batches[0].receipt;
+
+    publish(
+        &conn,
+        "s",
+        &(0..1400).map(|_| keyed(b"a", b"x")).collect::<Vec<_>>(),
+        &ctx,
+    )
+    .unwrap();
+    publish(&conn, "s", &[keyed(b"b", b"1")], &ctx).unwrap();
+    // Layout: A at seqs 1..=1401, B at 1402.
+
+    let fetch_direct = |conn: &Connection, id: &ConsumerIdentity| {
+        fetch(
+            conn,
+            "s",
+            "g",
+            id,
+            FetchLimits {
+                max_messages: 10,
+                max_key_messages: 1,
+                max_key_batches: 1,
+                max_bytes: 1 << 20,
+            },
+            &ctx,
+        )
+        .unwrap()
+    };
+    let (reply, fx) = fetch_direct(&conn, &fast);
+    let StreamReply::Fetch(page) = reply else {
+        panic!("expected a fetch page")
+    };
+    assert!(page.batches.is_empty(), "B is not yet represented");
+    assert_eq!(
+        fx.scan_more,
+        Some((1401, 1402)),
+        "the contiguous locked span is crossed in one slice"
+    );
+
+    let (reply, _fx) = fetch_direct(&conn, &fast);
+    let StreamReply::Fetch(page) = reply else {
+        panic!("expected a fetch page")
+    };
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![1402], "B delivered after the jump");
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &fast,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+    // Release the held prefix: A resumes in order from position 2.
+    assert_eq!(
+        upd(&conn, "s", &slow, held, 1, BatchDisposition::Checkpoint, &ctx),
+        None
+    );
+    let page = fetch_page(&conn, "s", &slow, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![2], "A2 follows the confirmed prefix");
+}
+
+#[test]
+fn discovery_does_not_jump_interleaved_spans() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(&conn, "s", &[keyed(b"a", b"1")], &ctx).unwrap();
+    let slow = new_member(&mut conn, "s", "g", "connSlow", &ctx);
+    let fast = new_member(&mut conn, "s", "g", "connFast", &ctx);
+    let page = fetch_page(&conn, "s", &slow, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![1]);
+
+    // A at seqs 2..=100, B at 101, then 1,400 more A: the foreign row inside
+    // the span breaks the delta proof, so no jump may occur.
+    publish(
+        &conn,
+        "s",
+        &(0..99).map(|_| keyed(b"a", b"x")).collect::<Vec<_>>(),
+        &ctx,
+    )
+    .unwrap();
+    publish(&conn, "s", &[keyed(b"b", b"1")], &ctx).unwrap();
+    publish(
+        &conn,
+        "s",
+        &(0..1400).map(|_| keyed(b"a", b"y")).collect::<Vec<_>>(),
+        &ctx,
+    )
+    .unwrap();
+
+    let (reply, fx) = fetch(
+        &conn,
+        "s",
+        "g",
+        &fast,
+        FetchLimits {
+            max_messages: 10,
+            max_key_messages: 1,
+            max_key_batches: 1,
+            max_bytes: 1 << 20,
+        },
+        &ctx,
+    )
+    .unwrap();
+    let StreamReply::Fetch(page) = reply else {
+        panic!("expected a fetch page")
+    };
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(
+        seqs(&page.batches[0]),
+        vec![101],
+        "B is discovered by the normal walk, never skipped"
+    );
+    assert!(
+        fx.scan_more.is_none(),
+        "the scan stops cleanly after representing work"
+    );
+}
+
+/// A re-failed replay parks the whole key: the singleton covers the failed
+/// position and the open tail range every later original, so nothing
+/// unconfirmed can be skipped silently. Replays and deletes then resolve
+/// pointwise without duplicating originals.
+#[test]
+fn replay_park_covers_later_originals() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.max_deliveries = 1;
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    publish(&conn, "s", &[keyed(b"a", b"1")], &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let peek_seqs = |conn: &Connection| -> Vec<u64> {
+        let (reply, _) = peek_dls(conn, "s", "g", 20, 0).unwrap();
+        let StreamReply::DlsEntries(entries) = reply else {
+            panic!("expected dls entries")
+        };
+        entries.iter().map(|e| e.seq).collect()
+    };
+
+    // A1 fails once: parked with the open tail range.
+    let page = fetch_page(&conn, "s", &c, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(
+        upd(&conn, "s", &c, page.batches[0].receipt, 0, BatchDisposition::Retry, &ctx),
+        None
+    );
+    assert_eq!(lane_of(&conn, &c.epoch, b"a").state, LaneState::Parked as i64);
+
+    // Replay it, lease the replay, publish A2, fail the replay again.
+    dls_point_op(&conn, "s", "g", 1, true).unwrap();
+    let page = fetch_page(&conn, "s", &c, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![1], "replay redelivers the singleton");
+    publish(&conn, "s", &[keyed(b"a", b"2")], &ctx).unwrap();
+    assert_eq!(
+        upd(&conn, "s", &c, page.batches[0].receipt, 0, BatchDisposition::Retry, &ctx),
+        None
+    );
+    assert_eq!(lane_of(&conn, &c.epoch, b"a").state, LaneState::Parked as i64);
+
+    publish(&conn, "s", &[keyed(b"a", b"3")], &ctx).unwrap();
+    assert_eq!(
+        peek_seqs(&conn),
+        vec![1, 2, 3],
+        "the open tail range covers every later original"
+    );
+    assert!(fetch_page(&conn, "s", &c, 3, 3, 1, 1 << 20, &ctx)
+        .batches
+        .is_empty());
+
+    // Deleting the singleton leaves the key parked on the open range.
+    dls_point_op(&conn, "s", "g", 1, false).unwrap();
+    assert_eq!(lane_of(&conn, &c.epoch, b"a").state, LaneState::Parked as i64);
+    assert_eq!(peek_seqs(&conn), vec![2, 3]);
+
+    // Replay 2, delete 3: the replay resumes alone — no original duplicate.
+    dls_point_op(&conn, "s", "g", 2, true).unwrap();
+    dls_point_op(&conn, "s", "g", 3, false).unwrap();
+    let page = fetch_page(&conn, "s", &c, 3, 3, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![2], "only the replay is due");
+    assert_eq!(
+        upd(&conn, "s", &c, page.batches[0].receipt, 1, BatchDisposition::Checkpoint, &ctx),
+        None
+    );
+    assert!(fetch_page(&conn, "s", &c, 3, 3, 1, 1 << 20, &ctx)
+        .batches
+        .is_empty());
+
+    // New originals flow again once the park is fully resolved.
+    publish(&conn, "s", &[keyed(b"a", b"4")], &ctx).unwrap();
+    let page = fetch_page(&conn, "s", &c, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(seqs(&page.batches[0]), vec![4], "A4 deliverable after resolution");
+}

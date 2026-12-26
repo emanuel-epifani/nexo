@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::OptionalExtension;
 use crate::brokers::stream::domain::storage::SCHEMA;
 use rusqlite::Connection;
 use crate::brokers::stream::domain::message::{ConsumerIdentity, PubItem};
@@ -141,7 +142,7 @@ fn pending(conn: &Connection, epoch: &[u8; 16]) -> (i64, i64) {
     .unwrap()
 }
 
-fn lane_of(conn: &Connection, epoch: &[u8; 16], key: &[u8]) -> LaneRow {
+fn lane_opt(conn: &Connection, epoch: &[u8; 16], key: &[u8]) -> Option<LaneRow> {
     conn.query_row(
         &format!(
             "SELECT {} FROM key_lanes l
@@ -156,7 +157,12 @@ fn lane_of(conn: &Connection, epoch: &[u8; 16], key: &[u8]) -> LaneRow {
         params![epoch.as_slice(), key],
         |r| lane_row(r, 0),
     )
+    .optional()
     .unwrap()
+}
+
+fn lane_of(conn: &Connection, epoch: &[u8; 16], key: &[u8]) -> LaneRow {
+    lane_opt(conn, epoch, key).unwrap()
 }
 
 fn seqs(batch: &DeliveryBatch) -> Vec<u64> {

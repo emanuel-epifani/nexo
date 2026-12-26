@@ -69,6 +69,16 @@ pub(super) fn fetch(
         .min((epoch.max_pending.max(0) as usize / 2).max(1));
     let key_byte_cap = epoch.max_pending_bytes.max(0) as u64 / 2;
     let keyed_cap = limits.max_key_batches.min(events_left);
+    // When key slots, not message slots, limit the page, allow more room
+    // for interleaved same-key suffixes without pinning unbounded fences.
+    let lookahead = if keyed_cap < events_left { 2 } else { 1 } * super::discovery::SCAN_ROWS as u64;
+
+    // Lazy keyed discovery: examine the watermark slice before reading the
+    // ready set, so freshly materialized lanes join the ticket order of
+    // this very fetch. Runs after the credit check — a saturated group
+    // never pays scan work it cannot use.
+    let scan = discover_keyed(conn, &mut epoch, &stream, keyed_cap, events_left)?;
+    let horizon = epoch.scanned_seq.saturating_add(lookahead);
 
     struct LaneCand {
         ticket: i64,
@@ -316,7 +326,7 @@ pub(super) fn fetch(
                 }
                 let share = events_left.div_ceil(growable.len() + 1);
                 let want = (key_grant - batch.metas.len()).min(share).max(1) as i64;
-                let found: Vec<EvMeta> = query_vec(
+                let mut found: Vec<EvMeta> = query_vec(
                     conn,
                     "SELECT seq, key_pos, timestamp_ms, payload_bytes, logical_bytes
                      FROM events
@@ -340,6 +350,9 @@ pub(super) fn fetch(
                     },
                     "Cannot load batch suffix",
                 )?;
+                // Positions are contiguous per key, so truncating the
+                // speculative suffix by seq keeps it contiguous.
+                found.truncate(found.partition_point(|ev| ev.seq <= horizon));
                 if found.is_empty() {
                     batch.exhausted = true;
                     continue;
@@ -371,7 +384,14 @@ pub(super) fn fetch(
     }
 
     if selected.is_empty() {
-        return Ok(empty_page());
+        if scan.dirty {
+            save_epoch(conn, &epoch)?;
+        }
+        let mut out = empty_page();
+        if scan.more {
+            out.1.scan_more = Some((epoch.scanned_seq, stream.last_seq));
+        }
+        return Ok(out);
     }
 
     // Commit pass: write the leases for the chosen batches in selection

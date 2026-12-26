@@ -10,7 +10,11 @@ use super::*;
 /// the head first (retention path).
 /// Returns true when the lane transitioned into READY.
 pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &LaneRow) -> R<bool> {
-    let next_original = next_event_pos(conn, &epoch.stream_id, lane.key_id, lane.cursor_pos)?;
+    // Normal work beyond the scan watermark is never enqueued eagerly:
+    // discovery owns it. Without this bound a batch grown across arbitrary
+    // future events leaves a sparse row per key forever.
+    let next_original = next_event_pos(conn, &epoch.stream_id, lane.key_id, lane.cursor_pos)?
+        .filter(|&(_, seq)| seq <= epoch.scanned_seq);
     let normal_seq = next_original.map(|(_, seq)| seq);
 
     let intent: Option<(u64, u64)> = query_one(
@@ -35,6 +39,38 @@ pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &Lan
         (None, Some((ipos, iseq))) => Some((iseq, ipos, Origin::Replay)),
         (None, None) => None,
     };
+
+    if head.is_none() {
+        // Sparse lanes: a fully resolved lane only survives as a state=0
+        // fence while its cursor resolves an event the discovery scan has
+        // not reached yet (batch growth past the scan, DLS tail jumps).
+        // Once the scan covers the cursor — or retention removed the event
+        // — the row is redundant: absence already means resolved.
+        let ahead: bool = query_one(
+            conn,
+            "SELECT EXISTS(SELECT 1 FROM events WHERE stream_id=?1 AND key_id=?2
+                 AND key_pos=?3 AND seq>?4)",
+            params![
+                epoch.stream_id.as_slice(),
+                lane.key_id,
+                encode_u64(lane.cursor_pos).as_slice(),
+                encode_u64(epoch.scanned_seq).as_slice()
+            ],
+            |r| r.get(0),
+        )
+        .map_err(|e| fatal("Cannot check lane coverage", e))?;
+        if !ahead {
+            sql(
+                exec(
+                    conn,
+                    "DELETE FROM key_lanes WHERE epoch_id=?1 AND key_id=?2",
+                    params![epoch.id.as_slice(), lane.key_id],
+                ),
+                "Cannot delete resolved lane",
+            )?;
+            return Ok(false);
+        }
+    }
 
     let (state, ticket, hseq, hpos, horigin, attempts) = match head {
         Some((seq, pos, origin)) => (
@@ -75,58 +111,6 @@ pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &Lan
         "Cannot update lane",
     )?;
     Ok(head.is_some())
-}
-
-/// Insert a lane that does not exist yet for `(epoch, key_id)`, resolving its
-/// original cursor against the epoch start boundary. Returns the row when the
-/// lane was created, `None` when nothing is pending for the key (no lane is
-/// worth materializing: lazy creation keeps the table proportional to work).
-pub(super) fn ensure_lane(
-    conn: &Connection,
-    epoch: &mut EpochRow,
-    key_id: i64,
-    last_pos: u64,
-) -> R<Option<LaneRow>> {
-    let boundary = key_boundary_pos(conn, &epoch.stream_id, key_id, epoch.start_after)?;
-    // `last_pos` already includes the event being inserted (publish bumps it
-    // before lane fan-out), so boundary >= last_pos means nothing is pending.
-    if boundary >= last_pos {
-        return Ok(None);
-    }
-    let cursor = boundary;
-    sql(
-        exec(
-            conn,
-            "INSERT INTO key_lanes(epoch_id, stream_id, key_id, cursor_pos, state, attempts,
-                                   ready_ticket)
-             VALUES (?1,?2,?3,?4,0,0,0)",
-            params![
-                epoch.id.as_slice(),
-                epoch.stream_id.as_slice(),
-                key_id,
-                encode_u64(cursor).as_slice(),
-            ],
-        ),
-        "Cannot create lane",
-    )?;
-    Ok(Some(LaneRow {
-        key_id,
-        cursor_pos: cursor,
-        normal_seq: None,
-        head_seq: None,
-        head_pos: None,
-        head_origin: None,
-        state: LaneState::Empty as i64,
-        attempts: 0,
-        receipt: None,
-        owner: None,
-        connection_id: None,
-        deadline_ms: None,
-        lease_first_pos: None,
-        lease_count: 0,
-        lease_acked: 0,
-        lease_bytes: 0,
-    }))
 }
 
 /// Lane row mapping shared by every `key_lanes` select: the columns of
@@ -272,6 +256,14 @@ pub(super) fn park_lane(
                 reason,
                 lane.attempts,
             )?;
+            // Re-failed replays park the whole key, not just the singleton:
+            // the open tail range covers every later original, so a purge
+            // can never skip silently over unconfirmed work. The cursor
+            // already bounds every older replay intent, so ranges cannot
+            // overlap them.
+            if let Some(first) = lane.cursor_pos.checked_add(1) {
+                insert_range(conn, epoch, lane.key_id, first, None, DlsReason::AutoParked, 0)?;
+            }
             sql(
                 exec(
                     conn,

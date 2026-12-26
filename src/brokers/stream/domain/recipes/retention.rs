@@ -3,37 +3,58 @@ use super::*;
 // Retention
 // ---------------------------------------------------------------------------
 
-/// One pass over every live stream, one bounded prefix deletion each.
-/// Re-enqueues itself via `Continuation::Retention` while work remains.
+/// Entry point for the runtime timer: first page of the retention sweep.
 pub(super) fn retention_tick(
     conn: &Connection,
     ctx: &ExecCtx,
 ) -> Result<(StreamReply, Effects), CmdError> {
+    retention_page(conn, ctx, None)
+}
+
+/// One bounded retention slice: at most 16 streams, one bounded prefix
+/// deletion each. A stream whose own pass exhausts its budget reschedules
+/// from the preceding id so the next slice resumes right before it; a full
+/// page reschedules after the last processed stream. Re-enqueues itself via
+/// `Continuation::Retention` while work remains, then hands off to key
+/// pruning.
+pub(super) fn retention_page(
+    conn: &Connection,
+    ctx: &ExecCtx,
+    after: Option<[u8; 16]>,
+) -> Result<(StreamReply, Effects), CmdError> {
     let stream_ids: Vec<Vec<u8>> = query_vec(
         conn,
-        "SELECT id FROM streams WHERE deleted=0",
-        [],
+        "SELECT id FROM streams WHERE deleted=0 AND id>?1 ORDER BY id LIMIT 17",
+        [after.map(|v| v.to_vec()).unwrap_or_default()],
         |r| r.get::<_, Vec<u8>>(0),
         "Cannot list streams",
     )?;
     let mut effects = Effects::default();
-    let mut more = false;
-    for id in stream_ids {
-        let id = blob16(&id, "stream id")?;
+    let mut previous: Option<[u8; 16]> = after;
+    let mut processed = 0usize;
+    for id in &stream_ids {
+        if processed == 16 {
+            // Row 17 exists only as a sentinel: the page is full, resume
+            // after the last stream actually processed.
+            effects.followups.push(Continuation::Retention { after: previous });
+            return Ok((StreamReply::Unit, effects));
+        }
+        let id = blob16(id, "stream id")?;
         let Some(stream) = load_stream_by_id(conn, &id)? else {
+            previous = Some(id);
+            processed += 1;
             continue;
         };
         if retain_stream(conn, &stream, ctx.now_ms, &mut effects)? {
-            more = true;
+            effects.followups.push(Continuation::Retention { after: previous });
+            return Ok((StreamReply::Unit, effects));
         }
+        previous = Some(id);
+        processed += 1;
     }
-    if more {
-        effects.followups.push(Continuation::Retention);
-    } else {
-        effects
-            .followups
-            .push(Continuation::PruneKeys { after: None });
-    }
+    effects
+        .followups
+        .push(Continuation::PruneKeys { after: None });
     Ok((StreamReply::Unit, effects))
 }
 
@@ -204,19 +225,10 @@ fn retain_stream(
         )?;
     }
 
-    // Phase D: derived state against the post-delete view.
-    // Keyless source watermark moves past deleted positions.
-    if let Some(dpos0) = key_deleted_pos.get(&0).copied() {
-        sql(
-            exec(
-                conn,
-                "UPDATE group_epochs SET keyless_cursor_pos=?2
-                 WHERE stream_id=?1 AND keyless_cursor_pos<?2",
-                params![stream.id.as_slice(), encode_u64(dpos0).as_slice()],
-            ),
-            "Cannot advance keyless watermark",
-        )?;
-    }
+    // Phase D: derived state against the post-delete view. The keyless
+    // source needs no cursor rewrite: its scan naturally seeks the first
+    // retained position beyond the cursor, and new joins start from the
+    // retained-position sentinel.
     retain_stream_ranges(conn, stream, &key_deleted_pos, boundary_seq)?;
     retain_stream_lanes(
         conn,
@@ -224,11 +236,13 @@ fn retain_stream(
         &key_deleted_pos,
         boundary_seq,
         &mut dirty_epochs,
-        effects,
     )?;
 
+    // Credit refunds can unblock a fetch even if no lane became READY.
     for epoch in dirty_epochs.values() {
         save_epoch(conn, epoch)?;
+        let (s, g) = group_stream_names(conn, epoch)?;
+        effects.wake(&s, &g);
     }
     Ok(more)
 }
@@ -344,7 +358,6 @@ fn retain_stream_lanes(
     key_deleted_pos: &std::collections::HashMap<i64, u64>,
     boundary_seq: u64,
     dirty_epochs: &mut std::collections::HashMap<[u8; 16], EpochRow>,
-    effects: &mut Effects,
 ) -> R<()> {
     for (key_id, dpos) in key_deleted_pos {
         let lane_epochs: Vec<Vec<u8>> = query_vec(
@@ -368,6 +381,20 @@ fn retain_stream_lanes(
             let Some(mut lane) = load_lane(conn, &epoch_id, *key_id)? else {
                 continue;
             };
+            // Empty scan fences whose cursor expired carry no information:
+            // the events they guarded are gone, so absence already means
+            // resolved.
+            if lane.state == LaneState::Empty as i64 && lane.cursor_pos <= *dpos {
+                sql(
+                    exec(
+                        conn,
+                        "DELETE FROM key_lanes WHERE epoch_id=?1 AND key_id=?2",
+                        params![epoch_id.as_slice(), key_id],
+                    ),
+                    "Cannot retire expired scan fence",
+                )?;
+                continue;
+            }
             if lane.cursor_pos < *dpos {
                 sql(
                     exec(
@@ -381,10 +408,7 @@ fn retain_stream_lanes(
             }
             match LaneState::from_i64(lane.state) {
                 Some(LaneState::Parked) => {
-                    if try_unpark_lane(conn, epoch, *key_id)? {
-                        let names = group_stream_names(conn, epoch)?;
-                        effects.wake(&names.0, &names.1);
-                    }
+                    try_unpark_lane(conn, epoch, *key_id)?;
                 }
                 Some(LaneState::Leased) | Some(LaneState::Waiting) => {
                     if lane.head_seq.is_some_and(|s| s <= boundary_seq) {
@@ -407,18 +431,14 @@ fn retain_stream_lanes(
                         let Some(lane) = load_lane(conn, &epoch_id, *key_id)? else {
                             continue;
                         };
-                        if recompute_lane(conn, epoch, &lane)? {
-                            let names = group_stream_names(conn, epoch)?;
-                            effects.wake(&names.0, &names.1);
-                        }
+                        recompute_lane(conn, epoch, &lane)?;
                     }
                 }
                 Some(LaneState::Ready) | Some(LaneState::Empty) => {
                     let stale = lane.head_seq.is_some_and(|s| s <= boundary_seq)
                         || lane.normal_seq.is_some_and(|s| s <= boundary_seq);
-                    if stale && recompute_lane(conn, epoch, &lane)? {
-                        let names = group_stream_names(conn, epoch)?;
-                        effects.wake(&names.0, &names.1);
+                    if stale {
+                        recompute_lane(conn, epoch, &lane)?;
                     }
                 }
                 None => {

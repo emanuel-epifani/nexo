@@ -29,12 +29,42 @@ const MAX_PUB_RUN_ITEMS: usize = 4096;
 
 const MAX_UPDATE_RUN_ITEMS: usize = 4096;
 
-/// Group-level watch signals: `watches[stream][group]` is bumped on every
-/// commit that may have made new work visible (publishes, acks, lease
-/// releases, epoch init pages). Removing the stream entry drops every sender,
+/// Per-stream watch signals: `published` is bumped on every commit carrying
+/// new events (any group may now discover work); `groups[group]` is bumped
+/// by commits that change that group's own obligations (acks, releases,
+/// seeks, DLS operations). Removing the stream entry drops every sender,
 /// which parked fetch waiters observe as `closed` → they resubmit and get
 /// NOT_FOUND.
-pub type WatchMap = DashMap<String, DashMap<String, watch::Sender<u64>>>;
+pub struct StreamWatches {
+    pub published: watch::Sender<u64>,
+    pub groups: DashMap<String, watch::Sender<u64>>,
+}
+
+impl Default for StreamWatches {
+    fn default() -> Self {
+        Self {
+            published: watch::channel(0u64).0,
+            groups: DashMap::new(),
+        }
+    }
+}
+
+pub type WatchMap = DashMap<String, StreamWatches>;
+
+/// Internal reply envelope: the public `StreamReply` plus an optional
+/// chained resubmission for empty pages that stopped mid-scan. Never leaves
+/// the broker: the manager's own `PendingReply` unwraps it and drives the
+/// chain, so `StreamRequest`/`StreamReply` keep their V2 public shape.
+pub struct WorkerReply {
+    pub reply: StreamReply,
+    pub more: Option<Box<(StreamRequest, u64, u64)>>,
+}
+
+impl From<StreamReply> for WorkerReply {
+    fn from(reply: StreamReply) -> Self {
+        Self { reply, more: None }
+    }
+}
 
 /// A merged run of same-key commands. Each carries its folded `Command`s:
 /// ops keep their payloads (no copies), reply slots are peeled by
@@ -46,7 +76,7 @@ pub enum Run {
 
 impl Domain for StreamDomain {
     type Request = StreamRequest;
-    type Reply = StreamReply;
+    type Reply = WorkerReply;
     type Continuation = Continuation;
     type Run = Run;
     type Effects = Effects;
@@ -64,6 +94,11 @@ impl Domain for StreamDomain {
         for pair in from.wakes {
             if !into.wakes.contains(&pair) {
                 into.wakes.push(pair);
+            }
+        }
+        for s in from.published {
+            if !into.published.contains(&s) {
+                into.published.push(s);
             }
         }
         for s in from.deleted_streams {
@@ -96,8 +131,28 @@ impl Domain for StreamDomain {
         conn: &Connection,
         req: &StreamRequest,
         ctx: &ExecCtx,
-    ) -> Result<(StreamReply, Effects), CmdError> {
-        recipes::execute(conn, req, ctx)
+    ) -> Result<(WorkerReply, Effects), CmdError> {
+        let (reply, mut fx) = recipes::execute(conn, req, ctx)?;
+        let mut out = WorkerReply::from(reply);
+        if let (Some((scanned, tail)), StreamRequest::Fetch {
+            name,
+            group,
+            identity,
+            limits,
+        }) = (fx.scan_more.take(), req)
+        {
+            out.more = Some(Box::new((
+                StreamRequest::Fetch {
+                    name: name.clone(),
+                    group: group.clone(),
+                    identity: identity.clone(),
+                    limits: *limits,
+                },
+                scanned,
+                tail,
+            )));
+        }
+        Ok((out, fx))
     }
 
     fn run_continuation(
@@ -182,7 +237,7 @@ impl Domain for StreamDomain {
         out
     }
 
-    fn take_replies(run: &mut Run) -> Vec<Option<ReplyTx<StreamReply>>> {
+    fn take_replies(run: &mut Run) -> Vec<Option<ReplyTx<WorkerReply>>> {
         match run {
             Run::Publish(cmds) | Run::Update(cmds) => {
                 cmds.iter_mut().map(|c| c.reply.take()).collect()
@@ -198,7 +253,7 @@ impl Domain for StreamDomain {
         conn: &Connection,
         run: Run,
         ctx: &ExecCtx,
-    ) -> Result<(Vec<Result<StreamReply, BrokerError>>, Effects), CmdError> {
+    ) -> Result<(Vec<Result<WorkerReply, BrokerError>>, Effects), CmdError> {
         match run {
             Run::Publish(cmds) => {
                 // Items move out of the commands (no payload copies);
@@ -225,7 +280,8 @@ impl Domain for StreamDomain {
                     .map(|n| {
                         Ok(StreamReply::Published(
                             seqs.by_ref().take(*n).collect::<Vec<u64>>(),
-                        ))
+                        )
+                        .into())
                     })
                     .collect();
                 Ok((results, fx))
@@ -276,7 +332,7 @@ impl Domain for StreamDomain {
                         match &cmd.op {
                             StreamRequest::UpdateBatch { .. } => match slice.into_iter().next() {
                                 Some(Some(kind)) => Err(BrokerError::new(kind, "Batch update rejected")),
-                                Some(None) => Ok(StreamReply::Unit),
+                                Some(None) => Ok(StreamReply::Unit.into()),
                                 None => Err(BrokerError::new(
                                     crate::brokers::BrokerErrorKind::Internal,
                                     "Batch update produced no outcome",
@@ -288,7 +344,7 @@ impl Domain for StreamDomain {
                                     .zip(slice)
                                     .filter_map(|(u, o)| o.map(|k| (u.receipt, k)))
                                     .collect();
-                                Ok(StreamReply::BatchOutcome(failures))
+                                Ok(StreamReply::BatchOutcome(failures).into())
                             }
                             _ => unreachable!(),
                         }
@@ -308,10 +364,15 @@ impl Domain for StreamDomain {
         followups: &mut VecDeque<Continuation>,
     ) {
         for (stream, group) in effects.wakes {
-            if let Some(groups) = watches.get(&stream) {
-                if let Some(watch) = groups.get(&group) {
-                    watch.send_modify(|v| *v = v.wrapping_add(1));
-                }
+            if let Some(w) = watches.get(&stream)
+                && let Some(watch) = w.groups.get(&group)
+            {
+                watch.send_modify(|v| *v = v.wrapping_add(1));
+            }
+        }
+        for name in effects.published {
+            if let Some(w) = watches.get(&name) {
+                w.published.send_modify(|v| *v = v.wrapping_add(1));
             }
         }
         for stream in effects.deleted_streams {

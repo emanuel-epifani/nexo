@@ -46,10 +46,10 @@ fn update_batches_consumes_keyless_run_with_per_item_outcomes() {
     .unwrap();
     exec(
         &conn,
-        "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,initialized,
-                init_key_cursor,init_key_target,keyless_cursor_pos,keyless_ticket,
-                next_ready_ticket,pending_count,max_pending)
-             VALUES (?1,?2,?3,?4,1,0,0,?4,0,1,0,100)",
+        "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,scanned_seq,
+                keyless_cursor_pos,keyless_ticket,next_ready_ticket,pending_count,
+                max_pending)
+             VALUES (?1,?2,?3,?4,?4,?4,0,1,0,100)",
         params![
             epoch_id.as_slice(),
             group_id.as_slice(),
@@ -271,8 +271,10 @@ fn keyed_prefix_checkpoint_is_cumulative_and_idempotent() {
         None
     );
     assert_eq!(pending(&conn, &c1.epoch).0, 0);
-    let lane = lane_of(&conn, &c1.epoch, b"a");
-    assert_eq!(lane.cursor_pos, 5);
+    assert!(
+        lane_opt(&conn, &c1.epoch, b"a").is_none(),
+        "fully drained lane is deleted once the scan covers it"
+    );
     let epoch = load_epoch(&conn, &c1.epoch).unwrap().unwrap();
     assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 5);
     assert_eq!(
@@ -348,7 +350,10 @@ fn keyed_checkpoint_at_position_max() {
         None
     );
     assert_eq!(pending(&conn, &c.epoch).0, 0);
-    assert_eq!(lane_of(&conn, &c.epoch, b"a").cursor_pos, u64::MAX);
+    assert!(
+        lane_opt(&conn, &c.epoch, b"a").is_none(),
+        "fully drained lane is deleted once the scan covers it"
+    );
     let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
     let stream = require_stream(&conn, "s").unwrap();
     assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 2);
@@ -499,8 +504,10 @@ fn keyed_release_redelivers_tail_immediately() {
         None
     );
     assert_eq!(pending(&conn, &c1.epoch).0, 0);
-    let lane = lane_of(&conn, &c1.epoch, b"a");
-    assert_eq!(lane.state, LaneState::Empty as i64);
+    assert!(
+        lane_opt(&conn, &c1.epoch, b"a").is_none(),
+        "fully drained lane is deleted once the scan covers it"
+    );
 }
 
 #[test]
@@ -582,8 +589,10 @@ fn keyed_cursor_survives_retry_release_cycles() {
         None
     );
     assert_eq!(pending(&conn, &c1.epoch).0, 0);
-    let lane = lane_of(&conn, &c1.epoch, b"a");
-    assert_eq!(lane.cursor_pos, 5);
+    assert!(
+        lane_opt(&conn, &c1.epoch, b"a").is_none(),
+        "fully drained lane is deleted once the scan covers it"
+    );
     assert!(fetch_page(&conn, "s", &c1, 5, 5, 1, 1 << 20, &ctx)
         .batches
         .is_empty());
@@ -837,7 +846,10 @@ fn bulk_update_revisits_same_receipt() {
     });
     let (outcomes, _) = update_batches(&conn, "s", "g", &c1, &run, &ctx).unwrap();
     assert_eq!(outcomes, vec![None, None, None]);
-    assert_eq!(lane_of(&conn, &c1.epoch, b"a").cursor_pos, 5);
+    assert!(
+        lane_opt(&conn, &c1.epoch, b"a").is_none(),
+        "fully drained lane is deleted once the scan covers it"
+    );
     assert_eq!(pending(&conn, &c1.epoch).0, 1, "only keyless z remains");
 
     let run = [
@@ -882,7 +894,10 @@ fn bulk_update_revisits_same_receipt() {
     ];
     let (outcomes, _) = update_batches(&conn, "s", "g", &c1, &run, &ctx).unwrap();
     assert_eq!(outcomes, vec![Some(BrokerErrorKind::InvalidArgument), None]);
-    assert_eq!(lane_of(&conn, &c1.epoch, b"a").cursor_pos, 7);
+    assert!(
+        lane_opt(&conn, &c1.epoch, b"a").is_none(),
+        "revived lane drains and is deleted again"
+    );
 }
 
 #[test]

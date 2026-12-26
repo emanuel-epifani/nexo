@@ -7,6 +7,9 @@
  * Historical codec-comparison rows retained below. Queue and stream batch latency samples
  * are amortized per event, not atomic-call or end-to-end latency.
  * Stream consumption uses batchSize=100 and concurrency=10.
+ * Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
+ * TS: concurrent publish 155,614 -> 160,962; batch 496,821 -> 771,168;
+ * subscribe+ACK 110,471 -> 99,511; sequential publish 14,383 -> 15,567.
  *
  * THROUGHPUT (50k ops, 50 concurrent workers):
  *   STORE SET            221,608 ops/sec | p50: 0.20ms | p99: 0.88ms | MAX: 2.59ms

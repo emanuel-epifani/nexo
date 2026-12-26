@@ -60,7 +60,9 @@ CREATE TABLE events (
     FOREIGN KEY (stream_id, key_id) REFERENCES stream_keys(stream_id, key_id)
 );
 CREATE UNIQUE INDEX events_key_pos ON events(stream_id, key_id, key_pos);
-CREATE INDEX events_by_key_seq ON events(stream_id, key_id, seq);
+-- Covering keyed scan in seq order for lazy lane discovery and the
+-- ack-floor probe; the partial index skips keyless payloads entirely.
+CREATE INDEX events_keyed_scan ON events(stream_id, seq, key_id, key_pos) WHERE key_id<>0;
 
 CREATE TABLE groups (
     id           BLOB(16) PRIMARY KEY,
@@ -79,9 +81,9 @@ CREATE TABLE group_epochs (
     group_id           BLOB(16) NOT NULL,
     stream_id          BLOB(16) NOT NULL,
     start_after_seq    BLOB(8) NOT NULL,
-    initialized        INTEGER NOT NULL,
-    init_key_cursor    INTEGER NOT NULL,
-    init_key_target    INTEGER NOT NULL,
+    -- Lazy keyed discovery watermark: every keyed event at or below this
+    -- seq has been examined — it either carries a lane row or is resolved.
+    scanned_seq        BLOB(8) NOT NULL CHECK(length(scanned_seq)=8),
     -- Keyless source state lives on the epoch row: it is a computed
     -- admission watermark, not a deliverable row.
     keyless_cursor_pos BLOB(8) NOT NULL,
@@ -145,7 +147,7 @@ CREATE UNIQUE INDEX lane_receipts ON key_lanes(epoch_id, receipt) WHERE state = 
 CREATE INDEX lane_normal_frontier ON key_lanes(epoch_id, normal_seq)
     WHERE normal_seq IS NOT NULL AND state <> 3;
 CREATE INDEX lane_head_expiry ON key_lanes(stream_id, head_seq) WHERE head_seq IS NOT NULL;
--- Per-key sweep used by retention (any state) and by lane fan-out checks.
+-- Per-key sweep used by retention (any state) and lane lookups by key.
 CREATE INDEX lanes_by_key ON key_lanes(stream_id, key_id, epoch_id);
 
 CREATE TABLE keyless_deliveries (
@@ -235,6 +237,7 @@ pub const SPEC: Spec = Spec {
     schema_version: SCHEMA_VERSION,
     synchronous: "NORMAL",
     validate: validate_schema,
+    upgrade: upgrade_schema,
 };
 
 /// Crash recovery: rebuild the durable-obligation set without touching
@@ -306,31 +309,6 @@ pub fn recover(store: &mut Store) -> Result<Vec<Continuation>, BrokerError> {
         .map_err(|e| BrokerError::storage(format!("Recovery commit failed: {e}")))?;
 
     let mut continuations = Vec::new();
-    {
-        let mut stmt = store
-            .conn
-            .prepare_cached(
-                "SELECT e.id FROM group_epochs e
-                 JOIN groups g ON g.active_epoch = e.id AND g.stream_id = e.stream_id
-                 JOIN streams s ON s.id = e.stream_id
-                 WHERE e.initialized = 0 AND s.deleted = 0",
-            )
-            .map_err(|e| {
-                BrokerError::storage(format!("Recovery resume scan failed: {e}"))
-            })?;
-        let epochs = stmt
-            .query_map([], |r| r.get::<_, Vec<u8>>(0))
-            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-            .map_err(|e| {
-                BrokerError::storage(format!("Recovery resume scan failed: {e}"))
-            })?;
-        for epoch_id in epochs {
-            let id: [u8; 16] = epoch_id.as_slice().try_into().map_err(|_| {
-                BrokerError::storage("Corrupt storage: epoch id is not 16 bytes")
-            })?;
-            continuations.push(Continuation::InitEpoch { epoch_id: id });
-        }
-    }
     let needs_gc: bool = store
         .conn
         .query_row(
@@ -398,6 +376,8 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
         "retired_stream_keys",
         "nonempty_lanes_by_key",
         "replay_by_key",
+        "events_key_pos",
+        "events_keyed_scan",
     ];
     for name in OBJECTS {
         let exists: bool = conn
@@ -414,5 +394,88 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
             )));
         }
     }
+    let has_scanned: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('group_epochs') WHERE name = 'scanned_seq'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|count| count > 0)
+        .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
+    if !has_scanned {
+        return Err(BrokerError::storage(
+            "Stream database schema is missing 'group_epochs.scanned_seq'",
+        ));
+    }
+    Ok(())
+}
+
+/// One-way V2 → V3 migration: keyed lane discovery replaces eager epoch
+/// initialization. Only a well-formed V2 database is migrated — anything
+/// else fails closed. Fully initialized V2 epochs are covered up to the
+/// stream tail, so their empty lanes carry no information and are dropped;
+/// unfinished epochs keep every lane fence and rescan lazily from their
+/// start boundary.
+fn upgrade_schema(conn: &Connection, from_version: i64) -> Result<(), BrokerError> {
+    if from_version != 2 {
+        return Err(BrokerError::storage(format!(
+            "Unsupported stream schema version {from_version} (expected 2 or 3)"
+        )));
+    }
+    // Validate the V2 objects the migration reads before touching anything.
+    for object in ["group_epochs", "streams", "key_lanes"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1",
+                [object],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
+        if !exists {
+            return Err(BrokerError::storage(format!(
+                "Cannot upgrade stream database: missing '{object}'"
+            )));
+        }
+    }
+    for column in ["initialized", "init_key_cursor", "init_key_target"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('group_epochs') WHERE name = ?1",
+                [column],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
+        if !exists {
+            return Err(BrokerError::storage(format!(
+                "Cannot upgrade stream database: group_epochs.{column} missing"
+            )));
+        }
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| {
+        BrokerError::storage(format!("Stream schema upgrade failed to start: {e}"))
+    })?;
+    tx.execute_batch(
+        "ALTER TABLE group_epochs ADD COLUMN scanned_seq BLOB(8) NOT NULL
+             DEFAULT X'0000000000000000' CHECK(length(scanned_seq)=8);
+         UPDATE group_epochs SET scanned_seq=CASE WHEN initialized=1
+             THEN (SELECT last_seq FROM streams WHERE id=group_epochs.stream_id)
+             ELSE start_after_seq END;
+         DELETE FROM key_lanes WHERE state=0 AND epoch_id IN
+             (SELECT id FROM group_epochs WHERE initialized=1);
+         ALTER TABLE group_epochs DROP COLUMN initialized;
+         ALTER TABLE group_epochs DROP COLUMN init_key_cursor;
+         ALTER TABLE group_epochs DROP COLUMN init_key_target;
+         DROP INDEX events_by_key_seq;
+         CREATE INDEX events_keyed_scan ON events(stream_id, seq, key_id, key_pos)
+             WHERE key_id<>0;
+         UPDATE schema_meta SET schema_version=3;",
+    )
+    .map_err(|e| BrokerError::storage(format!("Stream schema upgrade failed: {e}")))?;
+    // Validate inside the transaction so a broken migration never commits.
+    validate_schema(&tx)?;
+    tx.commit()
+        .map_err(|e| BrokerError::storage(format!("Stream schema upgrade commit failed: {e}")))?;
     Ok(())
 }

@@ -1,0 +1,216 @@
+# Nexo Stream: dal fan-out V2 alla discovery lazy (modello D)
+
+> Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32` (schema 2); l'implementazione del modello D (schema 3 — schema del database, non versione del protocollo) vive nello stesso commit di questo file. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
+
+## In due minuti
+
+Nexo è un singolo binario con quattro broker (store, pub-sub, queue, stream); solo **Stream** è stato modificato. Obiettivo: throughput del ciclo completo publish → fetch → ACK sul broker reale, accettando latenze ragionevoli in cambio. Principio guida:
+
+> «Persisti gli eventi una volta, scopri il lavoro su richiesta, conserva soltanto ciò che resta da completare.»
+
+```
+PRIMA (V2, eager)                    DOPO (modello D, lazy)
+publish ──► chiavi del batch         publish ──► append evento + posizione
+            × gruppi dello stream                della chiave: stop
+join/seek ──► InitEpoch paginata     join/seek ──► solo posizione di partenza
+            prepara le lane                      (nessuna lane creata)
+fetch ──► selezione lane pronte      fetch ──► discovery: scansione in passate,
+            (economica)                        crea solo teste READY, poi
+lane EMPTY persistenti               selezione + lease come prima
+                                     lane temporanee, rimosse quando coperte
+```
+
+Esito in sintesi: nessun fan-out di publish per gruppi dormienti, la selezione è diventata più costosa, il drain di un log pre-riempito è più lento (il risparmio sul publish non c'è perché gli eventi esistono già). Numeri in §5.
+
+Una **lane** è lo stato di consegna di una chiave per un gruppo (cursore, testa corrente, stato, tentativi). Una **epoch** è una generazione dello stato del gruppo, condivisa dai membri. Il primo join crea il gruppo se manca; gli altri membri entrano nella stessa epoch. Il seek ne crea una nuova e invalida i riferimenti alla precedente.
+
+## 1. Contratto da preservare
+
+Vincoli infrastrutturali, invariati:
+
+- Un solo database SQLite `streams.sqlite3`, WAL, `synchronous = NORMAL`, checkpoint automatico a 4000 pagine. I commit confermati sopravvivono al crash del processo; con crash del sistema operativo o blackout si possono perdere i commit non ancora sincronizzati su disco.
+- Un solo writer condiviso da tutti gli stream; coda bounded (default 16.384 comandi / 256 MiB). Il drain normale accorpa fino a 256 comandi; publish e update accorpati fino a 4096 elementi, salvo richiesta singola oversized.
+- Risposte e wake **dopo** il commit; errore di dominio via savepoint, errore fatale = rollback dell'intera transazione.
+- Niente sharding, servizi esterni, partizioni utente, saghe. Nessuna modifica a SDK o formato wire.
+
+Perché niente coda unbounded: sposterebbe il sovraccarico dal throughput alla memoria e al ritardo delle lease, degradando il sistema sotto carico invece di assorbirlo.
+
+Contratto semantico, invariato:
+
+- At-least-once: le riconsegne sono possibili e gli effetti esterni del consumatore devono essere idempotenti. Se il produttore ritenta un publish dopo una risposta persa può creare duplicati.
+- Per (stream, gruppo, chiave) esiste **una sola lease valida alla volta**, con receipt fresco e fencing per epoch: un receipt stantio o di una epoch superata viene rifiutato.
+- Gruppi distinti sono indipendenti; più membri per gruppo; eventi senza chiave consegnati come singleton; ticket equi tra lane pronte; pull con long-poll; ACK cumulativo.
+- Crediti in eventi e byte logici (non batch né frame codificato); budget di messaggi e di risposta.
+- Esempio: nello stesso gruppo il consumatore C1 riceve il batch A1,A2,A3 e C2 riceve B1 (un secondo gruppo procederebbe in modo indipendente). Un checkpoint parziale con `completed=2` conferma A1,A2 e lascia A3 in lease: per quel batch resta 1 solo evento pendente. **Retry** (fallimento noto) ripropone dopo `ack_wait` o parcheggia se i tentativi sono esauriti; **Release** rende subito disponibile il suffisso senza consumare un tentativo. Disconnessione, scadenza della lease e restart recuperano il lavoro entro il limite di tentativi.
+- DLS (dead-letter stream): il lavoro che supera `max_deliveries` viene parcheggiato con tutta la coda della chiave (park-all) ed è ispezionabile e rigiocabile tramite replay intents.
+- Il seek con fencing **azzera lo stato del gruppo**; l'ACK **non cancella** l'evento — lo rimuove solo la retention.
+- `ack_floor` è la frontiera originale risolta, non la prova del callback.
+
+## 2. Prima: dove pagava la V2
+
+Eventi immutabili con `seq` di stream e `stream_keys` numerico. La lane era **per gruppo × chiave**, non per evento; il keyless era già lazy. Però:
+
+- ogni publish eseguiva il fan-out verso ogni gruppo sulle chiavi del batch, anche senza nessun iscritto;
+- join/seek avviava `InitEpoch` paginata che scorreva il dizionario delle chiavi e preparava una lane per ciascuna con lavoro pendente, senza copiare gli eventi;
+- le lane EMPTY sopravvivevano anche dopo l'ACK, fino alla pulizia legata alla retention: 131.072 righe dopo un trial a 65.536 chiavi.
+
+Due costi indipendenti: il fan-out applicativo e il costo fisso del B-tree eventi + WAL. Perché non un canale unbounded o più writer: nel prototipo storico di riuso il picco campionato era 25/16384 — un picco, non carico continuo — e Stream non è Queue; più writer separati sono stati misurati e scartati (§3).
+
+## 3. Esperimenti che hanno guidato la scelta
+
+Attenzione: questi prototipi **non sono baseline confrontabili** e le loro fonti sono opzionali, non la baseline committata. Erano pagine semplificate (una pagina per gruppo, ACK completo) senza lease concorrenti, parziali, DLS, retry, seek o retention; alcuni archivi locali sotto `benches/stream-rows` e `benches/stream-scale` possono non esistere più e non sono referenziabili. Nessuna previsione di throughput reale.
+
+Prototipi manager Rust (`wor` = B-tree eventi, `hybrid` = righe + FTS5 per intervallo, `fts` = packed + FTS5, `scan` = righe senza indice):
+
+| prototipo | Publish a 64 chiavi (eventi/s) | Misto lungo (eventi/s) | Frame WAL (sonda separata, 20.000 eventi) |
+| --- | ---: | ---: | ---: |
+| wor | 167.904 | 142.367 | 15.178 |
+| hybrid | 382.591 | 280.802 | 6.509 |
+| fts | 606.567 | 406.881 | 4.524 |
+| scan | 510.041 | 310.044 | 4.982 |
+
+- Ricerca del prossimo evento di una chiave dopo 29.999 eventi di altre chiavi: 3,12 / 47,92 / 32,33 µs per wor/hybrid/fts. I prototipi FTS accettavano chiavi di al massimo 16.000 **byte per chiave** anziché i 65.535 byte del protocollo.
+- Finestre: w4 con 1.600 marker per 100k eventi su 64 chiavi ricorrenti, 60.000 per 60.000 eventi sparsi.
+- Bulk SQL puro: righe 195.110 → 5.046 chiamate, ma frame WAL 31.042 → 31.041.
+- Reuse lab (64 chiavi, 16 gruppi): 143.406 → 199.815 con cache → 212.335 con cache + ACK ordinati; problemi di consistenza irrisolti.
+- WAL A/B/C: 416.600 / 422.249 / 501.842 eventi/s (1,28M eventi; checkpoint automatico rusqlite 0.40.2 vs 0.44 vs checkpoint separato) — tenuto l'automatico.
+- Quattro writer/DB separati, prototipo hybrid 64 stream: 129.298 → 290.146, ma un solo stream 282.532 → 283.279 — escluso.
+- Storico TCP Docker (ambiente e semantica diversi): base 320k; 64 chiavi 2 gruppi: v2 57.213, hybrid 260.204, fts 407.528, NATS 145.079, Queen 143.223, Rabbit 467.666 (Single Active Consumer).
+- Storia lunga senza retention, 10.485.760 eventi per prototipo, prima vs ultima tranche da 1.048.576: hybrid 282.585 → 236.084, fts 397.240 → 381.417 — una run, non monotono, non V3.
+- Simulazioni Python: prev_seq + albero del minimo solo simulati, costo di mantenimento ignoto; skip summaries rinviate perché insiemi esatti di chiavi bloccate con cap possono degenerare in scansione.
+
+Scelte: indice ordinario per manutenibilità e per il caso della chiave rara. Linked list scartate; cache/FTS/blob/skip-index **rinviati**, non esclusi in modo categorico. Preferenza dell'utente: semplicità relazionale e una riga per chiave attiva.
+
+## 4. Oggi: cosa fa il modello D
+
+**Invariante principale**: l'assenza di una lane significa «risolto» solo fino a `scanned_seq`. Oltre quel punto può ancora esserci lavoro nel log. Mai avanzare oltre un evento senza poter dimostrare che è risolto o che sarà recuperabile.
+
+Rappresentazione: `seq` di stream e `key_pos` per chiave, entrambi u64 big endian. Indici: `events_key_pos(stream_id, key_id, key_pos)` per chiave e il covering parziale `events_keyed_scan(stream_id, seq, key_id, key_pos) WHERE key_id<>0` — il keyless è escluso solo dal secondo e ha una tabella propria, `keyless_deliveries`. Posizioni: `start_after_seq` (origine dell'epoch) vs `scanned_seq` (watermark della discovery) vs `cursor_pos` (ultimo originale risolto, non necessariamente confermato via ACK); `keyless_cursor_pos` separato. **`scanned_seq` non è `ack_floor`.** Stati per chiave: 0 Empty/fence, 1 Ready, 2 Leased, 3 Parked, 4 Waiting.
+
+Formula di `ack_floor`: `min(prima seq originale irrisolta per lane, prima keyed non esaminata e non risolta, prima keyless originale pendente, prima keyless nuova) - 1`, escludendo parked e replay; i candidati mancanti sono ignorati, se nessuno vale `last_seq`; il floor non scende mai sotto `max(start_after_seq, retained_after_seq)`.
+
+Algoritmo di discovery (in fetch, prima della selezione):
+
+- Controlla i crediti e la quota ready (`max_key_batches` ecc.); scansione bounded a 1024 righe più una di lookahead; finestra iniziale piccola (64) a domanda ridotta, estesa quando il prefisso è bloccato. Nonostante il WAL, la discovery blocca comunque il writer: gira sulla **stessa connessione**.
+- Fairness: una lane extra solo se `ready == cap`; se `ready > cap` nessuna lane nuova. Mai saltare lavoro non rappresentato.
+- Una selezione non vuota torna **immediatamente**; solo una pagina vuota con progresso e altro lavoro innesca il re-submit interno via `PendingReply` — non l'esaurimento dei crediti. Bound allo snapshot iniziale per wait=0, deadline per il long-poll; il ricevitore si iscrive ai watch prima del submit e il publish sveglia a livello di stream.
+- Span-skip: dopo 32 righe consecutive della stessa chiave e ≥256 seq in avanti, si salta alla coda della chiave solo se Δseq = Δpos (contiguità provata); chiavi interleaved falliscono la prova e restano lineari.
+- Esempio: A1 B1 A2, conferma di A1+A2 prima di B1 — una fence temporanea `state=0` evita il duplicato; orizzonte 1024 righe, o 2048 quando a limitare la pagina sono gli slot chiave. Le teste non risolte restano; l'unpark può saltare in coda.
+- Perché restavano righe dopo il consumo: `recompute_lane` reinseriva lavoro ben oltre la scansione tramite `next_event_pos`. Correzione: teste ricalcolate filtrate a `seq <= scanned_seq` e crescita speculativa del batch limitata all'orizzonte. La scansione elimina la fence quando raggiunge il cursore; anche la retention la elimina se gli eventi coperti sono scaduti.
+- DLS: range aperti, incluso il replay fallito di nuovo (corretto il silent skip degli originali successivi).
+- Retention paginata: fino a 16 stream per passata, 1024 eventi di prefisso scaduto per stream; recovery di avvio a 1024 lease per scansione in una singola transazione (non tutto lo startup); GC orfani.
+- Oggi **nessun reader pool**.
+
+## 5. Risultati sul broker completo
+
+Fonte congelata: [tests/stress_tests/stream-lazy.md](tests/stress_tests/stream-lazy.md) — build release locali, macOS arm64, V2 `8638f32` vs schema 3; mediane di tre trial TCP con alternanza, DB fresco per trial, loopback, 8 publisher, batch da 100, eventi JSON da 512 byte; fetch 512 messaggi/512 chiavi/512 per chiave/10 MiB; uno stream, 64 chiavi round-robin, due gruppi attivi, un membro per gruppo salvo diversa nota. Ogni evento sorgente conta una volta, non una per gruppo; il timing live include l'ultimo ACK confermato. Il client verifica in diretta ID, chiave, payload, duplicati, esiti degli ACK e ordine di producer/chiave **per worker**, non tra worker. Sono confronti di workload, non stime di capacità.
+
+| Carico | Eventi | V2 eventi/s | Lazy eventi/s | Variazione |
+| --- | ---: | ---: | ---: | ---: |
+| Solo publish, nessun gruppo | 64.000 | 172.364 | 239.347 | +38,9% |
+| Solo publish, 1.000 gruppi dormienti | 64.000 | 8.573 | 224.547 | +2.519% |
+| In diretta, 1 chiave | 128.000 | 213.179 | 212.685 | -0,2% |
+| In diretta, 64 chiavi | 128.000 | 70.707 | 79.309 | +12,2% |
+| In diretta, 65.536 chiavi | 128.000 | 20.976 | 27.001 | +28,7% |
+| In diretta, 70% su 16 chiavi, 30% su 4.096 | 320.000 | 30.284 | 38.189 | +26,1% |
+| In diretta, 1 gruppo | 64.000 | 112.818 | 126.372 | +12,0% |
+| In diretta, 16 gruppi | 64.000 | 13.875 | 14.246 | +2,7% |
+| In diretta, 1 gruppo con 4 membri | 64.000 | 102.363 | 108.579 | +6,1% |
+| In diretta, 64 stream | 128.000 | 19.947 | 21.416 | +7,4% |
+| In diretta, lunga durata | 1.280.000 | 62.056 | 72.788 | +17,3% |
+| Drain di log pre-riempito, join incluso | 320.000 | 134.280 | 127.026 | -5,4% |
+
+Nota latenza: publish batch p99 con 1.000 gruppi dormienti 733,86 → 12,31 ms. Tutti i 36 trial lazy terminavano con zero `key_lanes` **dopo il consumo** (nei trial di solo publish la verifica avveniva fuori dal tempo misurato); eventi trattenuti e dizionario delle chiavi restano fino alla retention.
+
+Lavoro del writer sulla fase mista (ms accumulati sul writer, non latenze per messaggio; un trial strumentato per build; frame WAL = delta per commit, non dimensione del file). La selezione include validazione del membro, discovery, scritture di stato ready e pianificazione del batch; il commit include il checkpoint automatico.
+
+| Lavoro writer | V2 | Lazy |
+| --- | ---: | ---: |
+| Publish (ms) | 2.029 | 806 |
+| Selezione (ms) | 889 | 2.831 |
+| Caricamento payload e chiavi (ms) | 602 | 617 |
+| Assegnazione (ms) | 909 | 780 |
+| Aggiornamenti (ms) | 1.366 | 1.219 |
+| Commit (ms) | 4.303 | 2.178 |
+| Frame WAL | 646.339 | 324.874 |
+
+Il misto guadagna da publish più economico e meno scritture WAL; la discovery è ora più costosa. Un drain pre-riempito esclude il risparmio di publish e ogni gruppo attivo lavora in modo indipendente. Eventi sorgente vs delivery completate sono grandezze diverse: non confrontare con i prototipi di §3.
+
+Casi limite:
+
+- **Prefisso bloccato**: un membro trattiene A1; dopo 1.000.000 altri eventi A e B1, un secondo membro esegue un fetch senza attesa. Mediana primo fetch di B: V2 0,246 ms — lazy iniziale 249 ms — lazy con span-skip 0,458 ms; fetch successivo 0,248 ms; confermando A1 si riparte da A2 (tre trial, payload da un byte).
+- **Manutenzione** (mediana di tre trial locali recipe; 4.096 chiavi, payload 128 byte, 16 gruppi dormienti, un gruppo con 32 lease aperte): dopo riapertura recovery lease 0,551 vs 0,448 ms con 69.632 vs 32 lane trattenute; scadenza di tutti gli eventi + pruning chiavi 627 vs 62 ms; transazione più lunga per trial 123 vs 2,94 ms. Migrazione di avvio esclusa.
+- **Slot chiave ristretti** (`bench_stream_drain_keyed_batches` in-process, singole run non TCP; 24.000 eventi, 64 chiavi, 16 slot, 32 eventi per chiave): 612.091 → 308.631 → 508.246 eventi/s e 48 → 70 → 48 fetch, dove il secondo valore è una passata di lookahead e il terzo due quando gli slot chiave limitano. I trial TCP usavano limiti uguali per messaggi e chiavi, quindi non sono influenzati.
+- Leak iniziale: 41.160 fence temporanee `state=0` residue a 65.536 chiavi, corretto a **0**; la V2 ne tratteneva 131.072 per costruzione.
+
+Singole run dai file di stress (non mediane storiche; la pipeline Rust viene dall'output di stress, non dal docstring):
+
+- TS: publish concorrente 155.614 → 160.962; batch 496.821 → 771.168; subscribe+ACK 110.471 → 99.511; publish sequenziale 14.383 → 15.567.
+- Python: publish concorrente 48.410 → 49.854; batch 394.382 → 405.090; subscribe+ACK 66.169 → 66.109; sequenziale 7.796 → 8.192.
+- Rust: publish concorrente x16 142.215 → 162.385; batch 100 con 20.000 chiavi e 4 gruppi 24.089 → 187.898; pipeline 64 chiavi: g1 17.443 → 20.838, g4 6.319 → 7.140 eventi/s sorgente.
+
+## 6. Verifiche, migrazione e riproduzione
+
+Stato delle verifiche all'atto del commit:
+
+- Rust: 50 unit test Stream, 75 integration test — verdi.
+- Python: 79 test Stream (e2e + unit) — verdi; TS Stream — verdi.
+- Codegen sync, parità matrix, clippy `--all-targets` (warning preesistenti non correlati), suite Rust complete, type check TS/Python, build SDK — verdi.
+- **Il gate globale `scripts/check.sh` NON è verde**: 5 failure TS Pub/Sub; nella run Python completa manuale 3 failure Pub/Sub e teardown rimasto appeso. Nessuna prova che siano preesistenti su baseline pulita, ma nessuna modifica al codice Pub/Sub in questo commit. Da chiarire prima di qualsiasi release — nessuna affermazione di release è fatta qui.
+
+Test chiave per nome: scenari di parità `stream_blocked_prefix_refill` e `rust_stream_blocked_prefix_restart`; regressioni interne `confirmation_ahead_of_scan_keeps_sparse_fence_without_duplicates` e `upgrade_v2_invalid_schema_rolls_back`.
+
+Processo: matrix-first in [test-matrix.md](test-matrix.md), regole in [AGENTS.md](AGENTS.md). Comandi mirati:
+
+```bash
+cargo test --lib brokers::stream:: && cargo test --test stream_tests
+cargo test --release --test stress_tests stream::bench_stream_ -- --test-threads=1 --nocapture
+node scripts/gen-wire.mjs --check && node scripts/check-test-parity.mjs
+(cd sdk/ts && npm test -- tests/e2e/stream tests/unit/stream)
+(cd sdk/ts && npm test -- tests/stress/test-stress.test.ts -t 'STREAM -' --disableConsoleIntercept --reporter=verbose)
+(cd sdk/py && .venv/bin/pytest -q --timeout=45 tests/e2e/stream tests/unit/stream)
+(cd sdk/py && .venv/bin/pytest -s tests/stress/test_stress.py -k stream)
+PATH="$PWD/sdk/py/.venv/bin:$PATH" bash scripts/check.sh
+```
+
+Le suite SDK vanno eseguite **in sequenza** con la porta 7654 libera (la global-setup fallisce se è occupata).
+
+Artefatti locali opzionali in `target/`: i log `model-d-paired-final.jsonl`, `model-d-profile-{before,final}.jsonl`, `model-d-blocked-final.jsonl`, `model-d-gate.log` e gli script `model_d_tcp.py`, `model_d_blocked.py`, `model_d_profile.py`, `model_d_maintenance.py` dipendono da staging e nomi locali, **non sono versionati**, possono mancare e non costituiscono una riproduzione a comando singolo: un clone pulito richiede un harness TCP equivalente.
+
+Migrazione 2 → 3: atomica in una transazione al primo open; epoch V2 inizializzate ripartono da `last_seq` e perdono le lane vuote ridondanti; epoch incomplete ripartono da `start_after_seq` conservando le fence. La ricostruzione dell'indice costa tempo e disco proporzionali alla storia trattenuta; la validazione controlla gli oggetti e le colonne di schema richiesti — **non tutti i dati** — prima del commit, con rollback su schema non conforme. Backup a broker fermo, nessun downgrade possibile. **Nessun database utente è stato migrato.**
+
+## 7. Problemi aperti e prossimo esperimento
+
+Direzione iniziale: riprodurre il drain a 64 chiavi/16 slot contro il misto, misurando separatamente righe di scansione, scritture ready, payload, lease, update e WAL **per delivery completata**. Poi, in ordine:
+
+1. Prefisso bloccato interleaved (A, C, …, B) oltre 1M eventi con insiemi bloccati variabili; costo di `ack_floor` su join potenzialmente lineare.
+2. Storia più grande della RAM, retention con gruppi lenti.
+3. Molti gruppi/stream attivi; throughput vs rate di consegna — nessun target rigido a 400k.
+
+Solo se misurato: migliorare prima il lavoro relazionale; valutare un reader pool WAL per discovery/lettura payload pura, con rivalidazione atomica sul writer (seek, lease, crediti, retention, candidati stantii) e attenzione ai rischi snapshot/checkpoint di SQLite. Rimandare cache/FTS/blob.
+
+Per riprendere in una nuova chat: «Leggi `AGENTS.md` e `STREAM_REFACTOR.md`. Parti dal modello D già implementato. Riproduci separatamente il drain a 64 chiavi e il carico misto; isola il costo della discovery rispetto alle altre fasi della selezione prima di scegliere la prossima ottimizzazione. Conserva le garanzie del §1 e confronta ogni proposta con il modello D, non solo con la V2.»
+
+## Mappa del codice
+
+| area | file |
+| --- | --- |
+| discovery lazy | [src/brokers/stream/domain/recipes/discovery.rs](src/brokers/stream/domain/recipes/discovery.rs) |
+| fetch / horizon / scan_more | [src/brokers/stream/domain/recipes/fetch.rs](src/brokers/stream/domain/recipes/fetch.rs) |
+| publish | [src/brokers/stream/domain/recipes/publish.rs](src/brokers/stream/domain/recipes/publish.rs) |
+| membership / ack_floor | [src/brokers/stream/domain/recipes/membership.rs](src/brokers/stream/domain/recipes/membership.rs) |
+| aggiornamenti batch/ACK | [src/brokers/stream/domain/recipes/updates.rs](src/brokers/stream/domain/recipes/updates.rs) |
+| DLS / park / replay | [src/brokers/stream/domain/recipes/dls.rs](src/brokers/stream/domain/recipes/dls.rs) |
+| lane, fence | [src/brokers/stream/domain/recipes/lanes.rs](src/brokers/stream/domain/recipes/lanes.rs) |
+| retention paginata | [src/brokers/stream/domain/recipes/retention.rs](src/brokers/stream/domain/recipes/retention.rs) |
+| schema, upgrade 2→3, recovery | [src/brokers/stream/domain/storage.rs](src/brokers/stream/domain/storage.rs) |
+| effetti scan_more | [src/brokers/stream/domain/ops.rs](src/brokers/stream/domain/ops.rs) |
+| writer engine | [src/brokers/stream/durable/engine.rs](src/brokers/stream/durable/engine.rs) |
+| catena di re-submit | [src/brokers/stream/worker.rs](src/brokers/stream/worker.rs), [src/brokers/stream/manager.rs](src/brokers/stream/manager.rs) |
+| test unitari recipes | [src/brokers/stream/domain/recipes/tests/](src/brokers/stream/domain/recipes/tests/) |
+| integration test Rust | [tests/stream_tests/ordering.rs](tests/stream_tests/ordering.rs) |
+| stress manager | [tests/stress_tests/stream.rs](tests/stress_tests/stream.rs), [tests/stress_tests/main.rs](tests/stress_tests/main.rs) |
+| misure TCP congelate | [tests/stress_tests/stream-lazy.md](tests/stress_tests/stream-lazy.md) |
+| stress SDK | [sdk/ts/tests/stress/test-stress.test.ts](sdk/ts/tests/stress/test-stress.test.ts), [sdk/py/tests/stress/test_stress.py](sdk/py/tests/stress/test_stress.py) |
+| documentazione utente | [docs/guide/stream.md](docs/guide/stream.md) |
+| matrix e regole | [test-matrix.md](test-matrix.md), [AGENTS.md](AGENTS.md) |

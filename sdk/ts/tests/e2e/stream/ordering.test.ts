@@ -116,6 +116,39 @@ it('should ACK a fast callback without waiting for a slow callback in the same b
     await nexo.stream.delete(name);
 });
 
+// @scenario stream_blocked_prefix_refill
+it('refills behind a blocked prefix on another member', async () => {
+    const name = `blocked-${randomUUID()}`;
+    await nexo.stream.create(name);
+    const ids: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    await publish(name, { i: 0 }, { key: 'A' });
+    const slow = await subscribe(clientA, name, 'g', async (d: any) => {
+        ids.push(d.i);
+        if (d.i === 0) await gate;
+    }, { batchSize: 1, concurrency: 1, maxBufferedMessages: 1 });
+    const fastIds: number[] = [];
+    try {
+        await waitFor(() => expect(ids).toEqual([0]), { timeout: 5000 });
+        await publishBatch(name, Array.from({ length: 64 }, (_, i) => ({ data: { i: i + 1 }, key: 'A' })));
+        await publish(name, { i: 65 }, { key: 'B' });
+        const fast = await subscribe(clientB, name, 'g', (d: any) => { fastIds.push(d.i); }, { batchSize: 8, concurrency: 2 });
+        try {
+            await waitFor(() => expect(fastIds).toEqual([65]), { timeout: 5000 });
+        } finally {
+            await fast.stop();
+        }
+        release();
+        await waitFor(() => expect(ids).toEqual(Array.from({ length: 65 }, (_, i) => i)), { timeout: 5000 });
+    } finally {
+        release();
+        await slow.stop();
+    }
+    expect(fastIds).toEqual([65]);
+    await nexo.stream.delete(name);
+});
+
 // @scenario stream_per_key_ordering
 it('should enforce per-key ordering: same key delivered one at a time, different keys in parallel', async () => {
     const name = `stream-perkey-order-${randomUUID()}`;

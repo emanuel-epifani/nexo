@@ -34,6 +34,10 @@ pub struct Spec {
     /// Fail closed when a version-stamped database misses tables or indexes
     /// (partial schema creation, manual tampering).
     pub validate: fn(&Connection) -> Result<(), BrokerError>,
+    /// One-time migration from a known older `schema_meta` version, run
+    /// under the process lock before validation. Must fail closed on any
+    /// version it does not know — never reset or adopt parallel formats.
+    pub upgrade: fn(&Connection, i64) -> Result<(), BrokerError>,
 }
 
 /// Owns the SQLite connection and the process lock file.
@@ -125,10 +129,25 @@ impl Store {
                     ))
                 })?;
             if version != spec.schema_version {
-                return Err(BrokerError::storage(format!(
-                    "Unsupported {} schema version {version} (expected {})",
-                    spec.kind, spec.schema_version
-                )));
+                (spec.upgrade)(&conn, version)?;
+                let version: i64 = conn
+                    .query_row(
+                        "SELECT schema_version FROM schema_meta LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| {
+                        BrokerError::storage(format!(
+                            "Cannot read {} schema version: {e}",
+                            spec.kind
+                        ))
+                    })?;
+                if version != spec.schema_version {
+                    return Err(BrokerError::storage(format!(
+                        "Unsupported {} schema version {version} (expected {})",
+                        spec.kind, spec.schema_version
+                    )));
+                }
             }
             (spec.validate)(&conn)?;
         }

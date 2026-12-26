@@ -146,6 +146,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `stream_same_key_exclusivity` - One key must never be leased to two consumers at once.
 - `stream_stop_mid_batch` - Stop mid-batch must confirm only the processed prefix and redeliver the tail on resubscribe.
 - `stream_continuous_refill` - Independent keys must keep refilling while one batch's callback is held.
+- `stream_blocked_prefix_refill` - A second member must consume a new independent key behind a blocked prefix, then the group must resume that prefix in order.
 - `stream_callback_timeout` - A timed-out callback must be cancelled while other keys keep running.
 - `stream_key_gate_survives_seek` - A key execution gate must survive a seek so an old uncooperative callback still blocks the regranted key.
 
@@ -355,6 +356,7 @@ Each active row must have exactly one Rust integration test.
 - `rust_stream_per_key_ordering_mixed_key_and_no_key` - Keyed and keyless traffic must interleave correctly.
 - `rust_stream_per_key_ordering_stress` - Per-key ordering must hold under sustained load.
 - `rust_stream_per_key_ordering_consumer_receives_same_key_in_publication_order` - A consumer must receive same-key messages in strict publication order.
+- `rust_stream_blocked_prefix_restart` - Confirmed independent keys must not reappear after restart with a held prefix and a lagging group.
 - `rust_stream_dls_peek_after_park` - Parked messages must be visible in a DLS peek.
 - `rust_stream_dls_move_to_stream_redelivers` - Moving a DLS entry back to the stream must redeliver it.
 - `rust_stream_dls_move_to_stream_preserves_order` - Moving several DLS entries back must preserve their order.

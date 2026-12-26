@@ -168,11 +168,10 @@ fn prune_keys_is_bounded_and_resumes_after_restart() {
                 .unwrap();
                 exec(
                     &tx,
-                    "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,
-                            initialized,init_key_cursor,init_key_target,
+                    "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,scanned_seq,
                             keyless_cursor_pos,keyless_ticket,next_ready_ticket,
                             pending_count,max_pending)
-                         VALUES (?1,?2,?3,?4,1,0,0,?4,0,1,0,100)",
+                         VALUES (?1,?2,?3,?4,?4,?4,0,1,0,100)",
                     params![
                         epoch_id.as_slice(),
                         group_id.as_slice(),
@@ -325,11 +324,10 @@ fn prune_keys_revived_after_partial_lane_cleanup() {
             .unwrap();
             exec(
                 &tx,
-                "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,
-                        initialized,init_key_cursor,init_key_target,
-                        keyless_cursor_pos,keyless_ticket,next_ready_ticket,
-                        pending_count,max_pending)
-                     VALUES (?1,?2,?3,?4,1,0,0,?4,0,1,0,100)",
+                "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,scanned_seq,
+                            keyless_cursor_pos,keyless_ticket,next_ready_ticket,
+                            pending_count,max_pending)
+                         VALUES (?1,?2,?3,?4,?4,?4,0,1,0,100)",
                 params![
                     epoch_id.as_slice(),
                     group_id.as_slice(),
@@ -516,11 +514,10 @@ fn prune_keys_skips_parked_keys_without_starvation() {
         .unwrap();
         exec(
             &tx,
-            "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,
-                    initialized,init_key_cursor,init_key_target,
-                    keyless_cursor_pos,keyless_ticket,next_ready_ticket,
-                    pending_count,max_pending)
-                 VALUES (?1,?2,?3,?4,1,0,0,?4,0,1,0,100)",
+            "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,scanned_seq,
+                            keyless_cursor_pos,keyless_ticket,next_ready_ticket,
+                            pending_count,max_pending)
+                         VALUES (?1,?2,?3,?4,?4,?4,0,1,0,100)",
             params![
                 epoch_id.as_slice(),
                 group_id.as_slice(),

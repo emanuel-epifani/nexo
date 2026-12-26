@@ -546,7 +546,10 @@ Nexo stores every stream — messages, keys, consumer groups, leases, and the de
 - **Batching**: `publishBatch` commits multiple messages as one transaction and is the preferred API for high-throughput ingestion.
 - **Limits**: A publish batch may contain at most 65,536 messages and each encoded record may be at most 64 MiB. A record that can never fit inside a FETCH response is rejected at publish time. Limits are checked before allocation.
 - **Recovery**: On startup Nexo opens the database, wipes stale membership rows, and reconciles every outstanding lease — messages leased-but-unacked at shutdown are re-offered or parked by `maxDeliveries`. Consumer group progress, DLS entries, and parked keys are all durable.
-- **Fail-closed startup**: The persistence directory must contain only the SQLite layout (`streams.sqlite3`, its WAL files, and the lock file). Foreign files — including data written by previous versions — abort startup instead of being silently imported or ignored.
+- **SQLite upgrade**: On first open, a schema 2 database is upgraded to schema 3 in a single transaction. This rebuilds an event index and can take time and temporary disk space proportional to retained history. Stop the broker and back up the persistence directory before upgrading. Older binaries cannot open the upgraded database; restore the pre-upgrade backup to roll back.
+- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. Foreign files and unsupported schema versions abort startup.
+
+Publishing appends each event once and updates stream-local key positions. It does not create delivery rows for consumer groups. Joining or seeking establishes a starting position, not a copy of the backlog. A waiting fetch wakes after a stream publish or a change to its group's deliveries.
 
 ### High-Cardinality: Treat Streams like Keys
 
@@ -555,8 +558,9 @@ In Nexo, creating a stream is as cheap and safe as writing a key in a database. 
 Stream names are 1–255 ASCII bytes and may contain letters, digits, `.`, `_`, and `-`. Path separators, whitespace, `.` and `..` are rejected.
 
 - **One row per stream**: All streams share a single SQLite database, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same database.
-- **Reads**: `fetch` runs as a bounded read+write transaction inside the writer thread's working set — it claims a lease while reading; SQLite's own page cache keeps hot ranges warm.
-- **Key metadata GC**: unreferenced key metadata (internal key IDs and empty per-group lanes) is reclaimed incrementally, only after all retained payloads and obligations for that key are gone. Key IDs and global sequence numbers are never reused or reset, and parked/replay state is preserved — this is internal bookkeeping and does not affect the SDK-visible model.
+- **Reads**: A fetch scans keyed metadata in slices of up to 1,024 rows. A long run of the same key can be skipped when its stream sequence and key position advance by exactly the same amount. For interleaved keys a scan may take several transactions; other commands can run between them. The writer validates membership and commits each lease before returning the batch.
+- **Delivery state**: A group keeps a scan position, not a permanent row for every key it has seen. Keyed leases, retries, parked work and replays keep their own state. A batch may extend beyond the scan position, so a temporary per-key cursor prevents already confirmed events from reappearing. Once the scan catches up, the cursor is no longer needed. Keyless events use a separate cursor and individual outstanding deliveries.
+- **Key metadata GC**: Retention removes expired log entries. Once no event or obligation needs a key, its stream-level metadata is reclaimed incrementally. Key IDs and stream sequence numbers are never reused.
 
 ---
 

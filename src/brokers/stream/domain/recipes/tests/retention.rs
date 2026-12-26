@@ -110,3 +110,89 @@ fn retention_below_unconfirmed_head_keeps_lease() {
     );
     assert_eq!(pending(&conn, &c1.epoch).0, 0);
 }
+
+/// An expired keyless lease refunds its pending credits and wakes the
+/// group even though no lane transitions into READY; the next fetch sees
+/// only the retained fresh event. The keyless source cursor needs no
+/// rewrite: its scan seeks the first retained position naturally.
+#[test]
+fn retention_expired_keyless_lease_refunds_and_wakes() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.retention.max_age_ms = Some(500);
+    config.max_ack_pending = 2;
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    publish(&conn, "s", &[keyless(b"z1"), keyless(b"z2")], &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+    let page = fetch_page(&conn, "s", &c, 2, 2, 2, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 2);
+    assert_eq!(pending(&conn, &c.epoch).0, 2, "pending is full");
+
+    let late = ExecCtx {
+        now_ms: 1_000,
+        ..ctx
+    };
+    publish(&conn, "s", &[keyless(b"z3")], &late).unwrap();
+    let (_reply, effects) = retention_tick(&conn, &late).unwrap();
+    assert_eq!(pending(&conn, &c.epoch), (0, 0), "expired leases refund credits");
+    assert!(
+        effects
+            .wakes
+            .iter()
+            .any(|(s, g)| s == "s" && g == "g"),
+        "credit refunds must wake waiting fetches"
+    );
+
+    let page = fetch_page(&conn, "s", &c, 2, 2, 2, 1 << 20, &late);
+    let seqs: Vec<u64> = page.batches.iter().flat_map(seqs).collect();
+    assert_eq!(seqs, vec![3], "only the retained fresh event is delivered");
+}
+
+/// Retention pages over streams: one slice processes at most 16 and
+/// reschedules itself by id until the sweep completes.
+#[test]
+fn retention_pages_over_streams() {
+    let conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.retention.max_age_ms = Some(500);
+    for i in 0..20 {
+        create_stream_with_config(&conn, &format!("s{i:02}"), &config).unwrap();
+        publish(&conn, &format!("s{i:02}"), &[keyless(b"z")], &ctx).unwrap();
+    }
+
+    let late = ExecCtx {
+        now_ms: 1_000,
+        ..ctx
+    };
+    let (_reply, effects) = retention_tick(&conn, &late).unwrap();
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, 4, "one slice expires at most 16 streams");
+    assert!(
+        effects
+            .followups
+            .iter()
+            .any(|c| matches!(c, Continuation::Retention { .. })),
+        "a full page reschedules itself"
+    );
+
+    let mut queue: std::collections::VecDeque<Continuation> = effects.followups.into();
+    for _ in 0..64 {
+        let Some(cont) = queue.pop_front() else { break };
+        let (_r, more) = run_continuation(&conn, &cont, &late).unwrap();
+        queue.extend(more.followups);
+    }
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, 0, "followups finish the sweep");
+}

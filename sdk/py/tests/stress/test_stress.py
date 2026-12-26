@@ -5,6 +5,9 @@ rusqlite 0.44, redb 5, parking_lot 0.13), median of 3 runs.
 MacBook Pro M4 Pro | Battery High Performance
 Queue and stream batch latency samples are amortized per event, not atomic-call
 or end-to-end latency. Stream consumption uses batch_size=100 and concurrency=10.
+Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
+Python: concurrent publish 48,410 -> 49,854; batch 394,382 -> 405,090;
+subscribe+ACK 66,169 -> 66,109; sequential publish 7,796 -> 8,192.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms

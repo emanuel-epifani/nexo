@@ -476,3 +476,139 @@ async fn per_key_ordering_consumer_receives_same_key_in_publication_order() {
         "B2 must be delivered after B1 is acked"
     );
 }
+
+// @scenario rust_stream_blocked_prefix_restart
+#[tokio::test]
+async fn test_blocked_prefix_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = get_test_config(dir.path().to_str());
+    let m = build_manager(cfg.clone()).await;
+    let name = "blocked-restart";
+    m.create_stream(name.into(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    let slow = join_session(&m, "g", name, "slow").await;
+    let fast = join_session(&m, "g", name, "fast").await;
+    let _lag = join_session(&m, "lag", name, "lag").await;
+    m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"first"))
+        .await
+        .unwrap();
+    let first = fetch_deliveries(&m, "g", name, &slow, 1, 0).await;
+    assert_eq!(first[0].message.seq, 1);
+    for _ in 0..12 {
+        m.publish_batch(
+            name,
+            vec![
+                PubItem {
+                    key: Bytes::from_static(b"A"),
+                    payload: Bytes::from_static(b"later"),
+                };
+                100
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    m.publish(
+        name,
+        Bytes::from_static(b"B"),
+        Bytes::from_static(b"independent"),
+    )
+    .await
+    .unwrap();
+    // A after B: the locked span is no longer contiguous, so the scan
+    // cannot jump it and must cross the prefix by bounded chaining.
+    m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"last"))
+        .await
+        .unwrap();
+    // Raw public submit+wait: the scan must cross >1024 blocked A events in
+    // multiple slices, so this exercises the internal resubmission chain a
+    // plain `submit` caller relies on.
+    let page = m
+        .submit(nexo::brokers::stream::StreamRequest::Fetch {
+            name: name.to_string(),
+            group: "g".to_string(),
+            identity: fast.identity(),
+            limits: test_limits(1),
+        })
+        .await
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
+    let nexo::brokers::stream::StreamReply::Fetch(page) = page else {
+        panic!("expected a fetch page")
+    };
+    assert_eq!(page.batches.len(), 1);
+    let b = &page.batches[0];
+    assert_eq!(b.messages.len(), 1);
+    assert_eq!(b.messages[0].seq, 1202);
+    m.update_batch(
+        name,
+        "g",
+        &fast.identity(),
+        BatchUpdate {
+            receipt: b.receipt,
+            completed: 1,
+            disposition: BatchDisposition::Checkpoint,
+        },
+    )
+    .await
+    .unwrap();
+    m.shutdown().await;
+    drop(m);
+    let m = build_manager(cfg).await;
+    for (group, end) in [("g", 1202u64), ("lag", 1203)] {
+        let member = join_session(&m, group, name, group).await;
+        assert_eq!(member.ack_floor, 0);
+        let mut seqs = Vec::new();
+        let mut last_a = 0;
+        while seqs.len() < end as usize {
+            let page = m
+                .fetch(
+                    name,
+                    group,
+                    &member.identity(),
+                    FetchLimits {
+                        max_key_messages: 32,
+                        ..test_limits(128)
+                    },
+                    0,
+                )
+                .await
+                .unwrap();
+            assert!(!page.batches.is_empty());
+            for batch in page.batches {
+                for msg in &batch.messages {
+                    if msg.key.as_ref() == b"A" {
+                        assert!(msg.seq > last_a);
+                        last_a = msg.seq;
+                    }
+                    seqs.push(msg.seq);
+                }
+                m.update_batch(
+                    name,
+                    group,
+                    &member.identity(),
+                    BatchUpdate {
+                        receipt: batch.receipt,
+                        completed: batch.messages.len() as u32,
+                        disposition: BatchDisposition::Checkpoint,
+                    },
+                )
+                .await
+                .unwrap();
+            }
+        }
+        seqs.sort_unstable();
+        let expected: Vec<u64> = (1..=1203)
+            .filter(|s| group == "lag" || *s != 1202)
+            .collect();
+        assert_eq!(seqs, expected);
+        assert!(fetch_messages(&m, group, name, &member, 1, 0)
+            .await
+            .is_empty());
+        assert_eq!(join_session(&m, group, name, "check").await.ack_floor, 1203);
+    }
+    m.shutdown().await;
+}

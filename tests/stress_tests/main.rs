@@ -10,6 +10,8 @@
 //! Refreshed 2026-12-20 (rust 1.100 + upgraded deps, medians of 3 runs): sequential 32,879,
 //! concurrent x16 175,523, batch 100 637,377. Stream publish write-confirmed 26,197,
 //! stream concurrent x16 145,903, pubsub exact-match 10,497,200, wildcard 8,352,562.
+//! Stream V2 -> lazy (local release, one run, source events/s): concurrent publish x16
+//! 142,215 -> 162,385; batch 100, 20,000 keys, 4 groups 24,089 -> 187,898.
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.

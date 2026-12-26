@@ -21,8 +21,8 @@ pub(super) fn resolve_member(
         "SELECT s.id, s.config_json, s.last_seq, s.retained_after_seq, s.last_key_id,
                 s.logical_bytes,
                 g.id,
-                e.id, e.group_id, e.stream_id, e.start_after_seq, e.initialized,
-                e.init_key_cursor, e.init_key_target, e.keyless_cursor_pos,
+                e.id, e.group_id, e.stream_id, e.start_after_seq, e.scanned_seq,
+                e.keyless_cursor_pos,
                 e.keyless_ticket, e.next_ready_ticket, e.pending_count, e.pending_bytes,
                 e.max_pending, e.max_pending_bytes,
                 m.connection_id
@@ -45,17 +45,15 @@ pub(super) fn resolve_member(
                 r.get::<_, Option<Vec<u8>>>(8)?,
                 r.get::<_, Option<Vec<u8>>>(9)?,
                 opt_blob8(r, 10, "start_after_seq")?,
-                r.get::<_, Option<i64>>(11)?,
-                r.get::<_, Option<i64>>(12)?,
+                opt_blob8(r, 11, "scanned_seq")?,
+                opt_blob8(r, 12, "keyless_cursor_pos")?,
                 r.get::<_, Option<i64>>(13)?,
-                opt_blob8(r, 14, "keyless_cursor_pos")?,
+                r.get::<_, Option<i64>>(14)?,
                 r.get::<_, Option<i64>>(15)?,
                 r.get::<_, Option<i64>>(16)?,
                 r.get::<_, Option<i64>>(17)?,
                 r.get::<_, Option<i64>>(18)?,
-                r.get::<_, Option<i64>>(19)?,
-                r.get::<_, Option<i64>>(20)?,
-                r.get::<_, Option<String>>(21)?,
+                r.get::<_, Option<String>>(19)?,
             ))
         },
     )
@@ -73,9 +71,7 @@ pub(super) fn resolve_member(
         epoch_group,
         epoch_stream,
         start_after,
-        initialized,
-        init_cursor,
-        init_target,
+        scanned_seq,
         keyless_cursor,
         keyless_ticket,
         next_ticket,
@@ -117,9 +113,8 @@ pub(super) fn resolve_member(
         stream_id: blob16(&epoch_stream, "stream id")?,
         start_after: start_after
             .ok_or_else(|| CmdError::Fatal(BrokerError::storage("Corrupt storage: epoch row")))?,
-        initialized: initialized.unwrap_or(0) != 0,
-        init_cursor: init_cursor.unwrap_or(0),
-        init_target: init_target.unwrap_or(0),
+        scanned_seq: scanned_seq
+            .ok_or_else(|| CmdError::Fatal(BrokerError::storage("Corrupt storage: epoch row")))?,
         keyless_cursor: keyless_cursor
             .ok_or_else(|| CmdError::Fatal(BrokerError::storage("Corrupt storage: epoch row")))?,
         keyless_ticket: keyless_ticket.unwrap_or(0),
@@ -151,12 +146,20 @@ pub(super) fn resolve_member(
 // Group lifecycle: join / fetch / ack / leave / seek / disconnect
 // ---------------------------------------------------------------------------
 
-fn epoch_keyless_boundary(
-    conn: &Connection,
-    stream_id: &[u8; 16],
-    start_after: u64,
-) -> R<u64> {
-    key_boundary_pos(conn, stream_id, 0, start_after)
+/// Keyless cursor for a fresh epoch. Epochs only ever start at the
+/// retention floor or the stream tail, so the boundary is the keyless row's
+/// own watermarks rather than a seq lookup.
+fn keyless_boundary(conn: &Connection, stream: &StreamRow, start_after: u64) -> R<u64> {
+    query_one(
+        conn,
+        "SELECT CASE WHEN ?2 THEN last_pos ELSE retained_after_pos END
+         FROM stream_keys WHERE stream_id=?1 AND key_id=0",
+        params![stream.id.as_slice(), start_after == stream.last_seq],
+        |r| blob8(r, 0, "keyless boundary"),
+    )
+    .optional()
+    .map_err(|e| fatal("Cannot resolve keyless boundary", e))?
+    .ok_or_else(|| fatal("Corrupt storage: keyless key row missing", ""))
 }
 
 pub(super) fn create_group_and_epoch(
@@ -167,7 +170,7 @@ pub(super) fn create_group_and_epoch(
 ) -> R<(GroupRow, EpochRow)> {
     let group_id = Uuid::new_v4().into_bytes();
     let epoch_id = Uuid::new_v4().into_bytes();
-    let keyless_cursor = epoch_keyless_boundary(conn, &stream.id, start_after)?;
+    let keyless_cursor = keyless_boundary(conn, stream, start_after)?;
     sql(
         exec(
             conn,
@@ -185,16 +188,15 @@ pub(super) fn create_group_and_epoch(
     sql(
         exec(
             conn,
-            "INSERT INTO group_epochs(id, group_id, stream_id, start_after_seq, initialized,
-                init_key_cursor, init_key_target, keyless_cursor_pos, keyless_ticket,
-                next_ready_ticket, pending_count, max_pending, max_pending_bytes)
-             VALUES (?1,?2,?3,?4,0,0,?5,?6,1,2,0,?7,?8)",
+            "INSERT INTO group_epochs(id, group_id, stream_id, start_after_seq, scanned_seq,
+                keyless_cursor_pos, keyless_ticket, next_ready_ticket, pending_count,
+                max_pending, max_pending_bytes)
+             VALUES (?1,?2,?3,?4,?4,?5,1,2,0,?6,?7)",
             params![
                 epoch_id.as_slice(),
                 group_id.as_slice(),
                 stream.id.as_slice(),
                 encode_u64(start_after).as_slice(),
-                stream.last_key_id,
                 encode_u64(keyless_cursor).as_slice(),
                 stream.config.max_ack_pending as i64,
                 stream.config.max_ack_pending_bytes as i64,
@@ -213,12 +215,9 @@ pub(super) fn create_group_and_epoch(
 }
 
 /// ack_floor = the last seq every live group member has durably resolved:
-/// min over per-key unresolved original frontiers and the keyless source.
-/// While init pages run, the conservative floor is `start_after_seq`.
+/// min over per-key unresolved original frontiers, the keyless source and
+/// the first keyed event the lazy scan has not examined yet.
 pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow) -> R<u64> {
-    if !epoch.initialized {
-        return Ok(epoch.start_after.max(stream.retained_after));
-    }
     let min_lane: Option<u64> = query_one(
         conn,
         "SELECT MIN(normal_seq) FROM key_lanes WHERE epoch_id=?1 AND normal_seq IS NOT NULL
@@ -253,7 +252,34 @@ pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow)
     .optional()
     .map_err(|e| fatal("Cannot compute ack floor", e))?;
 
-    let floor = [min_lane, min_keyless_delivery, next_keyless_fresh]
+    let base = [min_lane, min_keyless_delivery, next_keyless_fresh]
+        .into_iter()
+        .flatten()
+        .min();
+    // Keyed events beyond the scan watermark may carry unresolved work no
+    // lane row represents yet. The probe is pointless once the scan covers
+    // the tail, or when a cheaper unresolved candidate already exists.
+    let mut unexamined: Option<u64> = None;
+    if epoch.scanned_seq < stream.last_seq && base.is_none_or(|m| m > epoch.scanned_seq) {
+        unexamined = query_one(
+            conn,
+            "SELECT e.seq FROM events e INDEXED BY events_keyed_scan
+             LEFT JOIN key_lanes l ON l.epoch_id=?1 AND l.key_id=e.key_id
+             WHERE e.stream_id=?2 AND e.seq>?3 AND e.key_id<>0
+               AND (l.state IS NULL OR (l.state<>3 AND e.key_pos>l.cursor_pos))
+             ORDER BY e.seq LIMIT 1",
+            params![
+                epoch.id.as_slice(),
+                epoch.stream_id.as_slice(),
+                encode_u64(epoch.scanned_seq).as_slice()
+            ],
+            |r| blob8(r, 0, "seq"),
+        )
+        .optional()
+        .map_err(|e| fatal("Cannot compute ack floor", e))?;
+    }
+
+    let floor = [base, unexamined]
         .into_iter()
         .flatten()
         .min()
@@ -270,20 +296,13 @@ pub(super) fn join(
     _ctx: &ExecCtx,
 ) -> Result<(StreamReply, Effects), CmdError> {
     let stream = require_stream(conn, name)?;
-    let mut effects = Effects::default();
+    let effects = Effects::default();
     let (group, epoch) = match load_group(conn, &stream.id, group_name)? {
         Some(group) => {
             let epoch = require_epoch(conn, &group)?;
             (group, epoch)
         }
-        None => {
-            let (group, epoch) =
-                create_group_and_epoch(conn, &stream, group_name, stream.retained_after)?;
-            effects
-                .followups
-                .push(Continuation::InitEpoch { epoch_id: epoch.id });
-            (group, epoch)
-        }
+        None => create_group_and_epoch(conn, &stream, group_name, stream.retained_after)?,
     };
     let consumer_id = Uuid::new_v4().to_string();
     sql(
@@ -525,19 +544,18 @@ pub(super) fn seek(
     match load_group(conn, &stream.id, group_name)? {
         Some(group) => {
             let epoch_id = Uuid::new_v4().into_bytes();
-            let keyless_cursor = epoch_keyless_boundary(conn, &stream.id, start_after)?;
+            let keyless_cursor = keyless_boundary(conn, &stream, start_after)?;
             sql(
                 exec(conn,
-                    "INSERT INTO group_epochs(id, group_id, stream_id, start_after_seq, initialized,
-                        init_key_cursor, init_key_target, keyless_cursor_pos, keyless_ticket,
-                        next_ready_ticket, pending_count, max_pending, max_pending_bytes)
-                     VALUES (?1,?2,?3,?4,0,0,?5,?6,1,2,0,?7,?8)",
+                    "INSERT INTO group_epochs(id, group_id, stream_id, start_after_seq, scanned_seq,
+                        keyless_cursor_pos, keyless_ticket, next_ready_ticket, pending_count,
+                        max_pending, max_pending_bytes)
+                     VALUES (?1,?2,?3,?4,?4,?5,1,2,0,?6,?7)",
                     params![
                         epoch_id.as_slice(),
                         group.id.as_slice(),
                         stream.id.as_slice(),
                         encode_u64(start_after).as_slice(),
-                        stream.last_key_id,
                         encode_u64(keyless_cursor).as_slice(),
                         stream.config.max_ack_pending as i64,
                         stream.config.max_ack_pending_bytes as i64,
@@ -553,15 +571,11 @@ pub(super) fn seek(
                 ),
                 "Cannot swap epoch",
             )?;
-            effects.followups.push(Continuation::InitEpoch { epoch_id });
             effects.followups.push(Continuation::Gc);
             effects.wake(name, group_name);
         }
         None => {
-            let (_group, epoch) = create_group_and_epoch(conn, &stream, group_name, start_after)?;
-            effects
-                .followups
-                .push(Continuation::InitEpoch { epoch_id: epoch.id });
+            create_group_and_epoch(conn, &stream, group_name, start_after)?;
         }
     }
     Ok((StreamReply::Unit, effects))

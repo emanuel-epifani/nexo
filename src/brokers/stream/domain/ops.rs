@@ -146,10 +146,17 @@ pub enum StreamReply {
 pub struct Effects {
     /// `(stream, group)` pairs whose waiting fetches should re-poll.
     pub wakes: Vec<(String, String)>,
+    /// Streams with newly published events in this commit.
+    pub published: Vec<String>,
     /// Streams deleted in this commit: every group watcher must be closed.
     pub deleted_streams: Vec<String>,
-    /// Continuations to enqueue after commit (init pages, GC, checkpoints).
+    /// Continuations to enqueue after commit (GC, checkpoints).
     pub followups: Vec<Continuation>,
+    /// Internal fetch chaining: the page is empty, but discovery stopped on
+    /// its slice budget with more keyed rows to examine after making
+    /// progress — `(scanned_seq, stream.last_seq)` of this slice. Extracted
+    /// by the worker before effects merge; never applied post-commit.
+    pub scan_more: Option<(u64, u64)>,
 }
 
 impl Effects {
@@ -165,12 +172,12 @@ impl Effects {
 /// writer; unfinished work re-enqueues itself until done.
 #[derive(Debug)]
 pub enum Continuation {
-    /// Page the next `key_id` range of a freshly created epoch's lanes.
-    InitEpoch { epoch_id: [u8; 16] },
     /// Continue the lease-expiry sweep after a batch exhausted its budget.
     ExpireLeases,
     /// Continue the retention pass after a batch exhausted its budget.
-    Retention,
+    /// `after` is the last stream id fully processed — paging keeps one
+    /// slice bounded over streams as well as within a stream.
+    Retention { after: Option<[u8; 16]> },
     /// Bounded deletion of dead rows (deleted streams, superseded epochs).
     Gc,
     PruneKeys { after: Option<([u8; 16], i64)> },

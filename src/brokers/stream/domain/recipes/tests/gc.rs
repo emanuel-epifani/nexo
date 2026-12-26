@@ -41,10 +41,10 @@ fn gc_reclaims_deleted_stream_beyond_batch_limit() {
         .unwrap();
         exec(
             &tx,
-            "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,initialized,
-                    init_key_cursor,init_key_target,keyless_cursor_pos,keyless_ticket,
-                    next_ready_ticket,pending_count,max_pending)
-                 VALUES (?1,?2,?3,?4,1,0,0,?4,0,1,0,100)",
+            "INSERT INTO group_epochs(id,group_id,stream_id,start_after_seq,scanned_seq,
+                    keyless_cursor_pos,keyless_ticket,next_ready_ticket,pending_count,
+                    max_pending)
+                 VALUES (?1,?2,?3,?4,?4,?4,0,1,0,100)",
             params![
                 epoch_id.as_slice(),
                 group_id.as_slice(),
@@ -140,7 +140,68 @@ fn gc_reclaims_deleted_stream_beyond_batch_limit() {
 }
 
 #[test]
-fn init_epoch_skips_superseded_epochs() {
+fn fresh_epochs_materialize_no_lanes() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(
+        &conn,
+        "s",
+        &[crate::brokers::stream::domain::message::PubItem {
+            key: Bytes::from_static(b"k"),
+            payload: Bytes::from_static(b"p"),
+        }],
+        &ctx,
+    )
+    .unwrap();
+
+    let stream = require_stream(&conn, "s").unwrap();
+    {
+        let tx = conn.transaction().unwrap();
+        let (_group, epoch) = create_group_and_epoch(&tx, &stream, "g", 0).unwrap();
+        tx.commit().unwrap();
+        // No eager lane materialization: the epoch starts with no lane rows
+        // and its scan watermark at the start boundary.
+        let lanes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM key_lanes WHERE epoch_id=?1",
+                [epoch.id.as_slice()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(lanes, 0, "fresh epoch must not materialize lanes");
+    }
+
+    // Discovery is lazy: the lane appears on the first fetch, delivers, and
+    // disappears again once fully resolved.
+    let identity = new_member(&mut conn, "s", "g", "conn1", &ctx);
+    let page = fetch_page(&conn, "s", &identity, 10, 1, 10, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(page.batches[0].messages[0].payload.as_ref(), b"p");
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &identity,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+    let epoch = identity.epoch;
+    assert!(
+        load_lane(&conn, &epoch, 1).unwrap().is_none(),
+        "fully resolved lane must be deleted, not parked as state=0"
+    );
+}
+
+#[test]
+fn superseded_epochs_are_reclaimed_without_materialization() {
     let mut conn = test_conn();
     let ctx = ExecCtx {
         now_ms: 0,
@@ -161,7 +222,6 @@ fn init_epoch_skips_superseded_epochs() {
     let stream = require_stream(&conn, "s").unwrap();
     let epoch0;
     let epoch1;
-    let epoch2;
     {
         let tx = conn.transaction().unwrap();
         let (_group, epoch) = create_group_and_epoch(&tx, &stream, "g", 0).unwrap();
@@ -172,54 +232,51 @@ fn init_epoch_skips_superseded_epochs() {
             .unwrap()
             .active_epoch
             .unwrap();
-        seek(&tx, "s", "g", &SeekTarget::Beginning, &ctx).unwrap();
-        epoch2 = load_group(&tx, &stream.id, "g")
-            .unwrap()
-            .unwrap()
-            .active_epoch
-            .unwrap();
         tx.commit().unwrap();
     }
     assert_ne!(epoch0, epoch1);
-    assert_ne!(epoch1, epoch2);
-
-    for stale in [epoch0, epoch1] {
-        let (_reply, effects) = init_epoch(&conn, &stale).unwrap();
-        assert!(effects.followups.is_empty());
-        let initialized: i64 = conn
-            .query_row(
-                "SELECT initialized FROM group_epochs WHERE id=?1",
-                [stale.as_slice()],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(initialized, 0, "superseded epoch must stay uninitialized");
-        let lanes: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM key_lanes WHERE epoch_id=?1",
-                [stale.as_slice()],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(lanes, 0);
-    }
-
-    let (_reply, effects) = init_epoch(&conn, &epoch2).unwrap();
-    assert!(effects.followups.is_empty());
-    let initialized: i64 = conn
-        .query_row(
-            "SELECT initialized FROM group_epochs WHERE id=?1",
-            [epoch2.as_slice()],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(initialized, 1);
     let lanes: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM key_lanes WHERE epoch_id=?1",
-            [epoch2.as_slice()],
+            [epoch0.as_slice()],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(lanes, 1, "only the key with pending events gets a lane");
+    assert_eq!(lanes, 0, "superseded epoch must carry no lanes");
+
+    // GC slices reclaim the orphan epoch and every child row.
+    for _ in 0..64 {
+        conn.execute_batch("BEGIN").unwrap();
+        match gc_slice(&conn) {
+            Ok(_) => {}
+            Err(e) => panic!("gc_slice failed: {}", e.into_error()),
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM group_epochs WHERE id=?1",
+                [epoch0.as_slice()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if left == 0 {
+            break;
+        }
+    }
+    let orphans: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM group_epochs WHERE id=?1",
+            [epoch0.as_slice()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0, "orphan epoch must be reclaimed");
+    let active: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM group_epochs WHERE id=?1",
+            [epoch1.as_slice()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(active, 1, "active epoch must survive GC");
 }

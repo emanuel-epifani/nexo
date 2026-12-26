@@ -123,6 +123,52 @@ async def test_fast_ack_does_not_wait_for_slow_callback_in_same_batch(nexo: Nexo
 
     await nexo.stream.delete(name)
 
+# @scenario stream_blocked_prefix_refill
+async def test_refills_behind_blocked_prefix_on_another_member(nexo: NexoClient):
+    name = f"blocked-{uuid.uuid4()}"
+    stream = await create_stream(nexo, name)
+    ids: list[int] = []
+    gate = asyncio.Event()
+    await stream.publish({"i": 0}, key="A")
+
+    async def slow_callback(d):
+        ids.append(d["i"])
+        if d["i"] == 0:
+            await gate.wait()
+
+    slow = await stream.group("g").subscribe(
+        slow_callback,
+        batch_size=1,
+        concurrency=1,
+        max_buffered_messages=1,
+    )
+    fast_ids: list[int] = []
+    client_b = await NexoClient.connect()
+    try:
+        await wait_for(lambda: ids == [0], timeout=5.0)
+        await stream.publish_batch([
+            {"data": {"i": i + 1}, "key": "A"} for i in range(64)
+        ])
+        await stream.publish({"i": 65}, key="B")
+        fast = await (await client_b.stream.get(name)).group("g").subscribe(
+            lambda d: fast_ids.append(d["i"]),
+            batch_size=8,
+            concurrency=2,
+        )
+        try:
+            await wait_for(lambda: fast_ids == [65], timeout=5.0)
+        finally:
+            await fast.stop()
+        gate.set()
+        await wait_for(lambda: ids == list(range(65)), timeout=5.0)
+    finally:
+        gate.set()
+        await slow.stop()
+        client_b.disconnect()
+
+    assert fast_ids == [65]
+    await nexo.stream.delete(name)
+
 # @scenario stream_per_key_ordering
 async def test_per_key_ordering_same_key_one_at_a_time(nexo: NexoClient):
     name = f"stream-perkey-order-{uuid.uuid4()}"
