@@ -14,7 +14,7 @@ pub(super) struct Scan {
 
 /// Hard row budget of one discovery slice: scans are cheap covering-index
 /// reads, but a slice shares its transaction with the fetch command.
-pub(super) const SCAN_ROWS: usize = 1024;
+const SCAN_ROWS: usize = 1024;
 
 /// Examine keyed events beyond the epoch's scan watermark in seq order and
 /// materialize lanes for keys with unresolved work, bounded by the ready

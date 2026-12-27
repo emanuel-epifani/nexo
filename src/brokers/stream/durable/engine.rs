@@ -38,6 +38,11 @@ use crate::brokers::stream::durable::types::{
 /// effects never wait behind an arbitrarily large write batch.
 const MAX_BATCH_COMMANDS: usize = 256;
 
+/// Max fetch commands sharing one commit: bounds the response payloads held
+/// in memory until commit and the extra latency of the first fetch, while
+/// sharing one commit across groups.
+const MAX_BATCH_FETCHES: usize = 16;
+
 /// One durable command executed inside the writer transaction.
 pub struct Command<D: Domain> {
     pub op: D::Request,
@@ -86,8 +91,11 @@ pub trait Domain: Send + Sized + 'static {
     fn merge_effects(into: &mut Self::Effects, from: Self::Effects);
 
     /// Requests whose effects must not wait behind a bulk batch stop the
-    /// drain (e.g. lease-granting reads).
+    /// drain.
     fn is_barrier(req: &Self::Request) -> bool;
+
+    /// Fetch replies carry payloads held in memory until commit.
+    fn is_fetch(req: &Self::Request) -> bool;
 
     /// Terminal request: the writer drains admitted work and exits.
     fn is_shutdown(req: &Self::Request) -> bool;
@@ -228,11 +236,13 @@ impl<D: Domain> Worker<D> {
             // still drain whatever queued up meanwhile: otherwise every
             // low-rate command commits alone.
             let mut drain = true;
+            let mut fetches = 0usize;
             if batch.is_empty() && !self.channel_closed {
                 match self.rx.blocking_recv() {
                     Some(cmd) => {
                         self.admission.release(cmd.bytes);
                         drain = !D::is_barrier(&cmd.op);
+                        fetches += usize::from(D::is_fetch(&cmd.op));
                         batch.push(Item::Cmd(cmd));
                     }
                     None => self.channel_closed = true,
@@ -244,8 +254,12 @@ impl<D: Domain> Worker<D> {
                         Ok(cmd) => {
                             self.admission.release(cmd.bytes);
                             let barrier = D::is_barrier(&cmd.op);
+                            fetches += usize::from(D::is_fetch(&cmd.op));
                             batch.push(Item::Cmd(cmd));
-                            if barrier || batch.len() >= MAX_BATCH_COMMANDS {
+                            if barrier
+                                || batch.len() >= MAX_BATCH_COMMANDS
+                                || fetches >= MAX_BATCH_FETCHES
+                            {
                                 break;
                             }
                         }

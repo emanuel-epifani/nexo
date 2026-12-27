@@ -10,6 +10,9 @@
  * Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
  * TS: concurrent publish 155,614 -> 160,962; batch 496,821 -> 771,168;
  * subscribe+ACK 110,471 -> 99,511; sequential publish 14,383 -> 15,567.
+ * Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, single run, ops/s):
+ * concurrent publish 151,281 -> 148,289; batch 550,019 -> 726,181;
+ * subscribe+ACK 99,537 -> 99,468; sequential publish 15,557 -> 15,520.
  *
  * THROUGHPUT (50k ops, 50 concurrent workers):
  *   STORE SET            221,608 ops/sec | p50: 0.20ms | p99: 0.88ms | MAX: 2.59ms

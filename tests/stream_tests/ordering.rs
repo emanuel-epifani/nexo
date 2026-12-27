@@ -612,3 +612,243 @@ async fn test_blocked_prefix_restart() {
     }
     m.shutdown().await;
 }
+
+async fn publish_sparse_backlog(m: &StreamManager, name: &str) {
+    m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"A1"))
+        .await
+        .unwrap();
+    for chunk in (0..3000).collect::<Vec<i32>>().chunks(100) {
+        m.publish_batch(
+            name,
+            chunk
+                .iter()
+                .map(|i| item(Bytes::from(format!("k{i}")), Bytes::from_static(b"x")))
+                .collect(),
+        )
+        .await
+        .unwrap();
+    }
+    m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"A2"))
+        .await
+        .unwrap();
+    m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"A3"))
+        .await
+        .unwrap();
+}
+
+async fn confirm_sparse_a_batch(m: &StreamManager, group: &str, name: &str, member: &Session) {
+    let page = m
+        .fetch(
+            name,
+            group,
+            &member.identity(),
+            FetchLimits {
+                max_messages: 3,
+                max_key_messages: 3,
+                max_key_batches: 1,
+                max_bytes: 10 * 1024 * 1024,
+            },
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.batches.len(), 1);
+    let batch = &page.batches[0];
+    let seqs: Vec<u64> = batch.messages.iter().map(|msg| msg.seq).collect();
+    assert_eq!(seqs, vec![1, 3002, 3003]);
+    m.update_batch(
+        name,
+        group,
+        &member.identity(),
+        BatchUpdate {
+            receipt: batch.receipt,
+            completed: batch.messages.len() as u32,
+            disposition: BatchDisposition::Checkpoint,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+async fn drain_sparse_tail(m: &StreamManager, group: &str, name: &str, member: &Session) -> Vec<u64> {
+    let mut seqs = Vec::new();
+    while seqs.len() < 3000 {
+        let page = m
+            .fetch(
+                name,
+                group,
+                &member.identity(),
+                FetchLimits {
+                    max_messages: 100,
+                    max_key_messages: 32,
+                    max_key_batches: 16,
+                    max_bytes: 10 * 1024 * 1024,
+                },
+                0,
+            )
+            .await
+            .unwrap();
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seqs.len());
+        for batch in page.batches {
+            seqs.extend(batch.messages.iter().map(|msg| msg.seq));
+            m.update_batch(
+                name,
+                group,
+                &member.identity(),
+                BatchUpdate {
+                    receipt: batch.receipt,
+                    completed: batch.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                },
+            )
+            .await
+            .unwrap();
+        }
+    }
+    seqs.sort_unstable();
+    seqs
+}
+
+// @scenario rust_stream_sparse_backlog_batches_per_key
+#[tokio::test]
+async fn test_sparse_backlog_batches_per_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = get_test_config(dir.path().to_str());
+    let m = build_manager(cfg).await;
+    let name = "sparse-backlog-batch";
+    m.create_stream(name.into(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    publish_sparse_backlog(&m, name).await;
+    let member = join_session(&m, "g", name, "one").await;
+
+    confirm_sparse_a_batch(&m, "g", name, &member).await;
+    let seqs = drain_sparse_tail(&m, "g", name, &member).await;
+    assert_eq!(seqs, (2..=3001).collect::<Vec<u64>>());
+    assert_eq!(join_session(&m, "g", name, "check").await.ack_floor, 3003);
+    m.shutdown().await;
+}
+
+// @scenario rust_stream_sparse_backlog_restart
+#[tokio::test]
+async fn test_sparse_backlog_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = get_test_config(dir.path().to_str());
+    let m = build_manager(cfg.clone()).await;
+    let name = "sparse-backlog-restart";
+    m.create_stream(name.into(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    publish_sparse_backlog(&m, name).await;
+    let member = join_session(&m, "g", name, "one").await;
+    confirm_sparse_a_batch(&m, "g", name, &member).await;
+
+    m.shutdown().await;
+    drop(m);
+    let m = build_manager(cfg).await;
+    let member = join_session(&m, "g", name, "after").await;
+    let seqs = drain_sparse_tail(&m, "g", name, &member).await;
+    assert_eq!(seqs, (2..=3001).collect::<Vec<u64>>());
+    assert!(fetch_messages(&m, "g", name, &member, 1, 0).await.is_empty());
+    m.shutdown().await;
+}
+
+// @scenario rust_stream_pages_favor_key_backlog
+#[tokio::test]
+async fn test_pages_favor_key_backlog() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = get_test_config(dir.path().to_str());
+    let m = build_manager(cfg).await;
+    let name = "pages-favor-backlog";
+    m.create_stream(name.into(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+
+    let mut items = Vec::new();
+    for round in 0..8 {
+        for key in 0..32 {
+            items.push(item(
+                Bytes::from(format!("k{key}")),
+                Bytes::from(format!("r{round}")),
+            ));
+        }
+    }
+    m.publish_batch(name, items).await.unwrap();
+    let member = join_session(&m, "g", name, "one").await;
+    let limits = FetchLimits {
+        max_messages: 32,
+        max_key_messages: 32,
+        max_key_batches: 32,
+        max_bytes: 10 * 1024 * 1024,
+    };
+
+    let first = m
+        .fetch(name, "g", &member.identity(), limits, 0)
+        .await
+        .unwrap();
+    assert_eq!(first.batches.len(), 4);
+    for (batch, key) in first.batches.iter().zip(0..4) {
+        assert_eq!(batch.messages.len(), 8);
+        assert!(batch
+            .messages
+            .iter()
+            .all(|msg| msg.key.as_ref() == format!("k{key}").as_bytes()));
+    }
+
+    let second = m
+        .fetch(name, "g", &member.identity(), limits, 0)
+        .await
+        .unwrap();
+    assert_eq!(second.batches.len(), 4);
+    for (batch, key) in second.batches.iter().zip(4..8) {
+        assert_eq!(batch.messages.len(), 8);
+        assert!(batch
+            .messages
+            .iter()
+            .all(|msg| msg.key.as_ref() == format!("k{key}").as_bytes()));
+    }
+
+    fn confirm_page(
+        page: nexo::brokers::stream::FetchPage,
+        seen: &mut std::collections::BTreeSet<u64>,
+        last_by_key: &mut std::collections::HashMap<Bytes, u64>,
+    ) -> Vec<BatchUpdate> {
+        let mut updates = Vec::new();
+        for batch in page.batches {
+            for msg in &batch.messages {
+                assert!(seen.insert(msg.seq), "seq {} redelivered", msg.seq);
+                if let Some(last) = last_by_key.insert(msg.key.clone(), msg.seq) {
+                    assert!(last < msg.seq, "per-key order regressed");
+                }
+            }
+            updates.push(BatchUpdate {
+                receipt: batch.receipt,
+                completed: batch.messages.len() as u32,
+                disposition: BatchDisposition::Checkpoint,
+            });
+        }
+        updates
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut last_by_key = std::collections::HashMap::new();
+    let mut updates = confirm_page(first, &mut seen, &mut last_by_key);
+    updates.extend(confirm_page(second, &mut seen, &mut last_by_key));
+    m.update_batches(name, "g", &member.identity(), updates)
+        .await
+        .unwrap();
+
+    while seen.len() < 256 {
+        let page = m
+            .fetch(name, "g", &member.identity(), limits, 0)
+            .await
+            .unwrap();
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seen.len());
+        let updates = confirm_page(page, &mut seen, &mut last_by_key);
+        m.update_batches(name, "g", &member.identity(), updates)
+            .await
+            .unwrap();
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), (1..=256).collect::<Vec<_>>());
+    assert_eq!(join_session(&m, "g", name, "check").await.ack_floor, 256);
+    m.shutdown().await;
+}

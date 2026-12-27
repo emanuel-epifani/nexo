@@ -303,7 +303,7 @@ The value must be a positive integer. Zero is rejected to prevent a tight pollin
 
 ### `concurrency` (default: 16)
 
-Maximum callbacks in flight at once. It also bounds how many keyed batches the subscription may hold at one time: the server guarantees **at most one in-flight batch per key**, and the SDK guarantees the callback for a given key runs **sequentially** — different keys still process in parallel.
+Maximum callbacks in flight at once. It also bounds how many keyed batches the subscription may hold at one time: the server guarantees **at most one in-flight batch per key**, and the SDK guarantees the callback for a given key runs **sequentially** — different keys still process in parallel. A response favours keys with waiting events, giving each its backlog, so it may contain fewer keys than free slots; keys left out go first in the next response. Raising concurrency helps when callbacks wait on I/O because more independent batches can overlap.
 
 ### `callbackTimeoutMs` / `callback_timeout_ms` (default: 30000)
 
@@ -558,7 +558,7 @@ In Nexo, creating a stream is as cheap and safe as writing a key in a database. 
 Stream names are 1–255 ASCII bytes and may contain letters, digits, `.`, `_`, and `-`. Path separators, whitespace, `.` and `..` are rejected.
 
 - **One row per stream**: All streams share a single SQLite database, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same database.
-- **Reads**: A fetch scans keyed metadata in slices of up to 1,024 rows. A long run of the same key can be skipped when its stream sequence and key position advance by exactly the same amount. For interleaved keys a scan may take several transactions; other commands can run between them. The writer validates membership and commits each lease before returning the batch.
+- **Reads**: A fetch scans keyed metadata in slices of up to 1,024 rows. A long run of the same key can be skipped when its stream sequence and key position advance by exactly the same amount. For interleaved keys a scan may take several transactions; other commands can run between them. Several queued fetches may share one commit; every response is still sent only after its leases are committed.
 - **Delivery state**: A group keeps a scan position, not a permanent row for every key it has seen. Keyed leases, retries, parked work and replays keep their own state. A batch may extend beyond the scan position, so a temporary per-key cursor prevents already confirmed events from reappearing. Once the scan catches up, the cursor is no longer needed. Keyless events use a separate cursor and individual outstanding deliveries.
 - **Key metadata GC**: Retention removes expired log entries. Once no event or obligation needs a key, its stream-level metadata is reclaimed incrementally. Key IDs and stream sequence numbers are never reused.
 

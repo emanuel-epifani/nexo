@@ -8,6 +8,9 @@ or end-to-end latency. Stream consumption uses batch_size=100 and concurrency=10
 Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
 Python: concurrent publish 48,410 -> 49,854; batch 394,382 -> 405,090;
 subscribe+ACK 66,169 -> 66,109; sequential publish 7,796 -> 8,192.
+Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, single run, ops/s):
+concurrent publish 47,418 -> 48,059; batch 400,889 -> 398,234;
+subscribe+ACK 61,742 -> 61,932; sequential publish 8,192 -> 8,239.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms

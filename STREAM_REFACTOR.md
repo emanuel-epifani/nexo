@@ -1,6 +1,8 @@
 # Nexo Stream: dal fan-out V2 alla discovery lazy (modello D)
 
 > Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32` (schema 2); l'implementazione del modello D (schema 3 — schema del database, non versione del protocollo) vive nello stesso commit di questo file. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
+>
+> **Aggiornamento 27 dicembre 2026**: un secondo intervento corregge una regressione del modello D con i limiti di default degli SDK e aggiunge pagine in profondità e commit condivisi tra fetch. Leggi §8 per primo: contiene i numeri da usare. Le tabelle del §5 restano come storico.
 
 ## In due minuti
 
@@ -29,7 +31,7 @@ Una **lane** è lo stato di consegna di una chiave per un gruppo (cursore, testa
 Vincoli infrastrutturali, invariati:
 
 - Un solo database SQLite `streams.sqlite3`, WAL, `synchronous = NORMAL`, checkpoint automatico a 4000 pagine. I commit confermati sopravvivono al crash del processo; con crash del sistema operativo o blackout si possono perdere i commit non ancora sincronizzati su disco.
-- Un solo writer condiviso da tutti gli stream; coda bounded (default 16.384 comandi / 256 MiB). Il drain normale accorpa fino a 256 comandi; publish e update accorpati fino a 4096 elementi, salvo richiesta singola oversized.
+- Un solo writer condiviso da tutti gli stream; coda bounded (default 16.384 comandi / 256 MiB). Il drain normale accorpa fino a 256 comandi, di cui al massimo 16 fetch; publish e update accorpati fino a 4096 elementi, salvo richiesta singola oversized. Seek, leave e disconnect chiudono il drain.
 - Risposte e wake **dopo** il commit; errore di dominio via savepoint, errore fatale = rollback dell'intera transazione.
 - Niente sharding, servizi esterni, partizioni utente, saghe. Nessuna modifica a SDK o formato wire.
 
@@ -58,7 +60,7 @@ Due costi indipendenti: il fan-out applicativo e il costo fisso del B-tree event
 
 ## 3. Esperimenti che hanno guidato la scelta
 
-Attenzione: questi prototipi **non sono baseline confrontabili** e le loro fonti sono opzionali, non la baseline committata. Erano pagine semplificate (una pagina per gruppo, ACK completo) senza lease concorrenti, parziali, DLS, retry, seek o retention; alcuni archivi locali sotto `benches/stream-rows` e `benches/stream-scale` possono non esistere più e non sono referenziabili. Nessuna previsione di throughput reale.
+Attenzione: questi prototipi **non sono baseline confrontabili** e le loro fonti sono opzionali, non la baseline committata. Erano pagine semplificate (una pagina per gruppo, ACK completo) senza lease concorrenti, parziali, DLS, retry, seek o retention; gli archivi locali stanno in `scratch/stream-lab/archive/` (ignorata da git, può mancare) e non sono referenziabili. Nessuna previsione di throughput reale.
 
 Prototipi manager Rust (`wor` = B-tree eventi, `hybrid` = righe + FTS5 per intervallo, `fts` = packed + FTS5, `scan` = righe senza indice):
 
@@ -95,10 +97,11 @@ Algoritmo di discovery (in fetch, prima della selezione):
 - Fairness: una lane extra solo se `ready == cap`; se `ready > cap` nessuna lane nuova. Mai saltare lavoro non rappresentato.
 - Una selezione non vuota torna **immediatamente**; solo una pagina vuota con progresso e altro lavoro innesca il re-submit interno via `PendingReply` — non l'esaurimento dei crediti. Bound allo snapshot iniziale per wait=0, deadline per il long-poll; il ricevitore si iscrive ai watch prima del submit e il publish sveglia a livello di stream.
 - Span-skip: dopo 32 righe consecutive della stessa chiave e ≥256 seq in avanti, si salta alla coda della chiave solo se Δseq = Δpos (contiguità provata); chiavi interleaved falliscono la prova e restano lineari.
-- Esempio: A1 B1 A2, conferma di A1+A2 prima di B1 — una fence temporanea `state=0` evita il duplicato; orizzonte 1024 righe, o 2048 quando a limitare la pagina sono gli slot chiave. Le teste non risolte restano; l'unpark può saltare in coda.
-- Perché restavano righe dopo il consumo: `recompute_lane` reinseriva lavoro ben oltre la scansione tramite `next_event_pos`. Correzione: teste ricalcolate filtrate a `seq <= scanned_seq` e crescita speculativa del batch limitata all'orizzonte. La scansione elimina la fence quando raggiunge il cursore; anche la retention la elimina se gli eventi coperti sono scaduti.
+- Esempio: A1 B1 A2, conferma di A1+A2 prima di B1 — una fence temporanea `state=0` evita il duplicato. Un batch può estendersi a tutto il backlog della chiave, senza limite di distanza dalla scansione (§8). Le teste non risolte restano; l'unpark può saltare in coda.
+- Perché restavano righe dopo il consumo: `recompute_lane` reinseriva lavoro ben oltre la scansione tramite `next_event_pos`. Correzione: teste ricalcolate filtrate a `seq <= scanned_seq`. La scansione elimina la fence quando raggiunge il cursore; anche la retention la elimina se gli eventi coperti sono scaduti.
 - DLS: range aperti, incluso il replay fallito di nuovo (corretto il silent skip degli originali successivi).
 - Retention paginata: fino a 16 stream per passata, 1024 eventi di prefisso scaduto per stream; recovery di avvio a 1024 lease per scansione in una singola transazione (non tutto lo startup); GC orfani.
+- Pagina in profondità: ogni chiave scelta riserva spazio per il proprio backlog (almeno 8 eventi, se li ha) prima di ammettere la successiva; l'ordine resta quello dei ticket, quindi le chiavi escluse aprono la pagina seguente.
 - Oggi **nessun reader pool**.
 
 ## 5. Risultati sul broker completo
@@ -140,7 +143,7 @@ Casi limite:
 
 - **Prefisso bloccato**: un membro trattiene A1; dopo 1.000.000 altri eventi A e B1, un secondo membro esegue un fetch senza attesa. Mediana primo fetch di B: V2 0,246 ms — lazy iniziale 249 ms — lazy con span-skip 0,458 ms; fetch successivo 0,248 ms; confermando A1 si riparte da A2 (tre trial, payload da un byte).
 - **Manutenzione** (mediana di tre trial locali recipe; 4.096 chiavi, payload 128 byte, 16 gruppi dormienti, un gruppo con 32 lease aperte): dopo riapertura recovery lease 0,551 vs 0,448 ms con 69.632 vs 32 lane trattenute; scadenza di tutti gli eventi + pruning chiavi 627 vs 62 ms; transazione più lunga per trial 123 vs 2,94 ms. Migrazione di avvio esclusa.
-- **Slot chiave ristretti** (`bench_stream_drain_keyed_batches` in-process, singole run non TCP; 24.000 eventi, 64 chiavi, 16 slot, 32 eventi per chiave): 612.091 → 308.631 → 508.246 eventi/s e 48 → 70 → 48 fetch, dove il secondo valore è una passata di lookahead e il terzo due quando gli slot chiave limitano. I trial TCP usavano limiti uguali per messaggi e chiavi, quindi non sono influenzati.
+- **Slot chiave ristretti** (superato dal §8; `bench_stream_drain_keyed_batches` in-process, singole run non TCP; 24.000 eventi, 64 chiavi, 16 slot, 32 eventi per chiave): 612.091 → 308.631 → 508.246 eventi/s e 48 → 70 → 48 fetch, dove il secondo valore è una passata di lookahead e il terzo due quando gli slot chiave limitano. I trial TCP usavano limiti uguali per messaggi e chiavi, quindi non sono influenzati.
 - Leak iniziale: 41.160 fence temporanee `state=0` residue a 65.536 chiavi, corretto a **0**; la V2 ne tratteneva 131.072 per costruzione.
 
 Singole run dai file di stress (non mediane storiche; la pipeline Rust viene dall'output di stress, non dal docstring):
@@ -153,7 +156,7 @@ Singole run dai file di stress (non mediane storiche; la pipeline Rust viene dal
 
 Stato delle verifiche all'atto del commit:
 
-- Rust: 50 unit test Stream, 75 integration test — verdi.
+- (Conteggi del primo commit; quelli attuali sono nel §8.) Rust: 50 unit test Stream, 75 integration test — verdi.
 - Python: 79 test Stream (e2e + unit) — verdi; TS Stream — verdi.
 - Codegen sync, parità matrix, clippy `--all-targets` (warning preesistenti non correlati), suite Rust complete, type check TS/Python, build SDK — verdi.
 - **Il gate globale `scripts/check.sh` NON è verde**: 5 failure TS Pub/Sub; nella run Python completa manuale 3 failure Pub/Sub e teardown rimasto appeso. Nessuna prova che siano preesistenti su baseline pulita, ma nessuna modifica al codice Pub/Sub in questo commit. Da chiarire prima di qualsiasi release — nessuna affermazione di release è fatta qui.
@@ -175,21 +178,60 @@ PATH="$PWD/sdk/py/.venv/bin:$PATH" bash scripts/check.sh
 
 Le suite SDK vanno eseguite **in sequenza** con la porta 7654 libera (la global-setup fallisce se è occupata).
 
-Artefatti locali opzionali in `target/`: i log `model-d-paired-final.jsonl`, `model-d-profile-{before,final}.jsonl`, `model-d-blocked-final.jsonl`, `model-d-gate.log` e gli script `model_d_tcp.py`, `model_d_blocked.py`, `model_d_profile.py`, `model_d_maintenance.py` dipendono da staging e nomi locali, **non sono versionati**, possono mancare e non costituiscono una riproduzione a comando singolo: un clone pulito richiede un harness TCP equivalente.
+Artefatti locali opzionali in `scratch/stream-lab/archive/model-d/`: i log `model-d-paired-final.jsonl`, `model-d-profile-{before,final}.jsonl`, `model-d-blocked-final.jsonl`, `model-d-gate.log` e gli script `model_d_tcp.py`, `model_d_blocked.py`, `model_d_profile.py`, `model_d_maintenance.py` dipendono da staging e nomi locali, **non sono versionati**, possono mancare e non costituiscono una riproduzione a comando singolo: un clone pulito richiede un harness TCP equivalente.
 
 Migrazione 2 → 3: atomica in una transazione al primo open; epoch V2 inizializzate ripartono da `last_seq` e perdono le lane vuote ridondanti; epoch incomplete ripartono da `start_after_seq` conservando le fence. La ricostruzione dell'indice costa tempo e disco proporzionali alla storia trattenuta; la validazione controlla gli oggetti e le colonne di schema richiesti — **non tutti i dati** — prima del commit, con rollback su schema non conforme. Backup a broker fermo, nessun downgrade possibile. **Nessun database utente è stato migrato.**
 
-## 7. Problemi aperti e prossimo esperimento
+## 7. Problemi aperti
 
-Direzione iniziale: riprodurre il drain a 64 chiavi/16 slot contro il misto, misurando separatamente righe di scansione, scritture ready, payload, lease, update e WAL **per delivery completata**. Poi, in ordine:
+Da affrontare solo se un caso d'uso reale li rende visibili:
 
 1. Prefisso bloccato interleaved (A, C, …, B) oltre 1M eventi con insiemi bloccati variabili; costo di `ack_floor` su join potenzialmente lineare.
 2. Storia più grande della RAM, retention con gruppi lenti.
-3. Molti gruppi/stream attivi; throughput vs rate di consegna — nessun target rigido a 400k.
+3. Recupero arretrati con `concurrency` 16: 10-13% sotto la V2 con 1-3 gruppi. La discovery avviene durante la lettura, la V2 preparava le lane prima.
+4. Ciclo di vita della lane (INSERT, lease, ricalcolo, DELETE su 8 indici secondari): è il costo principale rimasto con chiavi da un solo evento. Claim diretto in LEASED e meno indici sono opzioni a contratto invariato; le lease in memoria sono rinviate per complessità.
 
-Solo se misurato: migliorare prima il lavoro relazionale; valutare un reader pool WAL per discovery/lettura payload pura, con rivalidazione atomica sul writer (seek, lease, crediti, retention, candidati stantii) e attenzione ai rischi snapshot/checkpoint di SQLite. Rimandare cache/FTS/blob.
+Rinviato: valutare un reader pool WAL per discovery/lettura payload pura, con rivalidazione atomica sul writer (seek, lease, crediti, retention, candidati stantii) e attenzione ai rischi snapshot/checkpoint di SQLite. Rimandare cache/FTS/blob.
 
-Per riprendere in una nuova chat: «Leggi `AGENTS.md` e `STREAM_REFACTOR.md`. Parti dal modello D già implementato. Riproduci separatamente il drain a 64 chiavi e il carico misto; isola il costo della discovery rispetto alle altre fasi della selezione prima di scegliere la prossima ottimizzazione. Conserva le garanzie del §1 e confronta ogni proposta con il modello D, non solo con la V2.»
+Per riprendere in una nuova chat: «Leggi `AGENTS.md` e `STREAM_REFACTOR.md`. Parti dal §8. Conserva le garanzie del §1 e misura ogni proposta con i limiti di default degli SDK, contro la V2 e contro lo stato attuale.»
+
+## 8. Secondo intervento: limiti reali degli SDK
+
+**Perché.** Tutti i benchmark precedenti chiedevano 512 slot chiave per fetch. Gli SDK usano `concurrency=16`, `batchSize=100`, `keyBatchSize=32`. Con quei limiti e chiavi tipo `orderId` il modello D era più lento della V2: 1,3 eventi per lease contro 3,6-5, perché il batch si fermava a 1024-2048 eventi oltre la scansione.
+
+**Cosa cambia** (nessuna modifica a schema, wire o SDK):
+
+1. Il batch cresce su tutto il backlog della chiave.
+2. Pagine in profondità (`MIN_KEY_DEPTH = 8`): meno chiavi per pagina, ciascuna con il suo backlog. Alzare la `concurrency` non rallenta più il recupero arretrati.
+3. Fino a 16 fetch condividono un commit (`MAX_BATCH_FETCHES`). Le risposte partono comunque dopo il commit; il tetto limita payload in memoria e latenza della prima fetch.
+
+**Risultati.** Eventi sorgente al secondo, mediane di 3 trial TCP, MacBook Pro M4 Pro, build release, DB fresco per trial. Ordini: 6 eventi per chiave, 5.000 ordini aperti insieme, payload 512 byte, limiti di default degli SDK. "D" è il primo commit.
+
+| Carico | V2 | D | Attuale | vs V2 |
+| --- | ---: | ---: | ---: | ---: |
+| Ordini, 1 gruppo | 24.833 | 18.873 | 29.166 | +17% |
+| Ordini, 3 gruppi | 13.880 | 9.077 | 16.191 | +17% |
+| Ordini, 10 gruppi | 4.814 | 3.030 | 6.302 | +31% |
+| Ordini, 20 gruppi | 1.973 | 1.578 | 2.912 | +48% |
+| Ordini, 3 gruppi con 4 membri | 7.734 | 8.726 | 12.594 | +63% |
+| Utenti (distribuzione Zipf), 3 gruppi | 9.555 | 10.241 | 12.092 | +27% |
+| Senza chiave, 3 gruppi | 33.157 | 34.109 | 34.219 | +3% |
+| Arretrati, 16 slot, 1 gruppo | 88.942 | 28.426 | 80.381 | -10% |
+| Arretrati, 16 slot, 3 gruppi | 35.629 | 10.774 | 30.969 | -13% |
+| Arretrati, 64 slot, 1 gruppo | 40.677 | 42.601 | 75.909 | +87% |
+| Misto del §5 (512 slot) | 30.845 | 37.730 | 53.501 | +73% |
+| Drain del §5 (512 slot) | 131.277 | 123.192 | 122.558 | -7% |
+
+La riga a 1 gruppo viene da una serie separata, con gli stessi limiti.
+
+- **Ritmo fisso**: a 5.000 eventi/s con 3 gruppi il p99 di consegna è 8,0 ms contro 13,4 della V2; a 2.000 con 10 gruppi 6,5 contro 12,4. A 5.000 con 10 gruppi nessuna versione tiene il passo (4.259 contro 4.018).
+- **SDK TypeScript reale**, arretrati: con callback vuoto 47.653 contro 51.907 a 16 slot e 66.580 contro 37.774 a 64. Con callback da 5 ms domina l'applicazione: circa 2.750 e 11.000 eventi/s con tutte le versioni.
+- **Costo noto dei commit condivisi**: -9% rispetto a D nel solo caso 1 gruppo, 64 chiavi, 512 slot. Con ordini e 1 gruppo l'effetto non compare. Chiudere il drain al primo publish dopo una fetch non recupera quel caso e dimezza circa il guadagno a 10 gruppi: scartato.
+- **Fence temporanee**: se il consumatore si ferma subito dopo l'ultimo ACK possono restare righe `state=0` (62.468 a 65.536 chiavi e 2 gruppi). Le poll successive le eliminano senza riconsegne; al massimo una per chiave e gruppo.
+
+**Verifiche.** Rust: 57 unit test Stream e 78 integration test; TS 77 e Python 79 test Stream; codegen, parità matrix e clippy verdi. Test nuovi: `rust_stream_sparse_backlog_batches_per_key`, `rust_stream_sparse_backlog_restart`, `rust_stream_pages_favor_key_backlog`; unit su retry e disconnect oltre la scansione, chiavi singole, keyless, rimozione delle fence, commit condivisi ed errori isolati. Pub/Sub escluso dal perimetro.
+
+Harness locale: `scratch/stream-lab/real/` (`build.py`, `run.py`, `report.py`), non versionato.
 
 ## Mappa del codice
 

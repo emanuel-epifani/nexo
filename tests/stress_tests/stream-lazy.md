@@ -1,5 +1,8 @@
 # Stream: eager vs lazy delivery state
 
+The tables below predate depth-first pages and shared fetch commits, and use
+512 key slots per fetch. See the last section for official SDK limits.
+
 Local release builds, macOS arm64, V2 `8638f32` vs schema 3. Both use
 one SQLite writer, WAL, synchronous NORMAL, automatic checkpoints and the
 bounded channel. These are workload comparisons, not capacity estimates.
@@ -83,3 +86,21 @@ Run the manager workload with
 `cargo test --release --test stress_tests stream::bench_stream_ -- --test-threads=1 --nocapture`.
 The SDK stress files record separate client-side measurements. Neither the
 manager nor SDK suites reproduce the TCP matrix by themselves.
+
+## Official SDK limits
+
+Second pass, 2026-12-27: batches cover the whole key backlog, pages favour
+backlog depth over key count, and up to 16 fetches share one commit. Medians
+of three TCP trials, fresh database per trial, 512-byte payloads. Orders have
+six events per key and 5,000 open keys. Fetch limits match the SDK defaults
+(100 messages, 32 per key, 16 key slots) unless noted. "Lazy" is `2ce3afb`.
+
+| Workload | V2 events/s | Lazy events/s | Current events/s | vs V2 |
+| --- | ---: | ---: | ---: | ---: |
+| Orders, 3 groups | 13,880 | 9,077 | 16,191 | +16.6% |
+| Orders, 10 groups | 4,814 | 3,030 | 6,302 | +30.9% |
+| Orders, 20 groups | 1,973 | 1,578 | 2,912 | +47.6% |
+| Orders, 3 groups with 4 members | 7,734 | 8,726 | 12,594 | +62.8% |
+| Orders backlog, 16 slots | 88,942 | 28,426 | 80,381 | -9.6% |
+| Orders backlog, 64 slots | 40,677 | 42,601 | 75,909 | +86.6% |
+| Live, 1 group, 64 keys, 512 slots | 112,288 | 129,318 | 119,109 | +6.1% |

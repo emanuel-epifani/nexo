@@ -990,3 +990,301 @@ fn replay_park_covers_later_originals() {
     let page = fetch_page(&conn, "s", &c, 1, 1, 1, 1 << 20, &ctx);
     assert_eq!(seqs(&page.batches[0]), vec![4], "A4 deliverable after resolution");
 }
+
+fn sparse_backlog_items(others: u32) -> Vec<PubItem> {
+    let mut items = vec![keyed(b"a", b"a1")];
+    items.extend((0..others).map(|i| PubItem {
+        key: Bytes::copy_from_slice(&i.to_be_bytes()),
+        payload: Bytes::from_static(b"x"),
+    }));
+    items.push(keyed(b"a", b"a2"));
+    items.push(keyed(b"a", b"a3"));
+    items
+}
+
+fn drain_exactly(
+    conn: &Connection,
+    name: &str,
+    identity: &ConsumerIdentity,
+    expected: Vec<u64>,
+    ctx: &ExecCtx,
+) -> Vec<u64> {
+    let mut seen = Vec::new();
+    while seen.len() < expected.len() {
+        let page = fetch_page(conn, name, identity, 128, 32, 128, 1 << 20, ctx);
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seen.len());
+        let updates: Vec<BatchUpdate> = page
+            .batches
+            .iter()
+            .map(|batch| {
+                seen.extend(batch.messages.iter().map(|message| message.seq));
+                BatchUpdate {
+                    receipt: batch.receipt,
+                    completed: batch.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                }
+            })
+            .collect();
+        let (outcomes, _) = update_batches(conn, name, "g", identity, &updates, ctx).unwrap();
+        assert!(outcomes.iter().all(|outcome| outcome.is_none()));
+    }
+    let mut sorted = seen.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, expected, "every event exactly once");
+    seen
+}
+
+#[test]
+fn partial_retry_ahead_of_scan_resumes_once() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let config = test_config();
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    publish(&conn, "s", &sparse_backlog_items(2100), &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let page = fetch_page(&conn, "s", &c, 3, 3, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![1, 2102, 2103]);
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Retry,
+            &ctx
+        ),
+        None
+    );
+    let lane = lane_of(&conn, &c.epoch, b"a");
+    assert_eq!(lane.state, LaneState::Waiting as i64);
+    assert_eq!(lane.head_seq, Some(2102));
+    assert_eq!(lane.head_pos, Some(2));
+    let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
+    assert!(epoch.scanned_seq < 2102);
+
+    let seen = drain_exactly(&conn, "s", &c, (2..=2101).collect(), &ctx);
+    assert!(seen.iter().all(|seq| ![1, 2102, 2103].contains(seq)));
+
+    let late = ExecCtx {
+        now_ms: config.ack_wait_ms + 1,
+        ..ctx
+    };
+    expire_leases(&conn, late.now_ms).unwrap();
+    let page = fetch_page(&conn, "s", &c, 2, 2, 1, 1 << 20, &late);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![2102, 2103]);
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c,
+            page.batches[0].receipt,
+            2,
+            BatchDisposition::Checkpoint,
+            &late
+        ),
+        None
+    );
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
+    let stream = require_stream(&conn, "s").unwrap();
+    assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 2103);
+}
+
+#[test]
+fn disconnect_ahead_of_scan_releases_suffix_once() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(&conn, "s", &sparse_backlog_items(2100), &ctx).unwrap();
+    let c1 = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let page = fetch_page(&conn, "s", &c1, 3, 3, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![1, 2102, 2103]);
+    assert_eq!(
+        upd(
+            &conn,
+            "s",
+            &c1,
+            page.batches[0].receipt,
+            1,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        None
+    );
+    let (reply, _) = disconnect(&conn, "connA").unwrap();
+    assert!(matches!(reply, StreamReply::Unit));
+
+    let c2 = new_member(&mut conn, "s", "g", "connB", &ctx);
+    let seen = drain_exactly(&conn, "s", &c2, (2..=2103).collect(), &ctx);
+    let a2 = seen.iter().position(|seq| *seq == 2102).unwrap();
+    let a3 = seen.iter().position(|seq| *seq == 2103).unwrap();
+    assert!(a2 < a3, "A2 must be delivered before A3");
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn singleton_keys_still_fill_the_page() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(
+        &conn,
+        "s",
+        &(0..100u32)
+            .map(|i| PubItem {
+                key: Bytes::copy_from_slice(&i.to_be_bytes()),
+                payload: Bytes::from_static(b"x"),
+            })
+            .collect::<Vec<_>>(),
+        &ctx,
+    )
+    .unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let page = fetch_page(&conn, "s", &c, 32, 32, 32, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 32);
+    assert!(page.batches.iter().all(|batch| batch.messages.len() == 1));
+}
+
+#[test]
+fn keyless_work_is_not_starved_by_deep_keys() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    let mut items = Vec::new();
+    for round in 0..50u8 {
+        for key in 0..8u8 {
+            items.push(keyed(&[key], &[round]));
+        }
+        items.push(keyless(&[round]));
+    }
+    publish(&conn, "s", &items, &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let mut seen = Vec::new();
+    let mut keyless_in_first_two_pages = false;
+    for page_index in 0..100 {
+        let page = fetch_page(&conn, "s", &c, 32, 32, 16, 1 << 20, &ctx);
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seen.len());
+        if page_index < 2
+            && page
+                .batches
+                .iter()
+                .any(|batch| batch.messages.iter().any(|message| message.key.is_empty()))
+        {
+            keyless_in_first_two_pages = true;
+        }
+        let updates: Vec<BatchUpdate> = page
+            .batches
+            .iter()
+            .map(|batch| {
+                seen.extend(batch.messages.iter().map(|message| message.seq));
+                BatchUpdate {
+                    receipt: batch.receipt,
+                    completed: batch.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                }
+            })
+            .collect();
+        let (outcomes, _) = update_batches(&conn, "s", "g", &c, &updates, &ctx).unwrap();
+        assert!(outcomes.iter().all(|outcome| outcome.is_none()));
+        if seen.len() == 450 {
+            break;
+        }
+    }
+    let mut sorted = seen.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, (1..=450).collect::<Vec<u64>>(), "every event exactly once");
+    assert!(
+        keyless_in_first_two_pages,
+        "no keyless event appeared within the first two pages"
+    );
+}
+
+#[test]
+fn idle_polls_retire_confirmed_markers() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    let mut items = Vec::new();
+    for key in 0..3000u32 {
+        items.push(PubItem {
+            key: Bytes::copy_from_slice(&key.to_be_bytes()),
+            payload: Bytes::from_static(b"first"),
+        });
+    }
+    for key in 0..3000u32 {
+        items.push(PubItem {
+            key: Bytes::copy_from_slice(&key.to_be_bytes()),
+            payload: Bytes::from_static(b"second"),
+        });
+    }
+    publish(&conn, "s", &items, &ctx).unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+
+    let mut seen = Vec::new();
+    while seen.len() < 6000 {
+        let page = fetch_page(&conn, "s", &c, 512, 512, 512, 1 << 20, &ctx);
+        assert!(!page.batches.is_empty(), "fetch stalled at {}", seen.len());
+        let updates: Vec<BatchUpdate> = page
+            .batches
+            .iter()
+            .map(|batch| {
+                seen.extend(batch.messages.iter().map(|message| message.seq));
+                BatchUpdate {
+                    receipt: batch.receipt,
+                    completed: batch.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                }
+            })
+            .collect();
+        let (outcomes, _) = update_batches(&conn, "s", "g", &c, &updates, &ctx).unwrap();
+        assert!(outcomes.iter().all(|outcome| outcome.is_none()));
+    }
+    let mut sorted = seen.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, (1..=6000).collect::<Vec<u64>>(), "every event exactly once");
+
+    let lane_count = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+            .unwrap()
+    };
+    for _ in 0..20 {
+        if lane_count(&conn) == 0 {
+            break;
+        }
+        let page = fetch_page(&conn, "s", &c, 512, 512, 512, 1 << 20, &ctx);
+        assert!(page.batches.is_empty(), "confirmed event redelivered");
+    }
+    assert_eq!(lane_count(&conn), 0);
+    let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
+    let stream = require_stream(&conn, "s").unwrap();
+    assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 6000);
+}

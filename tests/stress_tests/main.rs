@@ -12,6 +12,9 @@
 //! stream concurrent x16 145,903, pubsub exact-match 10,497,200, wildcard 8,352,562.
 //! Stream V2 -> lazy (local release, one run, source events/s): concurrent publish x16
 //! 142,215 -> 162,385; batch 100, 20,000 keys, 4 groups 24,089 -> 187,898.
+//! Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, one run, source
+//! events/s): pipeline 64 keys, 4 groups 7,078 -> 7,974; keyless, 4 groups 10,773 -> 11,831;
+//! concurrent publish x16 172,157 -> 169,229.
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.

@@ -357,6 +357,9 @@ Each active row must have exactly one Rust integration test.
 - `rust_stream_per_key_ordering_stress` - Per-key ordering must hold under sustained load.
 - `rust_stream_per_key_ordering_consumer_receives_same_key_in_publication_order` - A consumer must receive same-key messages in strict publication order.
 - `rust_stream_blocked_prefix_restart` - Confirmed independent keys must not reappear after restart with a held prefix and a lagging group.
+- `rust_stream_sparse_backlog_batches_per_key` - A key's backlog must be delivered as one batch even when thousands of other events separate its entries.
+- `rust_stream_sparse_backlog_restart` - Events confirmed far ahead of discovery must not reappear after a restart, and the rest must be delivered exactly once.
+- `rust_stream_pages_favor_key_backlog` - When more keys are ready than a response can hold, each granted key must receive its waiting backlog and skipped keys must lead the next response.
 - `rust_stream_dls_peek_after_park` - Parked messages must be visible in a DLS peek.
 - `rust_stream_dls_move_to_stream_redelivers` - Moving a DLS entry back to the stream must redeliver it.
 - `rust_stream_dls_move_to_stream_preserves_order` - Moving several DLS entries back must preserve their order.
