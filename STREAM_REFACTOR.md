@@ -329,6 +329,60 @@ in-process a un evento/chiave è più lenta (~44k contro ~51,7k eventi/s):
 tenuto l'aggiornamento per lane. Il claim diretto in `LEASED` è stato
 implementato separatamente e misurato sopra.
 
+## 10. Stato dopo gli esperimenti su schema e indici
+
+Checkpoint corrente: `c90639d` (`perf(stream): drop rare-path lane indexes`),
+dopo `4b3145b` (`perf(stream): streamline keyed lane lifecycle and indexes`) e
+`6e5f059` (pagine in profondità + commit condivisi). Il ramo è pulito.
+
+Vincoli correnti dell'utente: **niente reader pool, niente sharding, niente
+cache applicativa**. Restano un solo database SQLite, un solo writer e un solo
+stream; l'obiettivo è ottimizzare tabelle, query e indici del singolo stream
+preservando lease, ACK, DLS, replay, retention, recovery e atomicità.
+
+Risultati già misurati (dettagli nelle sezioni precedenti):
+
+- schema compatto, fast ACK, claim diretto e discovery batch: da ~42,9k a
+  ~57,5k eventi/s in-process sul caso 1 evento/chiave, SQL/evento da 6,815 a
+  1,940; sul caso 6 eventi/chiave da ~168,6k a ~197,0k e SQL/evento da 1,469
+  a 0,657;
+- variante A (rimozione `lane_normal_frontier` e `lane_owners`): in-process
+  ~62,7k/s (1 evento/chiave) e ~208,8k/s (6 eventi/chiave); TCP con limiti SDK
+  +2,1–8,9% rispetto a `4b3145b`, costo operazioni rare accettabile;
+- variante B (`WITHOUT ROWID` su `key_lanes`): scartata, ~177,6k/s sul caso
+  backlog contro ~197k baseline;
+- variante C (DELETE lane in batch per ACK): scartata, SQL da 9.699 a 5.012
+  ma throughput ~61,9k/s contro ~62,7k/s.
+
+Esperimenti conclusi in copie temporanee sotto `target/`, senza modificare il
+ramo principale oltre a `c90639d`:
+
+- `target/exp-d` (normalizzazione `owner`/`connection_id` in `member_no`):
+  58+78 test verdi, ma ~60,9k/s (1 evento/chiave) e ~199,7k/s (6 eventi)
+  contro ~62,7k/~208,8k della variante A; nessun guadagno, scartata;
+- `target/exp-e` (split `key_states` + `key_leases`): 58+78 test verdi;
+  in-process ~66,6k/~203,6k (+8,7%/+3% vs A), ma TCP con limiti SDK misto
+  (-2,3% catch-up, -0,8% orders g3, +3,7% g10, +1,5% w4, +0,5% users,
+  -0,4% g20); complessità molto maggiore e costo doppio su fence/backlog,
+  non abbastanza per adottarla;
+- `target/exp-f-*` (`WITHOUT ROWID` su `keyless_deliveries`, `events`,
+  `stream_keys`): tutti i test verdi; keyless non tocca il percorso keyed,
+  events ~-3–4% (indici più grandi), stream_keys solo +1–2% nel rumore;
+  scartate;
+- `target/exp-g` (ID interni interi `stream_no`/`epoch_no`): 58+78 test verdi,
+  ma ~56,5k/s e ~187,1k/s, peggio della variante A; scartata;
+- variante C (batch DELETE lane): SQL da 9.699 a 5.012, ma ~61,9k/s contro
+  ~62,7k/s; scartata.
+
+Decisione: tenere `c90639d` (variante A) e non applicare B/C/D/E/F/G. Il
+margine ulteriore con soli indici/schema è modesto; il limite per 10–20
+gruppi resta il writer unico e la moltiplicazione delle consegne per gruppo.
+
+Per riprendere in una chat pulita: leggere `AGENTS.md` e questo documento
+(§1 contratto, §8 secondo intervento, §9 schema/claim, §10 stato e vincoli).
+Le copie `target/exp-*` sono temporanee e non versionate; i benchmark TCP con
+limiti SDK usano `scratch/stream-lab/real/run.py` e `bin/client`, non versionati.
+
 ## Mappa del codice
 
 | area | file |
