@@ -316,6 +316,13 @@ confronti relativi, non capacità assolute.
 Test aggiunti per il claim diretto e il fail-closed: 58 unit test Stream e 78
 integration test Rust; TS 77 e Python 79 test Stream verdi.
 
+**Rimozione indici rari (applicata).** `lane_normal_frontier` (solo `ack_floor`
+al join) e `lane_owners` (solo leave/disconnect) sono stati rimossi. Sui tre
+trial TCP con limiti SDK il guadagno è +2–9% (orders 10 gruppi +6,0%, 20
+gruppi +8,9%, catch-up +2–3%); in-process +6–9%. Il costo misurato delle
+operazioni rare resta basso: `ack_floor` 0,29 ms a 5.000 lane e 4,23 ms a
+65.536; rilascio membro con tutte le lease 1,04 ms e 13,01 ms.
+
 Esperimento negativo: aggiornare tutte le lease keyed con un solo
 `UPDATE ... FROM`/`RETURNING` riduce gli statement a 1,94/evento, ma la run
 in-process a un evento/chiave è più lenta (~44k contro ~51,7k eventi/s):

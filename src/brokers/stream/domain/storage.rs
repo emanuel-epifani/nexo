@@ -143,10 +143,7 @@ CREATE TABLE key_lanes (
 );
 CREATE INDEX ready_lanes ON key_lanes(epoch_id, ready_ticket, key_id) WHERE state = 1;
 CREATE INDEX lane_deadlines ON key_lanes(deadline_ms, epoch_id, key_id) WHERE state IN (2, 4);
-CREATE INDEX lane_owners ON key_lanes(connection_id, owner, epoch_id) WHERE state = 2;
 CREATE UNIQUE INDEX lane_receipts ON key_lanes(epoch_id, receipt) WHERE state = 2;
-CREATE INDEX lane_normal_frontier ON key_lanes(epoch_id, normal_seq)
-    WHERE normal_seq IS NOT NULL AND state <> 3;
 -- Per-key sweep used by retention (any state) and lane lookups by key.
 CREATE INDEX lanes_by_key ON key_lanes(stream_id, key_id, epoch_id);
 
@@ -353,9 +350,7 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
         "dls_ranges",
         "ready_lanes",
         "lane_deadlines",
-        "lane_owners",
         "lane_receipts",
-        "lane_normal_frontier",
         "lanes_by_key",
         "keyless_ready",
         "keyless_deadlines",
