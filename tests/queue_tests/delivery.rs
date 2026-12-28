@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_basic_push_pop_ack
 #[tokio::test]
-async fn test_basic_push_pop_ack() {
+async fn queue_basic_push_pop_ack() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_basic_{}", Uuid::new_v4());
 
@@ -35,9 +34,8 @@ async fn test_basic_push_pop_ack() {
     );
 }
 
-// @scenario rust_queue_consume_batch_rejects_zero
 #[tokio::test]
-async fn test_consume_batch_rejects_zero() {
+async fn queue_consume_batch_rejects_zero() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_batch_zero_{}", Uuid::new_v4());
     manager

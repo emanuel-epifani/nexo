@@ -6,8 +6,7 @@ from nexo import NexoClient
 
 from tests.utils.wait_for import wait_for
 
-# @scenario pubsub_exact_match
-async def test_exact_match_and_ignore_noise(nexo: NexoClient):
+async def test_pubsub_exact_match(nexo: NexoClient):
     target = f"chat/room1-{uuid.uuid4()}"
     noise = f"chat/room2-{uuid.uuid4()}"
     received: list = []
@@ -20,8 +19,7 @@ async def test_exact_match_and_ignore_noise(nexo: NexoClient):
     assert received[0]["msg"] == "target"
     await sub.stop()
 
-# @scenario pubsub_wildcard_plus
-async def test_single_level_wildcard(nexo: NexoClient):
+async def test_pubsub_wildcard_plus(nexo: NexoClient):
     base_id = uuid.uuid4()
     pattern = f"home-{base_id}/+/temp"
     received: list = []
@@ -39,8 +37,7 @@ async def test_single_level_wildcard(nexo: NexoClient):
     assert ids == ["match-1", "match-2"]
     await sub.stop()
 
-# @scenario pubsub_wildcard_hash
-async def test_multi_level_wildcard(nexo: NexoClient):
+async def test_pubsub_wildcard_hash(nexo: NexoClient):
     base_id = uuid.uuid4()
     pattern = f"sensors-{base_id}/#"
     received: list = []
@@ -56,8 +53,7 @@ async def test_multi_level_wildcard(nexo: NexoClient):
     assert ids == ["deep", "root"]
     await sub.stop()
 
-# @scenario pubsub_combined_wildcards
-async def test_combined_wildcards_plus_and_hash(nexo: NexoClient):
+async def test_pubsub_combined_wildcards(nexo: NexoClient):
     base_id = uuid.uuid4()
     pattern = f"combo-{base_id}/+/b/#"
 
@@ -74,8 +70,7 @@ async def test_combined_wildcards_plus_and_hash(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario pubsub_broadcast_3plus
-async def test_broadcast_to_3_plus_subscribers(nexo: NexoClient):
+async def test_pubsub_broadcast_3plus(nexo: NexoClient):
     topic = f"broadcast-{uuid.uuid4()}"
 
     client1 = await NexoClient.connect()

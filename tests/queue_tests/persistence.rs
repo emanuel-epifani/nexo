@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_crash_recovery_messages
 #[tokio::test]
-async fn test_crash_recovery_messages() {
+async fn queue_crash_recovery_messages() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -52,9 +51,8 @@ async fn test_crash_recovery_messages() {
     }
 }
 
-// @scenario rust_queue_fifo_order_survives_restart
 #[tokio::test]
-async fn test_fifo_order_survives_restart() {
+async fn queue_fifo_order_survives_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -114,9 +112,8 @@ async fn test_fifo_order_survives_restart() {
     }
 }
 
-// @scenario rust_queue_acked_persistence
 #[tokio::test]
-async fn test_acked_persistence() {
+async fn queue_acked_persistence() {
     let q = format!("persist_acked_{}", Uuid::new_v4());
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
@@ -167,9 +164,8 @@ async fn test_acked_persistence() {
     }
 }
 
-// @scenario rust_queue_inflight_recovery_timeout
 #[tokio::test]
-async fn test_inflight_recovery_timeout() {
+async fn queue_inflight_recovery_timeout() {
     let q = format!("persist_inflight_{}", Uuid::new_v4());
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
@@ -228,9 +224,8 @@ async fn test_inflight_recovery_timeout() {
     }
 }
 
-// @scenario rust_queue_warm_start_auto_restore
 #[tokio::test]
-async fn test_warm_start_auto_restore() {
+async fn queue_warm_start_auto_restore() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -332,9 +327,8 @@ async fn test_warm_start_auto_restore() {
     }
 }
 
-// @scenario rust_queue_corrupted_db_prevents_queue_registration
 #[tokio::test]
-async fn test_corrupted_db_prevents_queue_registration() {
+async fn queue_corrupted_db_prevents_queue_registration() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -375,9 +369,8 @@ async fn test_corrupted_db_prevents_queue_registration() {
     );
 }
 
-// @scenario rust_queue_ready_seq_persists_for_new_pushes
 #[tokio::test]
-async fn test_ready_seq_persists_for_new_pushes() {
+async fn queue_ready_seq_persists_for_new_pushes() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -438,9 +431,8 @@ async fn test_ready_seq_persists_for_new_pushes() {
     }
 }
 
-// @scenario rust_queue_ready_seq_order_with_timeout_requeue_after_restart
 #[tokio::test]
-async fn test_ready_seq_order_with_timeout_requeue_after_restart() {
+async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -524,9 +516,8 @@ async fn test_ready_seq_order_with_timeout_requeue_after_restart() {
     }
 }
 
-// @scenario rust_queue_shutdown_flushes_pending_messages
 #[tokio::test]
-async fn test_shutdown_flushes_pending_messages() {
+async fn queue_shutdown_flushes_pending_messages() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();

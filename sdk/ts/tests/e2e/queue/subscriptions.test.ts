@@ -5,8 +5,7 @@ import { randomUUID } from 'crypto';
 
 import { ResourceNotFoundError } from '../../../src/errors';
 
-// @scenario queue_reject_batch_size_zero
-it('should reject batchSize=0 in subscribe', async () => {
+it('queue_reject_batch_size_zero', async () => {
     const qName = `queue-batch-zero-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -14,8 +13,7 @@ it('should reject batchSize=0 in subscribe', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_reject_concurrency_zero
-it('should reject concurrency=0 in subscribe', async () => {
+it('queue_reject_concurrency_zero', async () => {
     const qName = `queue-conc-zero-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -23,8 +21,7 @@ it('should reject concurrency=0 in subscribe', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_stop_on_delete
-it('should stop consumer when queue is deleted during subscribe', async () => {
+it('queue_stop_on_delete', async () => {
     const qName = `queue-deleted-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -48,8 +45,7 @@ it('should stop consumer when queue is deleted during subscribe', async () => {
     await sub.stop();
 });
 
-// @scenario queue_subscribe_missing
-it('should fail fast when subscribing to a missing queue', async () => {
+it('queue_subscribe_missing', async () => {
     const qName = `queue-nonexist-${randomUUID()}`;
     const q = await createQueue(qName);
     await nexo.queue.delete(qName);
@@ -59,8 +55,7 @@ it('should fail fast when subscribing to a missing queue', async () => {
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
 });
 
-// @scenario queue_concurrency_serial
-it('should serialize callbacks with concurrency=1', async () => {
+it('queue_concurrency_serial', async () => {
     const qName = `queue-conc1-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -88,8 +83,7 @@ it('should serialize callbacks with concurrency=1', async () => {
     expect(new Set(received).size).toBe(COUNT);
 });
 
-// @scenario queue_concurrency_parallel
-it('should process messages in parallel with concurrency > 1', async () => {
+it('queue_concurrency_parallel', async () => {
     const qName = `queue-conc-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -122,8 +116,7 @@ it('should process messages in parallel with concurrency > 1', async () => {
     expect(elapsed).toBeLessThan(COUNT * CALLBACK_DELAY * 0.6);
 });
 
-// @scenario queue_multiple_subscribers
-it('should allow multiple parallel subscribers on the same queue (in-process scaling)', async () => {
+it('queue_multiple_subscribers', async () => {
     const qName = `queue-multi-sub-${randomUUID()}`;
     const q = await createQueue(qName);
 

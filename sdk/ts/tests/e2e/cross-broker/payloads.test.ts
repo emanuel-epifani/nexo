@@ -5,8 +5,7 @@ import { randomUUID } from 'crypto';
 
 const binaryPayload = Buffer.from([0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0xFF]);
 
-// @scenario cross_store_binary
-it('STORE: Should store and retrieve raw Buffer', async () => {
+it('cross_store_binary', async () => {
     const key = `bin-store-${randomUUID()}`;
     await nexo.store.map.set(key, binaryPayload);
 
@@ -16,8 +15,7 @@ it('STORE: Should store and retrieve raw Buffer', async () => {
     expect(retrieved.equals(binaryPayload)).toBe(true);
 });
 
-// @scenario cross_queue_binary
-it('QUEUE: Should push and pop raw Buffer', async () => {
+it('cross_queue_binary', async () => {
     const qName = `bin-queue-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -32,8 +30,7 @@ it('QUEUE: Should push and pop raw Buffer', async () => {
     await sub.stop();
 });
 
-// @scenario cross_pubsub_binary
-it('PUBSUB: Should publish and subscribe raw Buffer', async () => {
+it('cross_pubsub_binary', async () => {
     const topic = `bin-pubsub-${randomUUID()}`;
     const received: any[] = [];
 
@@ -47,8 +44,7 @@ it('PUBSUB: Should publish and subscribe raw Buffer', async () => {
     await pubsubSub.stop();
 });
 
-// @scenario cross_stream_binary
-it('STREAM: Should stream raw Buffer', async () => {
+it('cross_stream_binary', async () => {
     const name = `bin-stream-${randomUUID()}`;
     const stream = await createStream(name);
 
@@ -63,8 +59,7 @@ it('STREAM: Should stream raw Buffer', async () => {
     await sub.stop();
 });
 
-// @scenario cross_json_special_chars
-it('should handle JSON serialization with special chars and nested objects', async () => {
+it('cross_json_special_chars', async () => {
     const complexData = {
         string: "Nexo Engine 🚀",
         number: 42.5,
@@ -84,8 +79,7 @@ it('should handle JSON serialization with special chars and nested objects', asy
     expect(result).toEqual(complexData);
 });
 
-// @scenario cross_empty_string_vs_null
-it('should distinguish between empty string and null', async () => {
+it('cross_empty_string_vs_null', async () => {
     const keyEmpty = `proto:empty:${randomUUID()}`;
     const keyNull = `proto:null:${randomUUID()}`;
 

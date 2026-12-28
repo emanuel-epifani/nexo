@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_store_no_ttl_is_persistent
 #[tokio::test]
-async fn test_no_ttl_is_persistent() {
+async fn store_no_ttl_is_persistent() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("key_persist_{}", Uuid::new_v4());
 
@@ -19,9 +18,8 @@ async fn test_no_ttl_is_persistent() {
     );
 }
 
-// @scenario rust_store_ttl_expiration
 #[tokio::test]
-async fn test_ttl_expiration() {
+async fn store_ttl_expiration() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("key_ttl_{}", Uuid::new_v4());
 
@@ -41,9 +39,8 @@ async fn test_ttl_expiration() {
     assert!(after_ttl.is_none(), "Key should have expired");
 }
 
-// @scenario rust_store_ttl_zero_is_error
 #[tokio::test]
-async fn test_ttl_zero_is_error() {
+async fn store_ttl_zero_is_error() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("key_zero_{}", Uuid::new_v4());
 
@@ -55,9 +52,8 @@ async fn test_ttl_zero_is_error() {
     );
 }
 
-// @scenario rust_store_invalid_ttl_preserves_value
 #[tokio::test]
-async fn invalid_ttl_preserves_value() {
+async fn store_invalid_ttl_preserves_value() {
     let (manager, _tmp) = setup_store_manager().await;
     manager
         .map

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_shutdown_flushes_messages_and_group_state
 #[tokio::test]
-async fn test_shutdown_flushes_messages_and_group_state() {
+async fn stream_shutdown_flushes_messages_and_group_state() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
 
@@ -49,9 +48,8 @@ async fn test_shutdown_flushes_messages_and_group_state() {
 
 /// An ACK committed before LEAVE must not be redelivered to the
 /// next member of the group.
-// @scenario rust_stream_ack_before_leave_does_not_redeliver_acked
 #[tokio::test]
-async fn test_ack_before_leave_does_not_redeliver_acked() {
+async fn stream_ack_before_leave_does_not_redeliver_acked() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;

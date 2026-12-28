@@ -8,8 +8,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
-# @scenario stream_independent_groups
-async def test_independent_consumer_groups(nexo: NexoClient):
+async def test_stream_independent_groups(nexo: NexoClient):
     name = f"stream-groups-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -33,8 +32,7 @@ async def test_independent_consumer_groups(nexo: NexoClient):
         client_a.disconnect()
         client_b.disconnect()
 
-# @scenario stream_same_group_distribution
-async def test_same_group_no_duplicates(nexo: NexoClient):
+async def test_stream_same_group_distribution(nexo: NexoClient):
     name = f"parallel-consumers-{uuid.uuid4()}"
     group = "parallel_group"
     stream = await create_stream(nexo, name)
@@ -73,8 +71,7 @@ async def test_same_group_no_duplicates(nexo: NexoClient):
         client_a.disconnect()
         client_b.disconnect()
 
-# @scenario stream_history_sync
-async def test_history_sync_new_group_from_beginning(nexo: NexoClient):
+async def test_stream_history_sync(nexo: NexoClient):
     name = f"stream-history-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -90,8 +87,7 @@ async def test_history_sync_new_group_from_beginning(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario stream_resubscribe_after_stop
-async def test_resubscribe_same_group_after_stop(nexo: NexoClient):
+async def test_stream_resubscribe_after_stop(nexo: NexoClient):
     name = f"stream-resub-{uuid.uuid4()}"
     group = "g-resub"
     stream = await create_stream(nexo, name)
@@ -113,8 +109,7 @@ async def test_resubscribe_same_group_after_stop(nexo: NexoClient):
 
     await nexo.stream.delete(name)
 
-# @scenario stream_multi_groups_simultaneous
-async def test_multiple_groups_simultaneous_delivery(nexo: NexoClient):
+async def test_stream_multi_groups_simultaneous(nexo: NexoClient):
     name = f"stream-multi-groups-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 

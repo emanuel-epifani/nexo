@@ -4,8 +4,7 @@ import uuid
 
 from nexo import NexoClient
 
-# @scenario store_clear_all
-async def test_clear_all_removes_everything(nexo: NexoClient):
+async def test_store_clear_all(nexo: NexoClient):
     prefix = f"clearall:{uuid.uuid4()}:"
     await nexo.store.map.set(f"{prefix}a", "1")
     await nexo.store.map.set(f"{prefix}b", "2")
@@ -18,8 +17,7 @@ async def test_clear_all_removes_everything(nexo: NexoClient):
     assert await nexo.store.map.get(f"{prefix}b") is None
     assert await nexo.store.map.get(f"{prefix}c") is None
 
-# @scenario store_clear_prefix
-async def test_clear_with_prefix_removes_only_matching(nexo: NexoClient):
+async def test_store_clear_prefix(nexo: NexoClient):
     prefix = f"clearprefix:{uuid.uuid4()}:"
     other_key = f"other:{uuid.uuid4()}"
     await nexo.store.map.set(f"{prefix}a", "1")
@@ -34,7 +32,6 @@ async def test_clear_with_prefix_removes_only_matching(nexo: NexoClient):
     assert await nexo.store.map.get(other_key) == "keep"
     await nexo.store.map.delete(other_key)
 
-# @scenario store_clear_prefix_no_match
-async def test_clear_with_prefix_no_match_returns_zero(nexo: NexoClient):
+async def test_store_clear_prefix_no_match(nexo: NexoClient):
     count = await nexo.store.map.clear_with_prefix(f"nomatch:{uuid.uuid4()}")
     assert count == 0

@@ -12,8 +12,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-# @scenario queue_reject_batch_size_zero
-async def test_reject_batch_size_zero(nexo: NexoClient):
+async def test_queue_reject_batch_size_zero(nexo: NexoClient):
     q_name = f"queue-batch-zero-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -24,8 +23,7 @@ async def test_reject_batch_size_zero(nexo: NexoClient):
         await q.subscribe(_noop, batch_size=0)
     await nexo.queue.delete(q_name)
 
-# @scenario queue_reject_concurrency_zero
-async def test_reject_concurrency_zero(nexo: NexoClient):
+async def test_queue_reject_concurrency_zero(nexo: NexoClient):
     q_name = f"queue-conc-zero-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -36,8 +34,7 @@ async def test_reject_concurrency_zero(nexo: NexoClient):
         await q.subscribe(_noop2, concurrency=0)
     await nexo.queue.delete(q_name)
 
-# @scenario queue_stop_on_delete
-async def test_stop_consumer_when_queue_deleted(nexo: NexoClient):
+async def test_queue_stop_on_delete(nexo: NexoClient):
     q_name = f"queue-deleted-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -56,8 +53,7 @@ async def test_stop_consumer_when_queue_deleted(nexo: NexoClient):
     await asyncio.sleep(2.0)
     await sub.stop()
 
-# @scenario queue_subscribe_missing
-async def test_subscribe_nonexistent_queue_fails_fast(nexo: NexoClient):
+async def test_queue_subscribe_missing(nexo: NexoClient):
     q_name = f"queue-nonexist-{uuid.uuid4()}"
     await nexo.queue.create(q_name)
     q = await nexo.queue.get(q_name)
@@ -71,8 +67,7 @@ async def test_subscribe_nonexistent_queue_fails_fast(nexo: NexoClient):
             concurrency=1,
         )
 
-# @scenario queue_concurrency_serial
-async def test_serialize_callbacks_concurrency_1(nexo: NexoClient):
+async def test_queue_concurrency_serial(nexo: NexoClient):
     q_name = f"queue-conc1-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -105,8 +100,7 @@ async def test_serialize_callbacks_concurrency_1(nexo: NexoClient):
     assert max_in_flight == 1
     assert len(set(received)) == COUNT
 
-# @scenario queue_concurrency_parallel
-async def test_parallel_concurrency_gt_1(nexo: NexoClient):
+async def test_queue_concurrency_parallel(nexo: NexoClient):
     q_name = f"queue-conc-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -143,8 +137,7 @@ async def test_parallel_concurrency_gt_1(nexo: NexoClient):
     assert max_in_flight > 1
     assert elapsed < COUNT * CALLBACK_DELAY * 0.6
 
-# @scenario queue_multiple_subscribers
-async def test_multiple_parallel_subscribers(nexo: NexoClient):
+async def test_queue_multiple_subscribers(nexo: NexoClient):
     q_name = f"queue-multi-sub-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_retained_messages
 #[tokio::test]
-async fn test_retained_messages() {
+async fn pubsub_retained_messages() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "config/settings";
 
@@ -24,9 +23,8 @@ async fn test_retained_messages() {
     assert_eq!(msg.payload, Bytes::from("dark_mode"));
 }
 
-// @scenario rust_pubsub_retained_with_custom_ttl
 #[tokio::test]
-async fn test_retained_with_custom_ttl() {
+async fn pubsub_retained_with_custom_ttl() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "sensors/temp";
 
@@ -61,9 +59,8 @@ async fn test_retained_with_custom_ttl() {
     );
 }
 
-// @scenario rust_pubsub_clear_retained_with_empty_payload
 #[tokio::test]
-async fn test_clear_retained_with_empty_payload() {
+async fn pubsub_clear_retained_with_empty_payload() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "config/theme";
 
@@ -99,9 +96,8 @@ async fn test_clear_retained_with_empty_payload() {
     );
 }
 
-// @scenario rust_pubsub_retained_with_wildcard_subscribe
 #[tokio::test]
-async fn test_retained_with_wildcard_subscribe() {
+async fn pubsub_retained_with_wildcard_subscribe() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     // Publish retained on specific topics
@@ -139,9 +135,8 @@ async fn test_retained_with_wildcard_subscribe() {
     assert_eq!(received[2].payload, Bytes::from("20"));
 }
 
-// @scenario rust_pubsub_retained_overwrite_same_topic
 #[tokio::test]
-async fn test_retained_overwrite_same_topic() {
+async fn pubsub_retained_overwrite_same_topic() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "config/setting";
 
@@ -174,9 +169,8 @@ async fn test_retained_overwrite_same_topic() {
     assert!(result.is_err(), "Should not receive old retained messages");
 }
 
-// @scenario rust_pubsub_concurrent_subscribe_and_publish_retained
 #[tokio::test]
-async fn concurrent_subscribe_and_publish_retained() {
+async fn pubsub_concurrent_subscribe_and_publish_retained() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let manager = Arc::new(manager);
 
@@ -222,9 +216,8 @@ async fn concurrent_subscribe_and_publish_retained() {
     }
 }
 
-// @scenario rust_pubsub_clear_retained_does_not_deliver_to_current_subscribers
 #[tokio::test]
-async fn test_clear_retained_does_not_deliver_to_current_subscribers() {
+async fn pubsub_clear_retained_does_not_deliver_to_current_subscribers() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "clear/spurious";
 
@@ -262,9 +255,8 @@ async fn test_clear_retained_does_not_deliver_to_current_subscribers() {
     assert!(later.is_err(), "Cleared retained must not be redelivered");
 }
 
-// @scenario rust_pubsub_duplicate_sub_must_not_replay_retained_twice
 #[tokio::test]
-async fn duplicate_sub_must_not_replay_retained_twice() {
+async fn pubsub_duplicate_sub_must_not_replay_retained_twice() {
     let temp = tempfile::tempdir().unwrap();
     let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
     manager
@@ -282,9 +274,8 @@ async fn duplicate_sub_must_not_replay_retained_twice() {
         .is_err());
 }
 
-// @scenario rust_pubsub_retained_replay_must_not_disconnect_a_runnable_consumer_on_burst_size
 #[tokio::test]
-async fn retained_replay_must_not_disconnect_a_runnable_consumer_on_burst_size() {
+async fn pubsub_retained_replay_must_not_disconnect_a_runnable_consumer_on_burst_size() {
     let temp = tempfile::tempdir().unwrap();
     let mut config = manager_config(&temp);
     config.push_channel_capacity = 2;

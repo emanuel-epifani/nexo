@@ -6,8 +6,7 @@ import { randomUUID } from 'crypto';
 
 import { getStream, publishBatch, publish, subscribe, seek, clientA, clientB } from './helpers';
 
-// @scenario stream_ordering_concurrency_1
-it('should preserve ordering with concurrency=1', async () => {
+it('stream_ordering_concurrency_1', async () => {
     const name = `stream-order-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -27,8 +26,7 @@ it('should preserve ordering with concurrency=1', async () => {
     await sub.stop();
 });
 
-// @scenario stream_parallel_concurrency
-it('should process messages in parallel with concurrency > 1', async () => {
+it('stream_parallel_concurrency', async () => {
     const name = `stream-concurrent-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -67,8 +65,7 @@ it('should process messages in parallel with concurrency > 1', async () => {
     await sub.stop();
 });
 
-// @scenario stream_incremental_ack
-it('should ACK a fast callback without waiting for a slow callback in the same batch', async () => {
+it('stream_incremental_ack', async () => {
     const name = `stream-incremental-ack-${randomUUID()}`;
     const group = 'incremental-ack-group';
     await nexo.stream.create(name);
@@ -116,8 +113,7 @@ it('should ACK a fast callback without waiting for a slow callback in the same b
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_blocked_prefix_refill
-it('refills behind a blocked prefix on another member', async () => {
+it('stream_blocked_prefix_refill', async () => {
     const name = `blocked-${randomUUID()}`;
     await nexo.stream.create(name);
     const ids: number[] = [];
@@ -149,8 +145,7 @@ it('refills behind a blocked prefix on another member', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_per_key_ordering
-it('should enforce per-key ordering: same key delivered one at a time, different keys in parallel', async () => {
+it('stream_per_key_ordering', async () => {
     const name = `stream-perkey-order-${randomUUID()}`;
     const group = 'perkey-order-group';
     await nexo.stream.create(name);
@@ -203,8 +198,7 @@ it('should enforce per-key ordering: same key delivered one at a time, different
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_same_key_sequential
-it('should process same-key messages strictly sequentially', async () => {
+it('stream_same_key_sequential', async () => {
     const name = `stream-keyed-seq-${randomUUID()}`;
     const group = 'keyed-seq-group';
     await nexo.stream.create(name);
@@ -226,8 +220,7 @@ it('should process same-key messages strictly sequentially', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_mid_batch_failure_prefix
-it('should not replay the confirmed prefix after a mid-batch callback failure', async () => {
+it('stream_mid_batch_failure_prefix', async () => {
     const name = `stream-keyed-retry-${randomUUID()}`;
     const group = 'keyed-retry-group';
     await nexo.stream.create(name);
@@ -252,8 +245,7 @@ it('should not replay the confirmed prefix after a mid-batch callback failure', 
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_same_key_exclusivity
-it('should not lease the same key to two consumers at once', async () => {
+it('stream_same_key_exclusivity', async () => {
     const name = `stream-keyed-exclusive-${randomUUID()}`;
     const group = 'keyed-exclusive-group';
     await nexo.stream.create(name);
@@ -287,8 +279,7 @@ it('should not lease the same key to two consumers at once', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_continuous_refill
-it('should continuously refill independent keys while a batch is held', async () => {
+it('stream_continuous_refill', async () => {
     const name = `stream-refill-${randomUUID()}`;
     const group = 'refill-group';
     await nexo.stream.create(name);
@@ -335,8 +326,7 @@ it('should continuously refill independent keys while a batch is held', async ()
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_callback_timeout
-it('should abort a timed-out callback and keep serving other keys', async () => {
+it('stream_callback_timeout', async () => {
     const name = `stream-cb-timeout-${randomUUID()}`;
     const group = 'cb-timeout-group';
     await nexo.stream.create(name);
@@ -387,8 +377,7 @@ it('should abort a timed-out callback and keep serving other keys', async () => 
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_key_gate_survives_seek
-it('should keep a local key gate across seek while an old callback ignores cancellation', async () => {
+it('stream_key_gate_survives_seek', async () => {
     const name = `stream-seek-key-gate-${randomUUID()}`;
     const group = 'seek-key-gate-group';
     await nexo.stream.create(name);

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_basic_flow
 #[tokio::test]
-async fn test_stream_basic_flow() {
+async fn stream_basic_flow() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -28,9 +27,8 @@ async fn test_stream_basic_flow() {
     assert_eq!(msgs[0].seq, 1);
 }
 
-// @scenario rust_stream_timeout_redelivery_and_max_deliveries_park
 #[tokio::test]
-async fn test_timeout_redelivery_and_max_deliveries_park() {
+async fn stream_timeout_redelivery_and_max_deliveries_park() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -84,9 +82,8 @@ async fn test_timeout_redelivery_and_max_deliveries_park() {
     assert_eq!(dls[0].seq, 1, "msg-1 should be in DLS");
 }
 
-// @scenario rust_stream_ack_floor_advancement
 #[tokio::test]
-async fn test_ack_floor_advancement() {
+async fn stream_ack_floor_advancement() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -120,9 +117,8 @@ async fn test_ack_floor_advancement() {
     assert_eq!(probe.ack_floor, 3);
 }
 
-// @scenario rust_stream_max_ack_pending_backpressure
 #[tokio::test]
-async fn test_max_ack_pending_backpressure() {
+async fn stream_max_ack_pending_backpressure() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 3;
@@ -161,9 +157,8 @@ async fn test_max_ack_pending_backpressure() {
     assert_eq!(batch3[0].seq, 4);
 }
 
-// @scenario rust_stream_read_beyond_high_watermark
 #[tokio::test]
-async fn test_read_beyond_high_watermark() {
+async fn stream_read_beyond_high_watermark() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = Config::global().stream.clone();
     config.persistence_path = temp_dir.path().to_str().unwrap().to_string();
@@ -204,9 +199,8 @@ async fn test_read_beyond_high_watermark() {
     }
 }
 
-// @scenario rust_stream_batched_delivery_integrity_across_concurrent_groups
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn test_batched_delivery_integrity_across_concurrent_groups() {
+async fn stream_batched_delivery_integrity_across_concurrent_groups() {
     const COUNT: usize = 256;
     const KEYS: usize = 16;
     const PRODUCERS: usize = 4;
@@ -387,9 +381,8 @@ async fn test_batched_delivery_integrity_across_concurrent_groups() {
     manager.shutdown().await;
 }
 
-// @scenario rust_stream_concurrent_reads_different_streams
 #[tokio::test]
-async fn concurrent_reads_different_streams() {
+async fn stream_concurrent_reads_different_streams() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -436,9 +429,8 @@ async fn concurrent_reads_different_streams() {
     }
 }
 
-// @scenario rust_stream_high_pending_fetch_and_mass_ack
 #[tokio::test]
-async fn test_high_pending_fetch_and_mass_ack() {
+async fn stream_high_pending_fetch_and_mass_ack() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 5000;
@@ -468,9 +460,8 @@ async fn test_high_pending_fetch_and_mass_ack() {
     assert!(msgs2.is_empty());
 }
 
-// @scenario rust_stream_high_pending_out_of_order_ack
 #[tokio::test]
-async fn test_high_pending_out_of_order_ack() {
+async fn stream_high_pending_out_of_order_ack() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 1000;
@@ -499,9 +490,8 @@ async fn test_high_pending_out_of_order_ack() {
     assert!(msgs2.is_empty());
 }
 
-// @scenario rust_stream_mass_redelivery_after_timeout
 #[tokio::test]
-async fn test_mass_redelivery_after_timeout() {
+async fn stream_mass_redelivery_after_timeout() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 500;
@@ -532,9 +522,8 @@ async fn test_mass_redelivery_after_timeout() {
     assert_eq!(seqs[199], 200);
 }
 
-// @scenario rust_stream_fetch_partial_batch_does_not_block_next_deliver
 #[tokio::test]
-async fn test_fetch_partial_batch_does_not_block_next_deliver() {
+async fn stream_fetch_partial_batch_does_not_block_next_deliver() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;

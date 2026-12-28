@@ -29,8 +29,7 @@ beforeEach(async () => {
     await waitFor(() => expect((nexo as any).conn.isConnected).toBe(true), { timeout: 10000 });
 });
 
-// @scenario conn_pubsub_auto_resubscribe
-it('PUBSUB: Should auto-resubscribe after connection loss', async () => {
+it('conn_pubsub_auto_resubscribe', async () => {
     const topic = `reconnect-pubsub-${randomUUID()}`;
     const received: string[] = [];
 
@@ -45,8 +44,7 @@ it('PUBSUB: Should auto-resubscribe after connection loss', async () => {
     await waitFor(() => expect(received).toContain('after-crash'));
 });
 
-// @scenario conn_queue_resume_consume
-it('QUEUE: Should resume consuming after connection loss', async () => {
+it('conn_queue_resume_consume', async () => {
     const qName = `reconnect-queue-${randomUUID()}`;
     const q = await createQueue(qName);
     const received: any[] = [];
@@ -60,8 +58,7 @@ it('QUEUE: Should resume consuming after connection loss', async () => {
     await waitFor(() => expect(received).toContainEqual({ status: 'recovered' }));
 });
 
-// @scenario conn_stream_rejoin_group
-it('STREAM: Should resume consuming after connection loss (Rejoin Group)', async () => {
+it('conn_stream_rejoin_group', async () => {
     const streamName = `reconnect-stream-${randomUUID()}`;
     const group = `g-${randomUUID()}`;
     const stream = await createStream(streamName);
@@ -76,8 +73,7 @@ it('STREAM: Should resume consuming after connection loss (Rejoin Group)', async
     await waitFor(() => expect(received).toContainEqual({ status: 'recovered' }), { timeout: 10000 });
 });
 
-// @scenario conn_queue_inflight_redelivered
-it('QUEUE: In-flight message should be redelivered after crash (at-least-once)', async () => {
+it('conn_queue_inflight_redelivered', async () => {
     const qName = `reconnect-inflight-${randomUUID()}`;
     const q = await createQueue(qName, { visibilityTimeoutMs: 2000 });
 
@@ -109,8 +105,7 @@ it('QUEUE: In-flight message should be redelivered after crash (at-least-once)',
     expect(received[1]).toEqual({ important: true });
 });
 
-// @scenario conn_queue_push_during_disconnect
-it('QUEUE: push() during disconnect should fail with predictable error', async () => {
+it('conn_queue_push_during_disconnect', async () => {
     const qName = `reconnect-push-err-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -125,8 +120,7 @@ it('QUEUE: push() during disconnect should fail with predictable error', async (
     await sendWithRetry(() => q.push({ test: 'after-reconnect' }));
 });
 
-// @scenario conn_queue_double_crash
-it('QUEUE: Should survive double crash without duplicating consumer loops', async () => {
+it('conn_queue_double_crash', async () => {
     const qName = `reconnect-double-${randomUUID()}`;
     const q = await createQueue(qName);
     const received: any[] = [];
@@ -151,8 +145,7 @@ it('QUEUE: Should survive double crash without duplicating consumer loops', asyn
     expect(matchCount).toBe(1);
 });
 
-// @scenario conn_queue_stop_during_disconnect
-it('QUEUE: stop() during disconnect should prevent loop from resuming', async () => {
+it('conn_queue_stop_during_disconnect', async () => {
     const qName = `reconnect-stop-${randomUUID()}`;
     const q = await createQueue(qName);
     const received: any[] = [];
@@ -177,8 +170,7 @@ it('QUEUE: stop() during disconnect should prevent loop from resuming', async ()
     expect(received).toEqual([]);
 });
 
-// @scenario conn_pubsub_topics_before_after_crash
-it('PUBSUB: Should receive messages on topics subscribed before AND after crash', async () => {
+it('conn_pubsub_topics_before_after_crash', async () => {
     const topicBefore = `reconnect-ps-before-${randomUUID()}`;
     const topicAfter = `reconnect-ps-after-${randomUUID()}`;
     const receivedBefore: string[] = [];
@@ -200,8 +192,7 @@ it('PUBSUB: Should receive messages on topics subscribed before AND after crash'
     await waitFor(() => expect(receivedAfter).toContain('msg-after'));
 });
 
-// @scenario conn_stream_inflight_redelivered
-it('STREAM: In-flight message should be redelivered after crash (at-least-once)', async () => {
+it('conn_stream_inflight_redelivered', async () => {
     const streamName = `reconnect-stream-inflight-${randomUUID()}`;
     const group = `g-inflight-${randomUUID()}`;
     const stream = await createStream(streamName);
@@ -234,8 +225,7 @@ it('STREAM: In-flight message should be redelivered after crash (at-least-once)'
     expect(received[1]).toEqual({ important: true });
 });
 
-// @scenario conn_stream_same_key_serial
-it('STREAM: Same-key messages should be delivered serially via TCP', async () => {
+it('conn_stream_same_key_serial', async () => {
     const streamName = `key-order-tcp-${randomUUID()}`;
     const group = `g-key-order-${randomUUID()}`;
     const stream = await createStream(streamName);

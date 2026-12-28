@@ -6,8 +6,7 @@ import { randomUUID } from 'crypto';
 
 import { publish, subscribe, clientA, clientB } from './helpers';
 
-// @scenario stream_independent_groups
-it('Independent CONSUMER GROUPS => should deliver all messages to each group', async () => {
+it('stream_independent_groups', async () => {
     const name = `stream-groups-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -28,8 +27,7 @@ it('Independent CONSUMER GROUPS => should deliver all messages to each group', a
     await subB.stop();
 });
 
-// @scenario stream_same_group_distribution
-it('Same CONSUMER GROUP => should distribute messages without duplicates', async () => {
+it('stream_same_group_distribution', async () => {
     const name = `parallel-consumers-${randomUUID()}`;
     const group = 'parallel_group';
     await nexo.stream.create(name);
@@ -63,8 +61,7 @@ it('Same CONSUMER GROUP => should distribute messages without duplicates', async
     await subB.stop();
 });
 
-// @scenario stream_history_sync
-it('should support History Sync (new groups start from beginning)', async () => {
+it('stream_history_sync', async () => {
     const name = `stream-history-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -85,8 +82,7 @@ it('should support History Sync (new groups start from beginning)', async () => 
     await sub.stop();
 });
 
-// @scenario stream_resubscribe_after_stop
-it('should resubscribe same group after stop and receive only new messages', async () => {
+it('stream_resubscribe_after_stop', async () => {
     const name = `stream-resub-${randomUUID()}`;
     const group = 'g-resub';
     await nexo.stream.create(name);
@@ -111,8 +107,7 @@ it('should resubscribe same group after stop and receive only new messages', asy
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_multi_groups_simultaneous
-it('should deliver messages to multiple independent groups simultaneously', async () => {
+it('stream_multi_groups_simultaneous', async () => {
     const name = `stream-multi-groups-${randomUUID()}`;
     await nexo.stream.create(name);
 

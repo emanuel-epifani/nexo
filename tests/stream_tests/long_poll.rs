@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_long_poll_fetch_wakes_on_publish
 #[tokio::test]
-async fn test_long_poll_fetch_wakes_on_publish() {
+async fn stream_long_poll_fetch_wakes_on_publish() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -32,9 +31,8 @@ async fn test_long_poll_fetch_wakes_on_publish() {
     assert!(start.elapsed() < Duration::from_millis(1_000));
 }
 
-// @scenario rust_stream_long_poll_fetch_times_out
 #[tokio::test]
-async fn test_long_poll_fetch_times_out() {
+async fn stream_long_poll_fetch_times_out() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -57,9 +55,8 @@ async fn test_long_poll_fetch_times_out() {
 }
 
 // Ack must wake backpressured long-polling consumers.
-// @scenario rust_stream_ack_wakes_backpressured_long_poll
 #[tokio::test]
-async fn ack_wakes_backpressured_long_poll() {
+async fn stream_ack_wakes_backpressured_long_poll() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 2;
@@ -124,9 +121,8 @@ async fn ack_wakes_backpressured_long_poll() {
 }
 
 // Publish during active long-poll must deliver to waiting consumer.
-// @scenario rust_stream_publish_during_fetch_interleaving
 #[tokio::test]
-async fn publish_during_fetch_interleaving() {
+async fn stream_publish_during_fetch_interleaving() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;

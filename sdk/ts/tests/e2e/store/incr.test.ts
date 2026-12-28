@@ -3,16 +3,14 @@ import { nexo } from '../../nexo';
 import { randomUUID } from 'crypto';
 import { waitFor } from '../../utils/wait-for';
 
-// @scenario store_incr_new_key
-it('should increment a new key from 0', async () => {
+it('store_incr_new_key', async () => {
     const key = `incr:new:${randomUUID()}`;
     const result = await nexo.store.map.incr(key);
     expect(result).toBe(1);
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_incr_existing
-it('should increment an existing integer value', async () => {
+it('store_incr_existing', async () => {
     const key = `incr:existing:${randomUUID()}`;
     await nexo.store.map.set(key, 10);
     const result = await nexo.store.map.incr(key, 5);
@@ -20,8 +18,7 @@ it('should increment an existing integer value', async () => {
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_incr_negative
-it('should decrement with negative delta', async () => {
+it('store_incr_negative', async () => {
     const key = `incr:neg:${randomUUID()}`;
     await nexo.store.map.set(key, 10);
     const result = await nexo.store.map.incr(key, -3);
@@ -29,16 +26,14 @@ it('should decrement with negative delta', async () => {
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_incr_non_integer
-it('should error on non-integer value', async () => {
+it('store_incr_non_integer', async () => {
     const key = `incr:str:${randomUUID()}`;
     await nexo.store.map.set(key, 'hello');
     await expect(nexo.store.map.incr(key, 1)).rejects.toThrow();
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_incr_preserves_ttl
-it('should preserve TTL after incr', async () => {
+it('store_incr_preserves_ttl', async () => {
     const key = `incr:ttl:${randomUUID()}`;
     await nexo.store.map.set(key, 5, { ttl: 1 });
     await nexo.store.map.incr(key, 1);
@@ -47,16 +42,14 @@ it('should preserve TTL after incr', async () => {
     await waitFor(async () => expect(await nexo.store.map.get(key)).toBeNull(), { timeout: 3000 });
 });
 
-// @scenario store_incr_negative_new
-it('should handle negative delta on new key', async () => {
+it('store_incr_negative_new', async () => {
     const key = `incr:negnew:${randomUUID()}`;
     const result = await nexo.store.map.incr(key, -5);
     expect(result).toBe(-5);
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_incr_get_returns_int
-it('should return number from get after incr on new key', async () => {
+it('store_incr_get_returns_int', async () => {
     const key = `incr:gettype:${randomUUID()}`;
     await nexo.store.map.incr(key, 42);
     const result = await nexo.store.map.get(key);

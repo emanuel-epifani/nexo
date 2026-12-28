@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_store_basic_crud
 #[tokio::test]
-async fn test_basic_crud() {
+async fn store_basic_crud() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("key_{}", Uuid::new_v4());
     let val = Bytes::from("value");
@@ -23,9 +22,8 @@ async fn test_basic_crud() {
     assert!(after_del.is_none(), "Key should be gone");
 }
 
-// @scenario rust_store_overwrite_value
 #[tokio::test]
-async fn test_overwrite_value() {
+async fn store_overwrite_value() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("key_ovr_{}", Uuid::new_v4());
 

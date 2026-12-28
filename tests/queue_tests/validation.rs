@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_create_rejects_path_traversal_names
 #[tokio::test]
-async fn test_create_rejects_path_traversal_names() {
+async fn queue_create_rejects_path_traversal_names() {
     let (manager, _tmp) = setup_queue_manager().await;
 
     for invalid in [
@@ -20,9 +19,8 @@ async fn test_create_rejects_path_traversal_names() {
     }
 }
 
-// @scenario rust_queue_delete_rejects_path_traversal_names
 #[tokio::test]
-async fn test_delete_rejects_path_traversal_names() {
+async fn queue_delete_rejects_path_traversal_names() {
     let (manager, _tmp) = setup_queue_manager().await;
 
     let result = manager.delete_queue("../outside".to_string()).await;
@@ -32,9 +30,8 @@ async fn test_delete_rejects_path_traversal_names() {
     );
 }
 
-// @scenario rust_queue_exists_returns_false_for_invalid_names
 #[tokio::test]
-async fn test_exists_returns_false_for_invalid_names() {
+async fn queue_exists_returns_false_for_invalid_names() {
     let (manager, _tmp) = setup_queue_manager().await;
 
     assert!(!manager.exists("../outside").await.unwrap());
@@ -42,9 +39,8 @@ async fn test_exists_returns_false_for_invalid_names() {
     assert!(!manager.exists("").await.unwrap());
 }
 
-// @scenario rust_queue_create_rejects_empty_name
 #[tokio::test]
-async fn test_create_rejects_empty_name() {
+async fn queue_create_rejects_empty_name() {
     let (manager, _tmp) = setup_queue_manager().await;
 
     let result = manager
@@ -53,9 +49,8 @@ async fn test_create_rejects_empty_name() {
     assert!(result.is_err());
 }
 
-// @scenario rust_queue_create_rejects_name_with_spaces
 #[tokio::test]
-async fn test_create_rejects_name_with_spaces() {
+async fn queue_create_rejects_name_with_spaces() {
     let (manager, _tmp) = setup_queue_manager().await;
 
     let result = manager

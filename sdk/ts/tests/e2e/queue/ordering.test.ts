@@ -3,8 +3,7 @@ import { createQueue, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario queue_priority
-it('should respect priority (High before Low)', async () => {
+it('queue_priority', async () => {
     const qName = `queue-prio-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -24,8 +23,7 @@ it('should respect priority (High before Low)', async () => {
     expect(received).toEqual(['high', 'low']);
 });
 
-// @scenario queue_fifo_same_priority
-it('should preserve FIFO ordering for same-priority messages', async () => {
+it('queue_fifo_same_priority', async () => {
     const qName = `queue-fifo-same-prio-${randomUUID()}`;
     const q = await createQueue(qName);
 

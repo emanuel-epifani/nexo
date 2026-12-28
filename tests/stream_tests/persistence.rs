@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_write_and_recover
 #[tokio::test]
-async fn test_write_and_recover() {
+async fn stream_write_and_recover() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -41,9 +40,8 @@ async fn test_write_and_recover() {
     }
 }
 
-// @scenario rust_stream_ack_floor_persistence
 #[tokio::test]
-async fn test_ack_floor_persistence() {
+async fn stream_ack_floor_persistence() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -91,9 +89,8 @@ async fn test_ack_floor_persistence() {
 
 /// A corrupted database file must fail closed at open — the engine
 /// must never silently rebuild or serve over a damaged store.
-// @scenario rust_stream_corrupt_db_fails_closed
 #[tokio::test]
-async fn corrupt_db_fails_closed() {
+async fn stream_corrupt_db_fails_closed() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -128,9 +125,8 @@ async fn corrupt_db_fails_closed() {
 
 /// Anything in the storage root that is not part of the SQLite layout
 /// (legacy segment dirs/files, foreign files) must fail closed.
-// @scenario rust_stream_legacy_layout_fails_closed
 #[tokio::test]
-async fn legacy_layout_fails_closed() {
+async fn stream_legacy_layout_fails_closed() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -147,9 +143,8 @@ async fn legacy_layout_fails_closed() {
 
 /// Restart mid-flight: deliveries leased but not acked are re-offered
 /// to whoever joins next (leases are durable, membership is not).
-// @scenario rust_stream_restart_preserves_events_and_group_progress
 #[tokio::test]
-async fn test_restart_preserves_events_and_group_progress() {
+async fn stream_restart_preserves_events_and_group_progress() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -192,9 +187,8 @@ async fn test_restart_preserves_events_and_group_progress() {
     }
 }
 
-// @scenario rust_stream_warm_start_auto_restore
 #[tokio::test]
-async fn test_warm_start_auto_restore() {
+async fn stream_warm_start_auto_restore() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -263,9 +257,8 @@ async fn test_warm_start_auto_restore() {
 
 /// Volume beyond any cache: reads must be correct for both ends of
 /// the retained log.
-// @scenario rust_stream_large_volume_read_back
 #[tokio::test]
-async fn test_large_volume_read_back() {
+async fn stream_large_volume_read_back() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -297,9 +290,8 @@ async fn test_large_volume_read_back() {
 }
 
 /// Fetch after restart reads from the committed store.
-// @scenario rust_stream_fetch_after_restart
 #[tokio::test]
-async fn test_fetch_after_restart() {
+async fn stream_fetch_after_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -339,9 +331,8 @@ async fn test_fetch_after_restart() {
     }
 }
 
-// @scenario rust_stream_persistent_state_after_mass_ack
 #[tokio::test]
-async fn test_persistent_state_after_mass_ack() {
+async fn stream_persistent_state_after_mass_ack() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap();
     let mut config = get_test_config(Some(path));

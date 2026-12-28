@@ -3,8 +3,7 @@ import { createQueue, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario queue_full_lifecycle
-it('should handle full lifecycle: Push -> Subscribe -> Ack', async () => {
+it('queue_full_lifecycle', async () => {
     const qName = `queue-life-${randomUUID()}`;
     const q = await createQueue(qName);
     const payload = { task: 'process_me' };
@@ -21,8 +20,7 @@ it('should handle full lifecycle: Push -> Subscribe -> Ack', async () => {
     await sub.stop();
 });
 
-// @scenario queue_empty_no_wait
-it('should consume empty queue without waiting and return immediately', async () => {
+it('queue_empty_no_wait', async () => {
     const qName = `queue-empty-nowait-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -38,8 +36,7 @@ it('should consume empty queue without waiting and return immediately', async ()
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_partial_batch
-it('should return partial batch when fewer messages than batchSize', async () => {
+it('queue_partial_batch', async () => {
     const qName = `queue-partial-batch-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -58,8 +55,7 @@ it('should return partial batch when fewer messages than batchSize', async () =>
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_long_poll_wakeup
-it('should wake up long-polling consumer when message is pushed', async () => {
+it('queue_long_poll_wakeup', async () => {
     const qName = `queue-longpoll-wake-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -83,8 +79,7 @@ it('should wake up long-polling consumer when message is pushed', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_subscribe_payload
-it('should deliver the original payload through the subscribe callback', async () => {
+it('queue_subscribe_payload', async () => {
     const qName = `queue-token-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -102,8 +97,7 @@ it('should deliver the original payload through the subscribe callback', async (
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_redelivery_after_callback_failure
-it('should redeliver to the same live subscription after a callback failure', async () => {
+it('queue_redelivery_after_callback_failure', async () => {
     const qName = `queue-stale-redeliver-${randomUUID()}`;
     const q = await createQueue(qName, {
         visibilityTimeoutMs: 100,
@@ -128,8 +122,7 @@ it('should redeliver to the same live subscription after a callback failure', as
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_stop_cancels_long_poll
-it('stop() should return quickly when long-polling with no messages', async () => {
+it('queue_stop_cancels_long_poll', async () => {
     const qName = `queue-stop-longpoll-${randomUUID()}`;
     const q = await createQueue(qName);
 

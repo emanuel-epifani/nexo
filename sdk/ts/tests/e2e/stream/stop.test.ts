@@ -6,8 +6,7 @@ import { randomUUID } from 'crypto';
 
 import { getStream, publish, subscribe, seek, clientA } from './helpers';
 
-// @scenario stream_stop_quickly
-it('should stop subscription quickly (not wait for long-poll timeout)', async () => {
+it('stream_stop_quickly', async () => {
     const name = `stream-fast-stop-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -20,8 +19,7 @@ it('should stop subscription quickly (not wait for long-poll timeout)', async ()
     expect(elapsed).toBeLessThan(2000);
 });
 
-// @scenario stream_stop_during_callback
-it('should commit a started callback before leaving the group', async () => {
+it('stream_stop_during_callback', async () => {
     const name = `stream-stop-processing-${randomUUID()}`;
     const group = 'stop-processing-group';
     await nexo.stream.create(name);
@@ -58,8 +56,7 @@ it('should commit a started callback before leaving the group', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_stop_callback_timeout
-it('should fail stop when a started callback exceeds the stop timeout', async () => {
+it('stream_stop_callback_timeout', async () => {
     const name = `stream-stop-timeout-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -81,8 +78,7 @@ it('should fail stop when a started callback exceeds the stop timeout', async ()
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_stop_ack_failure
-it('should expose a batch update failure during stop', async () => {
+it('stream_stop_ack_failure', async () => {
     const name = `stream-stop-ack-failure-${randomUUID()}`;
     const group = 'stop-ack-failure-group';
     await nexo.stream.create(name);
@@ -107,8 +103,7 @@ it('should expose a batch update failure during stop', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_active_ack_failure
-it('should rejoin and redeliver after a batch update failure while active', async () => {
+it('stream_active_ack_failure', async () => {
     const name = `stream-active-ack-failure-${randomUUID()}`;
     const group = 'active-ack-failure-group';
     await nexo.stream.create(name);
@@ -137,8 +132,7 @@ it('should rejoin and redeliver after a batch update failure while active', asyn
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_stop_during_long_poll
-it('should stop quickly during long-poll wait (no messages available)', async () => {
+it('stream_stop_during_long_poll', async () => {
     const name = `stream-stop-idle-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -155,8 +149,7 @@ it('should stop quickly during long-poll wait (no messages available)', async ()
     expect(elapsed).toBeLessThan(2000);
 });
 
-// @scenario stream_no_delivery_after_stop
-it('should not deliver messages after stop() returns', async () => {
+it('stream_no_delivery_after_stop', async () => {
     const name = `stream-stop-nodeliver-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -175,8 +168,7 @@ it('should not deliver messages after stop() returns', async () => {
     expect(received.length).toBe(1);
 });
 
-// @scenario stream_stop_mid_batch
-it('should keep the confirmed prefix on stop and redeliver only the tail', async () => {
+it('stream_stop_mid_batch', async () => {
     const name = `stream-stop-midbatch-${randomUUID()}`;
     const group = 'stop-midbatch-group';
     await nexo.stream.create(name);

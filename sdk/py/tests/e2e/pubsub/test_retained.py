@@ -9,8 +9,7 @@ from nexo import NexoClient
 
 from tests.utils.wait_for import wait_for
 
-# @scenario pubsub_clear_retained
-async def test_clear_retained(nexo: NexoClient):
+async def test_pubsub_clear_retained(nexo: NexoClient):
     topic = f"clear-retained-{uuid.uuid4()}"
 
     await nexo.pubsub.topic(topic).publish("dark", retain=True)
@@ -33,8 +32,7 @@ async def test_clear_retained(nexo: NexoClient):
     assert after_clear == []
     await second.stop()
 
-# @scenario pubsub_clear_no_spurious_delivery
-async def test_clear_retained_does_not_deliver_to_current_subscribers(nexo: NexoClient):
+async def test_pubsub_clear_no_spurious_delivery(nexo: NexoClient):
     topic = f"clear-spurious-{uuid.uuid4()}"
 
     await nexo.pubsub.topic(topic).publish("dark", retain=True)
@@ -56,8 +54,7 @@ async def test_clear_retained_does_not_deliver_to_current_subscribers(nexo: Nexo
     await sub.stop()
     await nexo.pubsub.topic(topic).clear_retained()
 
-# @scenario pubsub_reject_invalid_ttl
-async def test_reject_invalid_ttl(nexo: NexoClient):
+async def test_pubsub_reject_invalid_ttl(nexo: NexoClient):
     topic = f"ttl-invalid-{uuid.uuid4()}"
 
     with pytest.raises(ValueError, match="Invalid ttl"):
@@ -66,8 +63,7 @@ async def test_reject_invalid_ttl(nexo: NexoClient):
     with pytest.raises(ValueError, match="Invalid ttl"):
         await nexo.pubsub.topic(topic).publish("x", ttl=1.5)
 
-# @scenario pubsub_retained_new_subscriber
-async def test_retained_delivered_to_new_subscriber(nexo: NexoClient):
+async def test_pubsub_retained_new_subscriber(nexo: NexoClient):
     topic = f"retained-new-{uuid.uuid4()}"
 
     await nexo.pubsub.topic(topic).publish("retained-value", retain=True)
@@ -82,8 +78,7 @@ async def test_retained_delivered_to_new_subscriber(nexo: NexoClient):
     await sub.stop()
     await nexo.pubsub.topic(topic).clear_retained()
 
-# @scenario pubsub_retained_overwrite
-async def test_retained_overwrite_on_second_publish(nexo: NexoClient):
+async def test_pubsub_retained_overwrite(nexo: NexoClient):
     topic = f"retained-overwrite-{uuid.uuid4()}"
 
     await nexo.pubsub.topic(topic).publish("first", retain=True)
@@ -99,8 +94,7 @@ async def test_retained_overwrite_on_second_publish(nexo: NexoClient):
     await sub.stop()
     await nexo.pubsub.topic(topic).clear_retained()
 
-# @scenario pubsub_retained_ttl_expiry
-async def test_retained_not_delivered_after_ttl_expiry(nexo: NexoClient):
+async def test_pubsub_retained_ttl_expiry(nexo: NexoClient):
     topic = f"retained-ttl-{uuid.uuid4()}"
 
     await nexo.pubsub.topic(topic).publish("temp-retained", retain=True, ttl=1)
@@ -114,8 +108,7 @@ async def test_retained_not_delivered_after_ttl_expiry(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario pubsub_retained_wildcard_plus
-async def test_retained_with_wildcard_plus(nexo: NexoClient):
+async def test_pubsub_retained_wildcard_plus(nexo: NexoClient):
     base_id = uuid.uuid4()
 
     await nexo.pubsub.topic(f"ret-plus-{base_id}/x").publish("val-x", retain=True)
@@ -131,8 +124,7 @@ async def test_retained_with_wildcard_plus(nexo: NexoClient):
     await nexo.pubsub.topic(f"ret-plus-{base_id}/x").clear_retained()
     await nexo.pubsub.topic(f"ret-plus-{base_id}/y").clear_retained()
 
-# @scenario pubsub_retained_wildcard_hash
-async def test_retained_with_wildcard_hash(nexo: NexoClient):
+async def test_pubsub_retained_wildcard_hash(nexo: NexoClient):
     base_id = uuid.uuid4()
 
     await nexo.pubsub.topic(f"ret-hash-{base_id}/a/b/c").publish("deep", retain=True)
@@ -146,8 +138,7 @@ async def test_retained_with_wildcard_hash(nexo: NexoClient):
     await sub.stop()
     await nexo.pubsub.topic(f"ret-hash-{base_id}/a/b/c").clear_retained()
 
-# @scenario pubsub_retained_replay_once_per_subscription
-async def test_probe_overlapping_subscriptions_receive_each_retained_value_once():
+async def test_pubsub_retained_replay_once_per_subscription():
     client = await NexoClient.connect()
     base = f"review-overlap-{uuid.uuid4()}"
     topic = client.pubsub.topic(f"{base}/value")

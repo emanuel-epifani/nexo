@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_subscribe_hash_in_middle_rejected
 #[tokio::test]
-async fn test_subscribe_hash_in_middle_rejected() {
+async fn pubsub_subscribe_hash_in_middle_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad1".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -13,9 +12,8 @@ async fn test_subscribe_hash_in_middle_rejected() {
     assert!(manager.subscribe(&client_id, "a/#/b").is_err());
 }
 
-// @scenario rust_pubsub_subscribe_hash_at_end_ok
 #[tokio::test]
-async fn test_subscribe_hash_at_end_ok() {
+async fn pubsub_subscribe_hash_at_end_ok() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "ok1".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -26,9 +24,8 @@ async fn test_subscribe_hash_at_end_ok() {
     assert!(manager.subscribe(&client_id, "a/b/#").is_ok());
 }
 
-// @scenario rust_pubsub_subscribe_empty_pattern_rejected
 #[tokio::test]
-async fn test_subscribe_empty_pattern_rejected() {
+async fn pubsub_subscribe_empty_pattern_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad2".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -37,9 +34,8 @@ async fn test_subscribe_empty_pattern_rejected() {
     assert!(manager.subscribe(&client_id, "").is_err());
 }
 
-// @scenario rust_pubsub_subscribe_empty_segment_rejected
 #[tokio::test]
-async fn test_subscribe_empty_segment_rejected() {
+async fn pubsub_subscribe_empty_segment_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad3".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -50,9 +46,8 @@ async fn test_subscribe_empty_segment_rejected() {
     assert!(manager.subscribe(&client_id, "temp/").is_err());
 }
 
-// @scenario rust_pubsub_subscribe_plus_anywhere_ok
 #[tokio::test]
-async fn test_subscribe_plus_anywhere_ok() {
+async fn pubsub_subscribe_plus_anywhere_ok() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "ok2".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -65,9 +60,8 @@ async fn test_subscribe_plus_anywhere_ok() {
     assert!(manager.subscribe(&client_id, "sensors/#suffix").is_err());
 }
 
-// @scenario rust_pubsub_publish_with_plus_rejected
 #[tokio::test]
-async fn test_publish_with_plus_rejected() {
+async fn pubsub_publish_with_plus_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     assert!(manager
@@ -84,9 +78,8 @@ async fn test_publish_with_plus_rejected() {
         .is_err());
 }
 
-// @scenario rust_pubsub_publish_with_hash_rejected
 #[tokio::test]
-async fn test_publish_with_hash_rejected() {
+async fn pubsub_publish_with_hash_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     assert!(manager
@@ -100,9 +93,8 @@ async fn test_publish_with_hash_rejected() {
         .is_err());
 }
 
-// @scenario rust_pubsub_publish_empty_topic_rejected
 #[tokio::test]
-async fn test_publish_empty_topic_rejected() {
+async fn pubsub_publish_empty_topic_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     assert!(manager
@@ -110,9 +102,8 @@ async fn test_publish_empty_topic_rejected() {
         .is_err());
 }
 
-// @scenario rust_pubsub_publish_empty_segment_rejected
 #[tokio::test]
-async fn test_publish_empty_segment_rejected() {
+async fn pubsub_publish_empty_segment_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     assert!(manager
@@ -126,9 +117,8 @@ async fn test_publish_empty_segment_rejected() {
         .is_err());
 }
 
-// @scenario rust_pubsub_publish_concrete_topic_ok
 #[tokio::test]
-async fn test_publish_concrete_topic_ok() {
+async fn pubsub_publish_concrete_topic_ok() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     assert!(manager
@@ -142,9 +132,8 @@ async fn test_publish_concrete_topic_ok() {
         .is_ok());
 }
 
-// @scenario rust_pubsub_subscribe_invalid_pattern_no_delivery
 #[tokio::test]
-async fn test_subscribe_invalid_pattern_no_delivery() {
+async fn pubsub_subscribe_invalid_pattern_no_delivery() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad_sub".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -162,9 +151,8 @@ async fn test_subscribe_invalid_pattern_no_delivery() {
     assert!(result.is_err(), "Should not receive any message");
 }
 
-// @scenario rust_pubsub_publish_with_wildcard_no_delivery
 #[tokio::test]
-async fn test_publish_with_wildcard_no_delivery() {
+async fn pubsub_publish_with_wildcard_no_delivery() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
     let (tx, mut rx) = mpsc::channel(8192);

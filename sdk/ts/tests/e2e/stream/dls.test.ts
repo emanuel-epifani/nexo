@@ -6,8 +6,7 @@ import { randomUUID } from 'crypto';
 
 import { getStream, subscribe, clientA } from './helpers';
 
-// @scenario stream_peek_dls_empty
-it('should expose group DLS peek when the DLS is empty', async () => {
+it('stream_peek_dls_empty', async () => {
     const name = `stream-dls-empty-${randomUUID()}`;
     const group = 'g-dls-empty';
     await nexo.stream.create(name);
@@ -22,8 +21,7 @@ it('should expose group DLS peek when the DLS is empty', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_purge_dls_empty
-it('should expose group DLS purge when the DLS is empty', async () => {
+it('stream_purge_dls_empty', async () => {
     const name = `stream-dls-purge-empty-${randomUUID()}`;
     const group = 'g-dls-purge';
     await nexo.stream.create(name);

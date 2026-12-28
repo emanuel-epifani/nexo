@@ -28,8 +28,7 @@ async def _send_with_retry(fn, timeout: float = 5.0):
     if last_error:
         raise last_error
 
-# @scenario conn_pubsub_auto_resubscribe
-async def test_pubsub_auto_resubscribe(nexo: NexoClient):
+async def test_conn_pubsub_auto_resubscribe(nexo: NexoClient):
     topic = f"reconnect-pubsub-{uuid.uuid4()}"
     received: list[str] = []
 
@@ -42,8 +41,7 @@ async def test_pubsub_auto_resubscribe(nexo: NexoClient):
 
     await wait_for(lambda: "after-crash" in received)
 
-# @scenario conn_queue_resume_consume
-async def test_queue_resume_consuming(nexo: NexoClient):
+async def test_conn_queue_resume_consume(nexo: NexoClient):
     q_name = f"reconnect-queue-{uuid.uuid4()}"
     await nexo.queue.create(q_name)
     q = await nexo.queue.get(q_name)
@@ -57,8 +55,7 @@ async def test_queue_resume_consuming(nexo: NexoClient):
 
     await wait_for(lambda: {"status": "recovered"} in received)
 
-# @scenario conn_stream_rejoin_group
-async def test_stream_resume_consuming(nexo: NexoClient):
+async def test_conn_stream_rejoin_group(nexo: NexoClient):
     stream_name = f"reconnect-stream-{uuid.uuid4()}"
     group = f"g-{uuid.uuid4()}"
     await nexo.stream.create(stream_name)
@@ -73,8 +70,7 @@ async def test_stream_resume_consuming(nexo: NexoClient):
 
     await wait_for(lambda: {"status": "recovered"} in received, timeout=10.0)
 
-# @scenario conn_queue_inflight_redelivered
-async def test_queue_inflight_redelivered(nexo: NexoClient):
+async def test_conn_queue_inflight_redelivered(nexo: NexoClient):
     q_name = f"reconnect-inflight-{uuid.uuid4()}"
     await nexo.queue.create(q_name, visibility_timeout_ms=2000)
     q = await nexo.queue.get(q_name)
@@ -100,8 +96,7 @@ async def test_queue_inflight_redelivered(nexo: NexoClient):
     assert received[0] == {"important": True}
     assert received[1] == {"important": True}
 
-# @scenario conn_queue_push_during_disconnect
-async def test_queue_push_during_disconnect_fails(nexo: NexoClient):
+async def test_conn_queue_push_during_disconnect(nexo: NexoClient):
     q_name = f"reconnect-push-err-{uuid.uuid4()}"
     await nexo.queue.create(q_name)
     q = await nexo.queue.get(q_name)
@@ -116,8 +111,7 @@ async def test_queue_push_during_disconnect_fails(nexo: NexoClient):
     await wait_for(lambda: conn.is_connected, timeout=5.0)
     await _send_with_retry(lambda: q.push({"test": "after-reconnect"}))
 
-# @scenario conn_queue_double_crash
-async def test_queue_survive_double_crash(nexo: NexoClient):
+async def test_conn_queue_double_crash(nexo: NexoClient):
     q_name = f"reconnect-double-{uuid.uuid4()}"
     await nexo.queue.create(q_name)
     q = await nexo.queue.get(q_name)
@@ -136,8 +130,7 @@ async def test_queue_survive_double_crash(nexo: NexoClient):
     match_count = sum(1 for m in received if m == {"value": "once"})
     assert match_count == 1
 
-# @scenario conn_queue_stop_during_disconnect
-async def test_queue_stop_during_disconnect(nexo: NexoClient):
+async def test_conn_queue_stop_during_disconnect(nexo: NexoClient):
     q_name = f"reconnect-stop-{uuid.uuid4()}"
     await nexo.queue.create(q_name)
     q = await nexo.queue.get(q_name)
@@ -158,8 +151,7 @@ async def test_queue_stop_during_disconnect(nexo: NexoClient):
     await asyncio.sleep(1.0)
     assert received == []
 
-# @scenario conn_pubsub_topics_before_after_crash
-async def test_pubsub_topics_before_and_after_crash(nexo: NexoClient):
+async def test_conn_pubsub_topics_before_after_crash(nexo: NexoClient):
     topic_before = f"reconnect-ps-before-{uuid.uuid4()}"
     topic_after = f"reconnect-ps-after-{uuid.uuid4()}"
     received_before: list[str] = []
@@ -179,8 +171,7 @@ async def test_pubsub_topics_before_and_after_crash(nexo: NexoClient):
     await wait_for(lambda: "msg-before" in received_before)
     await wait_for(lambda: "msg-after" in received_after)
 
-# @scenario conn_stream_inflight_redelivered
-async def test_stream_inflight_redelivered(nexo: NexoClient):
+async def test_conn_stream_inflight_redelivered(nexo: NexoClient):
     stream_name = f"reconnect-stream-inflight-{uuid.uuid4()}"
     group = f"g-inflight-{uuid.uuid4()}"
     await nexo.stream.create(stream_name)
@@ -207,8 +198,7 @@ async def test_stream_inflight_redelivered(nexo: NexoClient):
     assert received[0] == {"important": True}
     assert received[1] == {"important": True}
 
-# @scenario conn_stream_same_key_serial
-async def test_stream_same_key_serial_ordering(nexo: NexoClient):
+async def test_conn_stream_same_key_serial(nexo: NexoClient):
     stream_name = f"key-order-tcp-{uuid.uuid4()}"
     group = f"g-key-order-{uuid.uuid4()}"
     await nexo.stream.create(stream_name)

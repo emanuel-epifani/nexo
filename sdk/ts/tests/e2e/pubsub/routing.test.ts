@@ -5,8 +5,7 @@ import { NexoClient } from '../../../src/client';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario pubsub_exact_match
-it('should handle Exact Matches and ignore noise', async () => {
+it('pubsub_exact_match', async () => {
     const targetTopic = `chat/room1-${randomUUID()}`;
     const noiseTopic = `chat/room2-${randomUUID()}`;
 
@@ -26,8 +25,7 @@ it('should handle Exact Matches and ignore noise', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_wildcard_plus
-it('should handle Single-Level Wildcard (+) with strict isolation', async () => {
+it('pubsub_wildcard_plus', async () => {
     // Pattern: home/+/temp
     // Should match: home/kitchen/temp
     // Should NOT match: home/kitchen/light (different suffix)
@@ -55,8 +53,7 @@ it('should handle Single-Level Wildcard (+) with strict isolation', async () => 
     await sub.stop();
 });
 
-// @scenario pubsub_wildcard_hash
-it('should handle Multi-Level Wildcard (#) correctly', async () => {
+it('pubsub_wildcard_hash', async () => {
     // Pattern: sensors/#
     // Should match: sensors/temp
     // Should match: sensors/floor1/room2/temp (nested)
@@ -81,8 +78,7 @@ it('should handle Multi-Level Wildcard (#) correctly', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_combined_wildcards
-it('should match combined wildcards a/+/b/#', async () => {
+it('pubsub_combined_wildcards', async () => {
     const baseId = randomUUID();
     const pattern = `combo-${baseId}/+/b/#`;
 
@@ -104,8 +100,7 @@ it('should match combined wildcards a/+/b/#', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_broadcast_3plus
-it('should broadcast to 3+ subscribers on same topic', async () => {
+it('pubsub_broadcast_3plus', async () => {
     const topic = `broadcast-${randomUUID()}`;
 
     const client1 = await NexoClient.connect();

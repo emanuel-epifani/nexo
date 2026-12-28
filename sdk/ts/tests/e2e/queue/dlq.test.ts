@@ -3,8 +3,7 @@ import { createQueue, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario queue_no_dlq_on_shutdown
-it('should not DLQ messages on graceful shutdown (requeue via visibility timeout)', async () => {
+it('queue_no_dlq_on_shutdown', async () => {
     const qName = `queue-shutdown-${randomUUID()}`;
     const q = await createQueue(qName, {
         visibilityTimeoutMs: 500,
@@ -43,8 +42,7 @@ it('should not DLQ messages on graceful shutdown (requeue via visibility timeout
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_retry_dlq
-it('should move failed messages to DLQ', async () => {
+it('queue_retry_dlq', async () => {
     const qName = `queue-dlq-${randomUUID()}`;
     // Max 1 retry (2 attempts total)
     const q = await createQueue(qName, { maxDeliveries: 1, visibilityTimeoutMs: 100 });
@@ -66,8 +64,7 @@ it('should move failed messages to DLQ', async () => {
     expect(dlqResult.items[0].data).toBe('fail_payload');
 });
 
-// @scenario queue_dlq_workflow
-it('Should handle DLQ workflow: peek, replay, delete, purge', async () => {
+it('queue_dlq_workflow', async () => {
     const qName = `dlq-test-${randomUUID()}`;
 
     const q = await createQueue(qName, {
@@ -150,8 +147,7 @@ it('Should handle DLQ workflow: peek, replay, delete, purge', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_nack_dlq
-it('Should handle explicit NACK and persist failure reason in DLQ', async () => {
+it('queue_nack_dlq', async () => {
     const qName = `nack-reason-${randomUUID()}`;
     const q = await createQueue(qName, {
         maxDeliveries: 0,

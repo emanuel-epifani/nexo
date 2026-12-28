@@ -2,8 +2,7 @@ import { it, expect } from 'vitest';
 import { nexo } from '../../nexo';
 import { randomUUID } from 'crypto';
 
-// @scenario store_clear_all
-it('should clear all keys and return count', async () => {
+it('store_clear_all', async () => {
     const prefix = `clearall:${randomUUID()}:`;
     await nexo.store.map.set(`${prefix}a`, '1');
     await nexo.store.map.set(`${prefix}b`, '2');
@@ -17,8 +16,7 @@ it('should clear all keys and return count', async () => {
     expect(await nexo.store.map.get(`${prefix}c`)).toBeNull();
 });
 
-// @scenario store_clear_prefix
-it('should clear only matching prefix and return count', async () => {
+it('store_clear_prefix', async () => {
     const prefix = `clearprefix:${randomUUID()}:`;
     const otherKey = `other:${randomUUID()}`;
     await nexo.store.map.set(`${prefix}a`, '1');
@@ -34,8 +32,7 @@ it('should clear only matching prefix and return count', async () => {
     await nexo.store.map.delete(otherKey);
 });
 
-// @scenario store_clear_prefix_no_match
-it('should return 0 when clearWithPrefix matches nothing', async () => {
+it('store_clear_prefix_no_match', async () => {
     const count = await nexo.store.map.clearWithPrefix(`nomatch:${randomUUID()}`);
     expect(count).toBe(0);
 });

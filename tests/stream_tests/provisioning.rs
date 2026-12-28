@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_provisioning_result_describe_and_conflict
 #[tokio::test]
-async fn test_provisioning_result_describe_and_conflict() {
+async fn stream_provisioning_result_describe_and_conflict() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -50,9 +49,8 @@ async fn test_provisioning_result_describe_and_conflict() {
     );
 }
 
-// @scenario rust_stream_delete_stream
 #[tokio::test]
-async fn test_delete_stream() {
+async fn stream_delete_stream() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -81,9 +79,8 @@ async fn test_delete_stream() {
     assert_eq!(err.kind, BrokerErrorKind::ResourceNotFound);
 }
 
-// @scenario rust_stream_concurrent_delete_and_publish_cannot_resurrect_stream
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_delete_and_publish_cannot_resurrect_stream() {
+async fn stream_concurrent_delete_and_publish_cannot_resurrect_stream() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;

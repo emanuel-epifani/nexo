@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_seek_beginning_end
 #[tokio::test]
-async fn test_seek_beginning_end() {
+async fn stream_seek_beginning_end() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -61,9 +60,8 @@ async fn test_seek_beginning_end() {
     assert!(after_end.is_empty());
 }
 
-// @scenario rust_stream_seek_cancels_inflight_fetch
 #[tokio::test]
-async fn test_seek_cancels_inflight_fetch() {
+async fn stream_seek_cancels_inflight_fetch() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -130,9 +128,8 @@ async fn test_seek_cancels_inflight_fetch() {
 
 /// After SEEK to beginning, a consumer that re-joins the group must
 /// see all messages from seq 1 again.
-// @scenario rust_stream_seek_to_beginning_then_refetch_returns_all_messages
 #[tokio::test]
-async fn test_seek_to_beginning_then_refetch_returns_all_messages() {
+async fn stream_seek_to_beginning_then_refetch_returns_all_messages() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -176,9 +173,8 @@ async fn test_seek_to_beginning_then_refetch_returns_all_messages() {
 
 /// SEEK must clear all DLS entries and parked keys — it is a full
 /// reset. After seek, a previously-poisoned key accepts messages.
-// @scenario rust_stream_seek_clears_dls_and_unblocks_parked_keys
 #[tokio::test]
-async fn seek_clears_dls_and_unblocks_parked_keys() {
+async fn stream_seek_clears_dls_and_unblocks_parked_keys() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;

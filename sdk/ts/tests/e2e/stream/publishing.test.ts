@@ -6,8 +6,7 @@ import { randomUUID } from 'crypto';
 
 import { getStream, publishBatch, publish, subscribe, clientA } from './helpers';
 
-// @scenario stream_publish_batch_seq
-it('should publish batch and return seq numbers', async () => {
+it('stream_publish_batch_seq', async () => {
     const name = `stream-batch-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -23,8 +22,7 @@ it('should publish batch and return seq numbers', async () => {
     expect(seqs[2]).toBe(3n);
 });
 
-// @scenario stream_publish_batch_keys
-it('should publish batch with keys', async () => {
+it('stream_publish_batch_keys', async () => {
     const name = `stream-batch-keys-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -43,8 +41,7 @@ it('should publish batch with keys', async () => {
     await sub.stop();
 });
 
-// @scenario stream_publish_string_key
-it('should publish with string key and verify receipt', async () => {
+it('stream_publish_string_key', async () => {
     const name = `stream-pub-key-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -66,8 +63,7 @@ it('should publish with string key and verify receipt', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_publish_bytes_key
-it('should publish with Uint8Array key and verify receipt', async () => {
+it('stream_publish_bytes_key', async () => {
     const name = `stream-pub-rawkey-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -89,8 +85,7 @@ it('should publish with Uint8Array key and verify receipt', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_publish_bytes_data
-it('should publish Uint8Array data and receive raw bytes back', async () => {
+it('stream_publish_bytes_data', async () => {
     const name = `stream-pub-uint8-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -111,8 +106,7 @@ it('should publish Uint8Array data and receive raw bytes back', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_publish_arraybuffer_data
-it('should publish ArrayBuffer data and receive raw bytes back', async () => {
+it('stream_publish_arraybuffer_data', async () => {
     const name = `stream-pub-arraybuf-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -134,8 +128,7 @@ it('should publish ArrayBuffer data and receive raw bytes back', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_publish_batch_empty
-it('should handle empty publishBatch gracefully', async () => {
+it('stream_publish_batch_empty', async () => {
     const name = `stream-batch-empty-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -143,8 +136,7 @@ it('should handle empty publishBatch gracefully', async () => {
     expect(seqs.length).toBe(0);
 });
 
-// @scenario stream_empty_key_rejected
-it('should reject empty stream keys', async () => {
+it('stream_empty_key_rejected', async () => {
     const name = `stream-empty-key-${randomUUID()}`;
     await nexo.stream.create(name);
     const stream = await getStream(nexo, name);
@@ -154,8 +146,7 @@ it('should reject empty stream keys', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_publish_batch_limit
-it('should reject publish batches above the protocol limit', async () => {
+it('stream_publish_batch_limit', async () => {
     const name = `stream-large-batch-${randomUUID()}`;
     await nexo.stream.create(name);
     const stream = await getStream(nexo, name);

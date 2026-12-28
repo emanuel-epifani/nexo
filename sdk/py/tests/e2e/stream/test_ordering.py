@@ -9,8 +9,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
-# @scenario stream_ordering_concurrency_1
-async def test_preserve_ordering_concurrency_1(nexo: NexoClient):
+async def test_stream_ordering_concurrency_1(nexo: NexoClient):
     name = f"stream-order-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -29,8 +28,7 @@ async def test_preserve_ordering_concurrency_1(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario stream_parallel_concurrency
-async def test_parallel_concurrency_gt_1(nexo: NexoClient):
+async def test_stream_parallel_concurrency(nexo: NexoClient):
     name = f"stream-concurrent-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -69,8 +67,7 @@ async def test_parallel_concurrency_gt_1(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario stream_incremental_ack
-async def test_fast_ack_does_not_wait_for_slow_callback_in_same_batch(nexo: NexoClient):
+async def test_stream_incremental_ack(nexo: NexoClient):
     name = f"stream-incremental-ack-{uuid.uuid4()}"
     group = "incremental-ack-group"
     stream = await create_stream(nexo, name)
@@ -123,8 +120,7 @@ async def test_fast_ack_does_not_wait_for_slow_callback_in_same_batch(nexo: Nexo
 
     await nexo.stream.delete(name)
 
-# @scenario stream_blocked_prefix_refill
-async def test_refills_behind_blocked_prefix_on_another_member(nexo: NexoClient):
+async def test_stream_blocked_prefix_refill(nexo: NexoClient):
     name = f"blocked-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
     ids: list[int] = []
@@ -169,8 +165,7 @@ async def test_refills_behind_blocked_prefix_on_another_member(nexo: NexoClient)
     assert fast_ids == [65]
     await nexo.stream.delete(name)
 
-# @scenario stream_per_key_ordering
-async def test_per_key_ordering_same_key_one_at_a_time(nexo: NexoClient):
+async def test_stream_per_key_ordering(nexo: NexoClient):
     name = f"stream-perkey-order-{uuid.uuid4()}"
     group = "perkey-order-group"
     stream = await create_stream(nexo, name)
@@ -227,8 +222,7 @@ async def test_per_key_ordering_same_key_one_at_a_time(nexo: NexoClient):
     await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_same_key_sequential
-async def test_same_key_messages_processed_strictly_sequentially(nexo: NexoClient):
+async def test_stream_same_key_sequential(nexo: NexoClient):
     name = f"stream-keyed-seq-{uuid.uuid4()}"
     group = "keyed-seq-group"
     stream = await create_stream(nexo, name)
@@ -255,8 +249,7 @@ async def test_same_key_messages_processed_strictly_sequentially(nexo: NexoClien
     await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_mid_batch_failure_prefix
-async def test_mid_batch_failure_does_not_replay_confirmed_prefix(nexo: NexoClient
+async def test_stream_mid_batch_failure_prefix(nexo: NexoClient
 ):
     name = f"stream-keyed-retry-{uuid.uuid4()}"
     group = "keyed-retry-group"
@@ -283,8 +276,7 @@ async def test_mid_batch_failure_does_not_replay_confirmed_prefix(nexo: NexoClie
     await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_same_key_exclusivity
-async def test_same_key_not_leased_to_two_consumers(nexo: NexoClient):
+async def test_stream_same_key_exclusivity(nexo: NexoClient):
     name = f"stream-keyed-exclusive-{uuid.uuid4()}"
     group = "keyed-exclusive-group"
     stream = await create_stream(nexo, name)
@@ -321,8 +313,7 @@ async def test_same_key_not_leased_to_two_consumers(nexo: NexoClient):
     await sub_b.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_continuous_refill
-async def test_continuous_refill_independent_keys_while_batch_held(nexo: NexoClient
+async def test_stream_continuous_refill(nexo: NexoClient
 ):
     name = f"stream-refill-{uuid.uuid4()}"
     group = "refill-group"
@@ -371,8 +362,7 @@ async def test_continuous_refill_independent_keys_while_batch_held(nexo: NexoCli
         await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_callback_timeout
-async def test_callback_timeout_cancels_and_keeps_other_keys_running(nexo: NexoClient
+async def test_stream_callback_timeout(nexo: NexoClient
 ):
     name = f"stream-cb-timeout-{uuid.uuid4()}"
     group = "cb-timeout-group"
@@ -425,8 +415,7 @@ async def test_callback_timeout_cancels_and_keeps_other_keys_running(nexo: NexoC
         await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_key_gate_survives_seek
-async def test_local_key_gate_survives_seek_with_uncooperative_callback(nexo: NexoClient
+async def test_stream_key_gate_survives_seek(nexo: NexoClient
 ):
     name = f"stream-seek-key-gate-{uuid.uuid4()}"
     group = "seek-key-gate-group"

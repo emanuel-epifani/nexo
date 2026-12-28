@@ -5,8 +5,7 @@ import { randomUUID } from 'crypto';
 import { NexoClient } from '../../../src/client';
 import { NotConnectedError, ResourceConfigurationConflictError, ResourceNotFoundError } from '../../../src/errors';
 
-// @scenario queue_exists
-it('should return exists=true after create, false before', async () => {
+it('queue_exists', async () => {
     const qName = `queue-exists-${randomUUID()}`;
     expect(await nexo.queue.exists(qName)).toBe(false);
     const q = await createQueue(qName);
@@ -15,8 +14,7 @@ it('should return exists=true after create, false before', async () => {
     expect(await nexo.queue.exists(qName)).toBe(false);
 });
 
-// @scenario queue_create_idempotent
-it('queue creation must be idempotent', async () => {
+it('queue_create_idempotent', async () => {
     const qName = `queue-provision-${randomUUID()}`;
     const options = { visibilityTimeoutMs: 1234, maxDeliveries: 4 };
 
@@ -32,8 +30,7 @@ it('queue creation must be idempotent', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_config_conflict_typed
-it('conflicting queue configuration must raise a typed error', async () => {
+it('queue_config_conflict_typed', async () => {
     const qName = `queue-conflict-${randomUUID()}`;
     const options = { visibilityTimeoutMs: 1234, maxDeliveries: 4 };
 
@@ -55,14 +52,12 @@ it('conflicting queue configuration must raise a typed error', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_get_missing
-it('should fail fast when getting a non-existent queue', async () => {
+it('queue_get_missing', async () => {
     const qName = `queue-get-missing-${randomUUID()}`;
     await expect(nexo.queue.get(qName)).rejects.toBeInstanceOf(ResourceNotFoundError);
 });
 
-// @scenario queue_exists_transport_error
-it('should propagate connection errors from exists', async () => {
+it('queue_exists_transport_error', async () => {
     const disconnected = new NexoClient();
     try {
         await expect(disconnected.queue.exists('emails')).rejects.toBeInstanceOf(NotConnectedError);
@@ -71,8 +66,7 @@ it('should propagate connection errors from exists', async () => {
     }
 });
 
-// @scenario queue_push_deleted_fails
-it('should fail push to deleted queue', async () => {
+it('queue_push_deleted_fails', async () => {
     const qName = `queue-push-deleted-${randomUUID()}`;
     const q = await createQueue(qName);
     await nexo.queue.delete(qName);

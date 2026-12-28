@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_dls_peek_after_park
 #[tokio::test]
-async fn test_dls_peek_after_park() {
+async fn stream_dls_peek_after_park() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -38,9 +37,8 @@ async fn test_dls_peek_after_park() {
     assert_eq!(dls[0].attempts, 2, "attempts should be 2");
 }
 
-// @scenario rust_stream_dls_move_to_stream_redelivers
 #[tokio::test]
-async fn test_dls_move_to_stream_redelivers() {
+async fn stream_dls_move_to_stream_redelivers() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -80,9 +78,8 @@ async fn test_dls_move_to_stream_redelivers() {
     );
 }
 
-// @scenario rust_stream_dls_move_to_stream_preserves_order
 #[tokio::test]
-async fn test_dls_move_to_stream_preserves_order() {
+async fn stream_dls_move_to_stream_preserves_order() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -136,9 +133,8 @@ async fn test_dls_move_to_stream_preserves_order() {
     assert_eq!(batch3[0].seq, 3, "seq-3 must be third");
 }
 
-// @scenario rust_stream_dls_delete_removes_entry
 #[tokio::test]
-async fn test_dls_delete_removes_entry() {
+async fn stream_dls_delete_removes_entry() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -171,9 +167,8 @@ async fn test_dls_delete_removes_entry() {
     assert_eq!(batch.len(), 0, "Deleted message should not be redelivered");
 }
 
-// @scenario rust_stream_dls_purge_clears_all
 #[tokio::test]
-async fn test_dls_purge_clears_all() {
+async fn stream_dls_purge_clears_all() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -211,9 +206,8 @@ async fn test_dls_purge_clears_all() {
 
 /// Deleting every parked point for a key resumes the lane at the key
 /// tail: later publishes flow again, deleted positions never resurface.
-// @scenario rust_stream_dls_auto_unblock_on_last_entry
 #[tokio::test]
-async fn test_dls_auto_unblock_on_last_entry() {
+async fn stream_dls_auto_unblock_on_last_entry() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -288,9 +282,8 @@ async fn test_dls_auto_unblock_on_last_entry() {
     );
 }
 
-// @scenario rust_stream_dls_persistence_across_restart
 #[tokio::test]
-async fn test_dls_persistence_across_restart() {
+async fn stream_dls_persistence_across_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -349,9 +342,8 @@ async fn test_dls_persistence_across_restart() {
 }
 
 // Keyless DLS messages must not be redelivered after restart.
-// @scenario rust_stream_keyless_dls_not_redelivered_after_restart
 #[tokio::test]
-async fn keyless_dls_not_redelivered_after_restart() {
+async fn stream_keyless_dls_not_redelivered_after_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap();
     let mut config = get_test_config(Some(path));
@@ -397,9 +389,8 @@ async fn keyless_dls_not_redelivered_after_restart() {
     }
 }
 
-// @scenario rust_stream_dls_move_to_stream_survives_restart
 #[tokio::test]
-async fn dls_move_to_stream_survives_restart() {
+async fn stream_dls_move_to_stream_survives_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap();
     let mut config = get_test_config(Some(path));
@@ -439,9 +430,8 @@ async fn dls_move_to_stream_survives_restart() {
     assert_eq!(messages[0].payload, Bytes::from("poison"));
 }
 
-// @scenario rust_stream_dls_under_load_with_max_deliveries
 #[tokio::test]
-async fn test_dls_under_load_with_max_deliveries() {
+async fn stream_dls_under_load_with_max_deliveries() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 100;

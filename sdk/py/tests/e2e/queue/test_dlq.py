@@ -9,8 +9,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-# @scenario queue_no_dlq_on_shutdown
-async def test_no_dlq_on_graceful_shutdown(nexo: NexoClient):
+async def test_queue_no_dlq_on_shutdown(nexo: NexoClient):
     q_name = f"queue-shutdown-{uuid.uuid4()}"
     q = await create_queue(
         nexo, q_name, visibility_timeout_ms=500, max_deliveries=3
@@ -43,8 +42,7 @@ async def test_no_dlq_on_graceful_shutdown(nexo: NexoClient):
     await sub2.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_retry_dlq
-async def test_move_failed_to_dlq(nexo: NexoClient):
+async def test_queue_retry_dlq(nexo: NexoClient):
     q_name = f"queue-dlq-{uuid.uuid4()}"
     q = await create_queue(
         nexo, q_name, max_deliveries=1, visibility_timeout_ms=100
@@ -64,8 +62,7 @@ async def test_move_failed_to_dlq(nexo: NexoClient):
     assert dlq_result["total"] == 1
     assert dlq_result["items"][0]["data"] == "fail_payload"
 
-# @scenario queue_dlq_workflow
-async def test_dlq_workflow_peek_move_delete_purge(nexo: NexoClient):
+async def test_queue_dlq_workflow(nexo: NexoClient):
     q_name = f"dlq-test-{uuid.uuid4()}"
     q = await create_queue(
         nexo, q_name, visibility_timeout_ms=5000, max_deliveries=1
@@ -137,8 +134,7 @@ async def test_dlq_workflow_peek_move_delete_purge(nexo: NexoClient):
 
     await nexo.queue.delete(q_name)
 
-# @scenario queue_nack_dlq
-async def test_nack_persists_failure_reason(nexo: NexoClient):
+async def test_queue_nack_dlq(nexo: NexoClient):
     q_name = f"nack-reason-{uuid.uuid4()}"
     q = await create_queue(
         nexo, q_name, max_deliveries=0, visibility_timeout_ms=10000

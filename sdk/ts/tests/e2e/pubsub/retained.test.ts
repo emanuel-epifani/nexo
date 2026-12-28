@@ -7,8 +7,7 @@ import { Subscription } from '../../../src/subscription';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario pubsub_clear_retained
-it('should clear retained messages', async () => {
+it('pubsub_clear_retained', async () => {
     const topic = `clear-retained-${randomUUID()}`;
 
     // Publish retained value
@@ -32,8 +31,7 @@ it('should clear retained messages', async () => {
     await secondSub.stop();
 });
 
-// @scenario pubsub_clear_no_spurious_delivery
-it('should not deliver a spurious message to current subscribers on clearRetained', async () => {
+it('pubsub_clear_no_spurious_delivery', async () => {
     const topic = `clear-spurious-${randomUUID()}`;
 
     await nexo.pubsub.topic<string>(topic).publish('dark', { retain: true });
@@ -54,8 +52,7 @@ it('should not deliver a spurious message to current subscribers on clearRetaine
     await nexo.pubsub.topic(topic).clearRetained();
 });
 
-// @scenario pubsub_reject_invalid_ttl
-it('should reject invalid ttl values', async () => {
+it('pubsub_reject_invalid_ttl', async () => {
     const topic = `ttl-invalid-${randomUUID()}`;
 
     // Negative ttl
@@ -71,8 +68,7 @@ it('should reject invalid ttl values', async () => {
         .rejects.toThrow();
 });
 
-// @scenario pubsub_retained_new_subscriber
-it('should deliver retained message to new subscriber', async () => {
+it('pubsub_retained_new_subscriber', async () => {
     const topic = `retained-new-${randomUUID()}`;
 
     await nexo.pubsub.topic<string>(topic).publish('retained-value', { retain: true });
@@ -86,8 +82,7 @@ it('should deliver retained message to new subscriber', async () => {
     await nexo.pubsub.topic(topic).clearRetained();
 });
 
-// @scenario pubsub_retained_overwrite
-it('should overwrite retained message on second publish', async () => {
+it('pubsub_retained_overwrite', async () => {
     const topic = `retained-overwrite-${randomUUID()}`;
 
     await nexo.pubsub.topic<string>(topic).publish('first', { retain: true });
@@ -102,8 +97,7 @@ it('should overwrite retained message on second publish', async () => {
     await nexo.pubsub.topic(topic).clearRetained();
 });
 
-// @scenario pubsub_retained_ttl_expiry
-it('should not deliver retained message after TTL expiry', async () => {
+it('pubsub_retained_ttl_expiry', async () => {
     const topic = `retained-ttl-${randomUUID()}`;
 
     await nexo.pubsub.topic<string>(topic).publish('temp-retained', { retain: true, ttl: 1 });
@@ -119,8 +113,7 @@ it('should not deliver retained message after TTL expiry', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_retained_wildcard_plus
-it('should deliver retained messages to wildcard + subscriber', async () => {
+it('pubsub_retained_wildcard_plus', async () => {
     const baseId = randomUUID();
 
     await nexo.pubsub.topic(`ret-plus-${baseId}/x`).publish('val-x', { retain: true });
@@ -137,8 +130,7 @@ it('should deliver retained messages to wildcard + subscriber', async () => {
     await nexo.pubsub.topic(`ret-plus-${baseId}/y`).clearRetained();
 });
 
-// @scenario pubsub_retained_wildcard_hash
-it('should deliver retained messages to wildcard # subscriber', async () => {
+it('pubsub_retained_wildcard_hash', async () => {
     const baseId = randomUUID();
 
     await nexo.pubsub.topic(`ret-hash-${baseId}/a/b/c`).publish('deep', { retain: true });
@@ -153,8 +145,7 @@ it('should deliver retained messages to wildcard # subscriber', async () => {
     await nexo.pubsub.topic(`ret-hash-${baseId}/a/b/c`).clearRetained();
 });
 
-// @scenario pubsub_retained_replay_once_per_subscription
-it('delivers one retained replay to each overlapping subscription', async () => {
+it('pubsub_retained_replay_once_per_subscription', async () => {
     const client = await NexoClient.connect();
     const base = `review-overlap-${randomUUID()}`;
     const topic = client.pubsub.topic<string>(`${base}/value`);

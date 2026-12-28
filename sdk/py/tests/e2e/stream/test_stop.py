@@ -11,8 +11,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
-# @scenario stream_stop_quickly
-async def test_stop_subscription_quickly(nexo: NexoClient):
+async def test_stream_stop_quickly(nexo: NexoClient):
     name = f"stream-fast-stop-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -24,8 +23,7 @@ async def test_stop_subscription_quickly(nexo: NexoClient):
 
     assert elapsed < 2.0
 
-# @scenario stream_stop_during_callback
-async def test_stop_commits_started_callback_before_leave(nexo: NexoClient):
+async def test_stream_stop_during_callback(nexo: NexoClient):
     name = f"stream-stop-processing-{uuid.uuid4()}"
     group = "stop-processing-group"
     stream = await create_stream(nexo, name)
@@ -60,8 +58,7 @@ async def test_stop_commits_started_callback_before_leave(nexo: NexoClient):
     assert redelivered == []
     await nexo.stream.delete(name)
 
-# @scenario stream_stop_callback_timeout
-async def test_stop_callback_timeout_is_reported(nexo: NexoClient):
+async def test_stream_stop_callback_timeout(nexo: NexoClient):
     name = f"stream-stop-timeout-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -83,8 +80,7 @@ async def test_stop_callback_timeout_is_reported(nexo: NexoClient):
 
     await nexo.stream.delete(name)
 
-# @scenario stream_stop_ack_failure
-async def test_stop_exposes_batch_update_failure(nexo: NexoClient):
+async def test_stream_stop_ack_failure(nexo: NexoClient):
     name = f"stream-stop-update-failure-{uuid.uuid4()}"
     group = "stop-update-failure-group"
     stream = await create_stream(nexo, name)
@@ -108,8 +104,7 @@ async def test_stop_exposes_batch_update_failure(nexo: NexoClient):
 
     await nexo.stream.delete(name)
 
-# @scenario stream_active_ack_failure
-async def test_active_subscription_rejoins_after_update_failure(nexo: NexoClient):
+async def test_stream_active_ack_failure(nexo: NexoClient):
     name = f"stream-active-update-failure-{uuid.uuid4()}"
     group = "active-update-failure-group"
     stream = await create_stream(nexo, name)
@@ -135,8 +130,7 @@ async def test_active_subscription_rejoins_after_update_failure(nexo: NexoClient
     await sub.stop()
     await nexo.stream.delete(name)
 
-# @scenario stream_stop_during_long_poll
-async def test_stop_quickly_during_long_poll_idle(nexo: NexoClient):
+async def test_stream_stop_during_long_poll(nexo: NexoClient):
     name = f"stream-stop-idle-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -150,8 +144,7 @@ async def test_stop_quickly_during_long_poll_idle(nexo: NexoClient):
 
     assert elapsed < 2.0
 
-# @scenario stream_no_delivery_after_stop
-async def test_no_delivery_after_stop(nexo: NexoClient):
+async def test_stream_no_delivery_after_stop(nexo: NexoClient):
     name = f"stream-stop-nodeliver-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -168,8 +161,7 @@ async def test_no_delivery_after_stop(nexo: NexoClient):
 
     assert len(received) == 1
 
-# @scenario stream_stop_mid_batch
-async def test_stop_mid_batch_keeps_prefix_and_redelivers_tail(nexo: NexoClient
+async def test_stream_stop_mid_batch(nexo: NexoClient
 ):
     name = f"stream-stop-midbatch-{uuid.uuid4()}"
     group = "stop-midbatch-group"

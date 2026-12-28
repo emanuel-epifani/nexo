@@ -7,8 +7,7 @@ from nexo import NexoClient, SlowConsumerError
 
 from tests.utils.wait_for import wait_for
 
-# @scenario pubsub_async_callbacks
-async def test_async_callback(nexo: NexoClient):
+async def test_pubsub_async_callbacks(nexo: NexoClient):
     topic = f"async-cb-{uuid.uuid4()}"
     received: list = []
 
@@ -22,8 +21,7 @@ async def test_async_callback(nexo: NexoClient):
     assert received[0]["msg"] == "hello"
     await sub.stop()
 
-# @scenario pubsub_slow_callback_no_block
-async def test_slow_callback_does_not_block_store(nexo: NexoClient):
+async def test_pubsub_slow_callback_no_block(nexo: NexoClient):
     pubsub_topic = f"slow-cb-{uuid.uuid4()}"
     store_key = f"store-key-{uuid.uuid4()}"
     callback_started = asyncio.Event()
@@ -45,8 +43,7 @@ async def test_slow_callback_does_not_block_store(nexo: NexoClient):
     assert elapsed < 0.3, f"Store operation blocked by PubSub callback: {elapsed:.3f}s"
     await sub.stop()
 
-# @scenario pubsub_parallel_subscriptions
-async def test_parallel_subscriptions(nexo: NexoClient):
+async def test_pubsub_parallel_subscriptions(nexo: NexoClient):
     topic_a = f"par-a-{uuid.uuid4()}"
     topic_b = f"par-b-{uuid.uuid4()}"
     order: list[str] = []
@@ -69,8 +66,7 @@ async def test_parallel_subscriptions(nexo: NexoClient):
     await sub_a.stop()
     await sub_b.stop()
 
-# @scenario pubsub_same_pattern_local
-async def test_two_local_listeners_share_pattern_and_stop_independently(nexo: NexoClient):
+async def test_pubsub_same_pattern_local(nexo: NexoClient):
     base_id = uuid.uuid4()
     pattern = nexo.pubsub.pattern(f"local-{base_id}/+")
     topic = nexo.pubsub.topic(f"local-{base_id}/value")
@@ -98,8 +94,7 @@ async def test_two_local_listeners_share_pattern_and_stop_independently(nexo: Ne
     assert received_a == ["both"]
     await sub_b.stop()
 
-# @scenario pubsub_local_overflow
-async def test_overflow_stops_only_local_listener(nexo: NexoClient):
+async def test_pubsub_local_overflow(nexo: NexoClient):
     topic = nexo.pubsub.topic(f"overflow-{uuid.uuid4()}")
     started = asyncio.Event()
     release = asyncio.Event()
@@ -119,8 +114,7 @@ async def test_overflow_stops_only_local_listener(nexo: NexoClient):
     release.set()
     await sub.wait_closed()
 
-# @scenario pubsub_subscription_stop
-async def test_unsubscribe_stops_delivery(nexo: NexoClient):
+async def test_pubsub_subscription_stop(nexo: NexoClient):
     topic = f"unsub-stop-{uuid.uuid4()}"
 
     received: list = []
@@ -135,8 +129,7 @@ async def test_unsubscribe_stops_delivery(nexo: NexoClient):
     await asyncio.sleep(0.3)
     assert len(received) == 1
 
-# @scenario pubsub_disconnect_cleanup
-async def test_disconnect_cleanup_does_not_break_topic(nexo: NexoClient):
+async def test_pubsub_disconnect_cleanup(nexo: NexoClient):
     topic = f"disconnect-cleanup-{uuid.uuid4()}"
 
     temp_client = await NexoClient.connect()
@@ -155,8 +148,7 @@ async def test_disconnect_cleanup_does_not_break_topic(nexo: NexoClient):
 
     await sub.stop()
 
-# @scenario pubsub_slow_consumer_disconnect
-async def test_slow_consumer_disconnect_does_not_affect_others(nexo: NexoClient):
+async def test_pubsub_slow_consumer_disconnect(nexo: NexoClient):
     topic = f"slow-consumer-{uuid.uuid4()}"
 
     fast_received: list = []
@@ -193,8 +185,7 @@ async def test_slow_consumer_disconnect_does_not_affect_others(nexo: NexoClient)
 
 # Review probes: regression tests reproducing known defects (must fail until fixed)
 
-# @scenario pubsub_callback_awaits_own_stop
-async def test_probe_callback_can_await_its_own_subscription_stop():
+async def test_pubsub_callback_awaits_own_stop():
     client = await NexoClient.connect()
     topic = client.pubsub.topic(f"review-self-stop-{uuid.uuid4()}")
     entered = asyncio.Event()
@@ -229,8 +220,7 @@ async def test_probe_callback_can_await_its_own_subscription_stop():
             except asyncio.CancelledError:
                 pass
 
-# @scenario pubsub_disconnect_closes_subscriptions
-async def test_probe_explicit_disconnect_closes_active_subscriptions():
+async def test_pubsub_disconnect_closes_subscriptions():
     client = await NexoClient.connect()
     subscription = await client.pubsub.topic(
         f"review-disconnect-{uuid.uuid4()}"
@@ -243,8 +233,7 @@ async def test_probe_explicit_disconnect_closes_active_subscriptions():
     assert active is False
     assert closed is True
 
-# @scenario pubsub_stop_while_disconnected
-async def test_stop_final_listener_while_disconnected():
+async def test_pubsub_stop_while_disconnected():
     client = await NexoClient.connect()
     sub = await client.pubsub.topic(
         f"review-stop-disconnected-{uuid.uuid4()}"

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_long_polling
 #[tokio::test]
-async fn test_long_polling() {
+async fn queue_long_polling() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_poll_{}", Uuid::new_v4());
     manager
@@ -51,9 +50,8 @@ async fn test_long_polling() {
     );
 }
 
-// @scenario rust_queue_long_polling_timeout
 #[tokio::test]
-async fn test_long_polling_timeout() {
+async fn queue_long_polling_timeout() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_poll_to_{}", Uuid::new_v4());
     manager
@@ -81,9 +79,8 @@ async fn test_long_polling_timeout() {
     );
 }
 
-// @scenario rust_queue_long_polling_uses_earliest_waiter_expiration
 #[tokio::test]
-async fn test_long_polling_uses_earliest_waiter_expiration() {
+async fn queue_long_polling_uses_earliest_waiter_expiration() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_poll_order_{}", Uuid::new_v4());
     manager
@@ -143,9 +140,8 @@ async fn test_long_polling_uses_earliest_waiter_expiration() {
     );
 }
 
-// @scenario rust_queue_long_polling_dispatch_both_waiters_get_messages
 #[tokio::test]
-async fn test_long_polling_dispatch_both_waiters_get_messages() {
+async fn queue_long_polling_dispatch_both_waiters_get_messages() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_poll_fifo_{}", Uuid::new_v4());
     manager

@@ -8,8 +8,7 @@ import { SlowConsumerError } from '../../../src/errors';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario pubsub_async_callbacks
-it('should support async callbacks', async () => {
+it('pubsub_async_callbacks', async () => {
     const topic = `async-cb-${randomUUID()}`;
     const received: any[] = [];
 
@@ -25,8 +24,7 @@ it('should support async callbacks', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_slow_callback_no_block
-it('should not block other operations when callback is slow', async () => {
+it('pubsub_slow_callback_no_block', async () => {
     const pubsubTopic = `slow-cb-${randomUUID()}`;
     const storeKey = `store-key-${randomUUID()}`;
     let callbackStarted = false;
@@ -47,8 +45,7 @@ it('should not block other operations when callback is slow', async () => {
     await sub.stop();
 });
 
-// @scenario pubsub_parallel_subscriptions
-it('should run parallel subscriptions independently', async () => {
+it('pubsub_parallel_subscriptions', async () => {
     const topicA = `par-a-${randomUUID()}`;
     const topicB = `par-b-${randomUUID()}`;
     const order: string[] = [];
@@ -71,8 +68,7 @@ it('should run parallel subscriptions independently', async () => {
     await subB.stop();
 });
 
-// @scenario pubsub_subscription_stop
-it('should stop delivery after subscription stop', async () => {
+it('pubsub_subscription_stop', async () => {
     const topic = `unsub-stop-${randomUUID()}`;
 
     const received: any[] = [];
@@ -88,8 +84,7 @@ it('should stop delivery after subscription stop', async () => {
     expect(received.length).toBe(1);
 });
 
-// @scenario pubsub_same_pattern_local
-it('should isolate two local listeners on the same pattern', async () => {
+it('pubsub_same_pattern_local', async () => {
     const baseId = randomUUID();
     const pattern = `local-${baseId}/+`;
     const topic = nexo.pubsub.topic(`local-${baseId}/value`);
@@ -126,8 +121,7 @@ it('should isolate two local listeners on the same pattern', async () => {
     await subB.closed;
 });
 
-// @scenario pubsub_local_overflow
-it('should stop only the overflowing local listener', async () => {
+it('pubsub_local_overflow', async () => {
     const topic = nexo.pubsub.topic<string>(`overflow-${randomUUID()}`);
     let release!: () => void;
     let markStarted!: () => void;
@@ -149,8 +143,7 @@ it('should stop only the overflowing local listener', async () => {
     await sub.closed;
 });
 
-// @scenario pubsub_disconnect_cleanup
-it('should clean up subscriber on disconnect without breaking topic', async () => {
+it('pubsub_disconnect_cleanup', async () => {
     const topic = `disconnect-cleanup-${randomUUID()}`;
 
     const tempClient = await NexoClient.connect();
@@ -172,8 +165,7 @@ it('should clean up subscriber on disconnect without breaking topic', async () =
     await sub.stop();
 });
 
-// @scenario pubsub_slow_consumer_disconnect
-it('should not affect other subscribers when one is disconnected by server (slow consumer)', async () => {
+it('pubsub_slow_consumer_disconnect', async () => {
     const topic = `slow-consumer-${randomUUID()}`;
 
     // Fast subscriber on shared client
@@ -211,8 +203,7 @@ it('should not affect other subscribers when one is disconnected by server (slow
     await slowClient.disconnect();
 });
 
-// @scenario pubsub_callback_awaits_own_stop
-it('allows a callback to await its own subscription stop', async () => {
+it('pubsub_callback_awaits_own_stop', async () => {
     const client = await NexoClient.connect();
     const topic = client.pubsub.topic<string>(`review-self-stop-${randomUUID()}`);
     let subscription!: Subscription;
@@ -239,8 +230,7 @@ it('allows a callback to await its own subscription stop', async () => {
     }
 });
 
-// @scenario pubsub_disconnect_closes_subscriptions
-it('closes active subscriptions on explicit client disconnect', async () => {
+it('pubsub_disconnect_closes_subscriptions', async () => {
     const client = await NexoClient.connect();
     const subscription = await client.pubsub
         .topic(`review-disconnect-${randomUUID()}`)
@@ -256,8 +246,7 @@ it('closes active subscriptions on explicit client disconnect', async () => {
     expect(closed).toBe(true);
 });
 
-// @scenario pubsub_stop_while_disconnected
-it('stops the final listener cleanly while the socket is disconnected', async () => {
+it('pubsub_stop_while_disconnected', async () => {
     const client = await NexoClient.connect();
     const subscription = await client.pubsub
         .topic(`review-stop-disconnected-${randomUUID()}`)

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_ordering
 #[tokio::test]
-async fn test_stream_ordering() {
+async fn stream_ordering() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -28,9 +27,8 @@ async fn test_stream_ordering() {
     assert_eq!(msgs[2].seq, 3);
 }
 
-// @scenario rust_stream_per_key_ordering_same_key_serial
 #[tokio::test]
-async fn test_per_key_ordering_same_key_serial() {
+async fn stream_per_key_ordering_same_key_serial() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -65,9 +63,8 @@ async fn test_per_key_ordering_same_key_serial() {
     assert_eq!(batch3[0].seq, 2);
 }
 
-// @scenario rust_stream_per_key_ordering_different_keys_parallel
 #[tokio::test]
-async fn test_per_key_ordering_different_keys_parallel() {
+async fn stream_per_key_ordering_different_keys_parallel() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -109,9 +106,8 @@ async fn test_per_key_ordering_different_keys_parallel() {
     assert_eq!(batch2.len(), 0, "Same-key msg-3 must wait for msg-1 ack");
 }
 
-// @scenario rust_stream_per_key_ordering_ack_unblocks_blocked
 #[tokio::test]
-async fn test_per_key_ordering_ack_unblocks_blocked() {
+async fn stream_per_key_ordering_ack_unblocks_blocked() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -151,9 +147,8 @@ async fn test_per_key_ordering_ack_unblocks_blocked() {
     assert_eq!(batch4[0].seq, 3);
 }
 
-// @scenario rust_stream_per_key_ordering_no_key_unaffected
 #[tokio::test]
-async fn test_per_key_ordering_no_key_unaffected() {
+async fn stream_per_key_ordering_no_key_unaffected() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -181,9 +176,8 @@ async fn test_per_key_ordering_no_key_unaffected() {
     );
 }
 
-// @scenario rust_stream_per_key_ordering_park_all_same_key
 #[tokio::test]
-async fn test_per_key_ordering_park_all_same_key() {
+async fn stream_per_key_ordering_park_all_same_key() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -232,9 +226,8 @@ async fn test_per_key_ordering_park_all_same_key() {
     );
 }
 
-// @scenario rust_stream_per_key_ordering_timeout_does_not_break_ordering
 #[tokio::test]
-async fn test_per_key_ordering_timeout_does_not_break_ordering() {
+async fn stream_per_key_ordering_timeout_does_not_break_ordering() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -288,9 +281,8 @@ async fn test_per_key_ordering_timeout_does_not_break_ordering() {
     assert_eq!(batch3[0].seq, 2, "msg-2 delivered after msg-1 acked");
 }
 
-// @scenario rust_stream_per_key_ordering_mixed_key_and_no_key
 #[tokio::test]
-async fn test_per_key_ordering_mixed_key_and_no_key() {
+async fn stream_per_key_ordering_mixed_key_and_no_key() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -331,9 +323,8 @@ async fn test_per_key_ordering_mixed_key_and_no_key() {
     assert!(!seqs.contains(&3), "msg-3 (same key-A) must be blocked");
 }
 
-// @scenario rust_stream_per_key_ordering_stress
 #[tokio::test]
-async fn test_per_key_ordering_stress() {
+async fn stream_per_key_ordering_stress() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 5000;
@@ -387,9 +378,8 @@ async fn test_per_key_ordering_stress() {
 /// Per-key ordering from the consumer's perspective: same-key
 /// messages are delivered one at a time in publication order while
 /// keyless messages flow in parallel.
-// @scenario rust_stream_per_key_ordering_consumer_receives_same_key_in_publication_order
 #[tokio::test]
-async fn per_key_ordering_consumer_receives_same_key_in_publication_order() {
+async fn stream_per_key_ordering_consumer_receives_same_key_in_publication_order() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -477,9 +467,8 @@ async fn per_key_ordering_consumer_receives_same_key_in_publication_order() {
     );
 }
 
-// @scenario rust_stream_blocked_prefix_restart
 #[tokio::test]
-async fn test_blocked_prefix_restart() {
+async fn stream_blocked_prefix_restart() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = get_test_config(dir.path().to_str());
     let m = build_manager(cfg.clone()).await;
@@ -709,9 +698,8 @@ async fn drain_sparse_tail(m: &StreamManager, group: &str, name: &str, member: &
     seqs
 }
 
-// @scenario rust_stream_sparse_backlog_batches_per_key
 #[tokio::test]
-async fn test_sparse_backlog_batches_per_key() {
+async fn stream_sparse_backlog_batches_per_key() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = get_test_config(dir.path().to_str());
     let m = build_manager(cfg).await;
@@ -729,9 +717,8 @@ async fn test_sparse_backlog_batches_per_key() {
     m.shutdown().await;
 }
 
-// @scenario rust_stream_sparse_backlog_restart
 #[tokio::test]
-async fn test_sparse_backlog_restart() {
+async fn stream_sparse_backlog_restart() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = get_test_config(dir.path().to_str());
     let m = build_manager(cfg.clone()).await;
@@ -753,9 +740,8 @@ async fn test_sparse_backlog_restart() {
     m.shutdown().await;
 }
 
-// @scenario rust_stream_pages_favor_key_backlog
 #[tokio::test]
-async fn test_pages_favor_key_backlog() {
+async fn stream_pages_favor_key_backlog() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = get_test_config(dir.path().to_str());
     let m = build_manager(cfg).await;

@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_batch_consume
 #[tokio::test]
-async fn test_batch_consume() {
+async fn queue_batch_consume() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_batch_{}", Uuid::new_v4());
     manager
@@ -42,9 +41,8 @@ async fn test_batch_consume() {
     assert!(batch3.is_empty());
 }
 
-// @scenario rust_queue_batch_push_single_item
 #[tokio::test]
-async fn test_batch_push_single_item() {
+async fn queue_batch_push_single_item() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("batch_single_{}", Uuid::new_v4());
     manager
@@ -61,9 +59,8 @@ async fn test_batch_push_single_item() {
     assert_eq!(msg.payload, Bytes::from("hello"));
 }
 
-// @scenario rust_queue_batch_push_multiple_items
 #[tokio::test]
-async fn test_batch_push_multiple_items() {
+async fn queue_batch_push_multiple_items() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("batch_multi_{}", Uuid::new_v4());
     manager
@@ -95,9 +92,8 @@ async fn test_batch_push_multiple_items() {
     );
 }
 
-// @scenario rust_queue_batch_push_mixed_priorities
 #[tokio::test]
-async fn test_batch_push_mixed_priorities() {
+async fn queue_batch_push_mixed_priorities() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("batch_prio_{}", Uuid::new_v4());
     manager
@@ -126,9 +122,8 @@ async fn test_batch_push_mixed_priorities() {
     );
 }
 
-// @scenario rust_queue_batch_push_empty
 #[tokio::test]
-async fn test_batch_push_empty() {
+async fn queue_batch_push_empty() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("batch_empty_{}", Uuid::new_v4());
     manager
@@ -143,9 +138,8 @@ async fn test_batch_push_empty() {
     );
 }
 
-// @scenario rust_queue_batch_push_nonexistent_queue
 #[tokio::test]
-async fn test_batch_push_nonexistent_queue() {
+async fn queue_batch_push_nonexistent_queue() {
     let (manager, _tmp) = setup_queue_manager().await;
     let result = manager
         .push_batch("nonexistent".to_string(), vec![(Bytes::from("data"), 0)])

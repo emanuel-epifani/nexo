@@ -3,8 +3,7 @@ import { NexoClient } from '../../../src/client';
 import { ConnectionClosedError, RequestTimeoutError } from '../../../src/errors';
 import { randomUUID } from 'crypto';
 
-// @scenario conn_reject_pending_on_disconnect
-it('should reject pending requests on disconnect', async () => {
+it('conn_reject_pending_on_disconnect', async () => {
     const client = await NexoClient.connect();
     const qName = `disconnect-pending-${randomUUID()}`;
     await client.queue.create(qName);
@@ -29,8 +28,7 @@ it('should reject pending requests on disconnect', async () => {
     await assertion;
 });
 
-// @scenario conn_signal_listeners
-it('should register and remove SIGINT/SIGTERM listeners per client', async () => {
+it('conn_signal_listeners', async () => {
     const beforeCount = process.listenerCount('SIGINT');
 
     const client = await NexoClient.connect();
@@ -46,8 +44,7 @@ it('should register and remove SIGINT/SIGTERM listeners per client', async () =>
     expect(process.listenerCount('SIGTERM')).toBe(beforeCount);
 });
 
-// @scenario conn_multiple_clients_listeners
-it('should register listeners for multiple clients independently', async () => {
+it('conn_multiple_clients_listeners', async () => {
     const beforeCount = process.listenerCount('SIGINT');
 
     const clientA = await NexoClient.connect();
@@ -67,8 +64,7 @@ it('should register listeners for multiple clients independently', async () => {
     expect(process.listenerCount('SIGINT')).toBe(beforeCount);
 });
 
-// @scenario conn_request_timeout
-it('should reject with RequestTimeoutError when server does not respond in time', async () => {
+it('conn_request_timeout', async () => {
     const client = await NexoClient.connect();
     const qName = `timeout-${randomUUID()}`;
     await client.queue.create(qName);
@@ -88,8 +84,7 @@ it('should reject with RequestTimeoutError when server does not respond in time'
     client.disconnect();
 });
 
-// @scenario conn_fire_and_forget_disconnected
-it('should silently drop fire-and-forget invokes when disconnected', async () => {
+it('conn_fire_and_forget_disconnected', async () => {
     const client = await NexoClient.connect();
     const conn = (client as any).conn;
     client.disconnect();

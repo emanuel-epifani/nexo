@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_log_retention
 #[tokio::test]
-async fn test_stream_log_retention() {
+async fn stream_log_retention() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 
@@ -48,9 +47,8 @@ async fn test_stream_log_retention() {
     );
 }
 
-// @scenario rust_stream_clamp_head_with_high_pending
 #[tokio::test]
-async fn test_clamp_head_with_high_pending() {
+async fn stream_clamp_head_with_high_pending() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 5000;
@@ -81,9 +79,8 @@ async fn test_clamp_head_with_high_pending() {
 
 /// Retention options set via StreamCreateOptions must override
 /// system defaults.
-// @scenario rust_stream_retention_override_via_create_options_enforces_max_bytes
 #[tokio::test]
-async fn retention_override_via_create_options_enforces_max_bytes() {
+async fn stream_retention_override_via_create_options_enforces_max_bytes() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path_str = temp_dir.path().to_str().unwrap().to_string();
 

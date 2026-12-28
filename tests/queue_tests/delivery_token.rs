@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_ack_with_valid_token_succeeds
 #[tokio::test]
-async fn test_ack_with_valid_token_succeeds() {
+async fn queue_ack_with_valid_token_succeeds() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_ack_{}", Uuid::new_v4());
     manager
@@ -26,9 +25,8 @@ async fn test_ack_with_valid_token_succeeds() {
     );
 }
 
-// @scenario rust_queue_ack_with_stale_token_returns_false
 #[tokio::test]
-async fn test_ack_with_stale_token_returns_false() {
+async fn queue_ack_with_stale_token_returns_false() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_stale_{}", Uuid::new_v4());
     manager
@@ -57,9 +55,8 @@ async fn test_ack_with_stale_token_returns_false() {
     );
 }
 
-// @scenario rust_queue_nack_with_stale_token_returns_false
 #[tokio::test]
-async fn test_nack_with_stale_token_returns_false() {
+async fn queue_nack_with_stale_token_returns_false() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_nack_stale_{}", Uuid::new_v4());
     manager
@@ -88,9 +85,8 @@ async fn test_nack_with_stale_token_returns_false() {
     );
 }
 
-// @scenario rust_queue_token_changes_on_requeue
 #[tokio::test]
-async fn test_token_changes_on_requeue() {
+async fn queue_token_changes_on_requeue() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_change_{}", Uuid::new_v4());
     let config = QueueCreateOptions {
@@ -132,9 +128,8 @@ async fn test_token_changes_on_requeue() {
     );
 }
 
-// @scenario rust_queue_ack_with_zero_token_on_inflight_is_stale
 #[tokio::test]
-async fn test_ack_with_zero_token_on_inflight_is_stale() {
+async fn queue_ack_with_zero_token_on_inflight_is_stale() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_zero_{}", Uuid::new_v4());
     manager
@@ -155,9 +150,8 @@ async fn test_ack_with_zero_token_on_inflight_is_stale() {
     );
 }
 
-// @scenario rust_queue_ack_with_old_token_after_timeout_fails_before_repop
 #[tokio::test]
-async fn test_ack_with_old_token_after_timeout_fails_before_repop() {
+async fn queue_ack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_stale_ack_{}", Uuid::new_v4());
     let config = QueueCreateOptions {
@@ -193,9 +187,8 @@ async fn test_ack_with_old_token_after_timeout_fails_before_repop() {
     );
 }
 
-// @scenario rust_queue_nack_with_old_token_after_timeout_fails_before_repop
 #[tokio::test]
-async fn test_nack_with_old_token_after_timeout_fails_before_repop() {
+async fn queue_nack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_stale_nack_{}", Uuid::new_v4());
     let config = QueueCreateOptions {
@@ -237,9 +230,8 @@ async fn test_nack_with_old_token_after_timeout_fails_before_repop() {
     );
 }
 
-// @scenario rust_queue_ack_after_expired_lease_fails
 #[tokio::test]
-async fn test_ack_after_expired_lease_fails() {
+async fn queue_ack_after_expired_lease_fails() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_expired_ack_{}", Uuid::new_v4());
     let config = QueueCreateOptions {

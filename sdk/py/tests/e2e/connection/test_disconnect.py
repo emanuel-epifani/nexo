@@ -10,8 +10,7 @@ from nexo import NexoClient
 from nexo.errors import ConnectionClosedError, RequestTimeoutError
 from nexo.wire import wire_codec
 
-# @scenario conn_reject_pending_on_disconnect
-async def test_reject_pending_requests_on_disconnect():
+async def test_conn_reject_pending_on_disconnect():
     client = await NexoClient.connect()
     q_name = f"disconnect-pending-{uuid.uuid4()}"
     await client.queue.create(q_name)
@@ -34,8 +33,7 @@ async def test_reject_pending_requests_on_disconnect():
     with pytest.raises(ConnectionClosedError):
         await consume_task
 
-# @scenario conn_signal_listeners
-async def test_signal_listeners_registered_and_removed():
+async def test_conn_signal_listeners():
     # Python signal handlers are process-global, so we verify
     # that disconnect restores the default handler.
     client = await NexoClient.connect()
@@ -50,8 +48,7 @@ async def test_signal_listeners_registered_and_removed():
     assert signal.getsignal(signal.SIGINT) is signal.SIG_DFL
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
-# @scenario conn_multiple_clients_listeners
-async def test_multiple_clients_independent_listeners():
+async def test_conn_multiple_clients_listeners():
     client_a = await NexoClient.connect()
     client_b = await NexoClient.connect()
 
@@ -66,8 +63,7 @@ async def test_multiple_clients_independent_listeners():
     client_b.disconnect()
     assert client_b._conn.is_connected is False
 
-# @scenario conn_request_timeout
-async def test_request_timeout():
+async def test_conn_request_timeout():
     client = await NexoClient.connect()
     q_name = f"timeout-{uuid.uuid4()}"
     await client.queue.create(q_name)
@@ -85,8 +81,7 @@ async def test_request_timeout():
     await client.queue.delete(q_name)
     client.disconnect()
 
-# @scenario conn_fire_and_forget_disconnected
-async def test_fire_and_forget_when_disconnected():
+async def test_conn_fire_and_forget_disconnected():
     client = await NexoClient.connect()
     conn = client._conn
     client.disconnect()

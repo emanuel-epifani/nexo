@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_leave_cancels_inflight_fetch
 #[tokio::test]
-async fn test_leave_cancels_inflight_fetch() {
+async fn stream_leave_cancels_inflight_fetch() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -46,9 +45,8 @@ async fn test_leave_cancels_inflight_fetch() {
     );
 }
 
-// @scenario rust_stream_multi_consumer_parallel_fetch
 #[tokio::test]
-async fn test_multi_consumer_parallel_fetch() {
+async fn stream_multi_consumer_parallel_fetch() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -86,9 +84,8 @@ async fn test_multi_consumer_parallel_fetch() {
     }
 }
 
-// @scenario rust_stream_disconnect_redelivers_inflight_to_another_consumer
 #[tokio::test]
-async fn test_disconnect_redelivers_inflight_to_another_consumer() {
+async fn stream_disconnect_redelivers_inflight_to_another_consumer() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -130,9 +127,8 @@ async fn test_disconnect_redelivers_inflight_to_another_consumer() {
 
 /// A stale receipt must never consume a lease: after a timeout
 /// redelivery issues a fresh receipt, the old one is fenced.
-// @scenario rust_stream_stale_receipt_ack_is_fenced
 #[tokio::test]
-async fn test_stale_receipt_ack_is_fenced() {
+async fn stream_stale_receipt_ack_is_fenced() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.ack_wait_ms = 50;
@@ -198,9 +194,8 @@ async fn test_stale_receipt_ack_is_fenced() {
     ack_delivery(&manager, group, name, &consumer, &second[0]).await;
 }
 
-// @scenario rust_stream_fetch_without_join
 #[tokio::test]
-async fn test_fetch_without_join() {
+async fn stream_fetch_without_join() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = Config::global().stream.clone();
     config.persistence_path = temp_dir.path().to_str().unwrap().to_string();
@@ -226,9 +221,8 @@ async fn test_fetch_without_join() {
     assert!(result.is_err(), "Fetch without join should fail");
 }
 
-// @scenario rust_stream_epoch_fencing_old_epoch_rejected
 #[tokio::test]
-async fn test_epoch_fencing_old_epoch_rejected() {
+async fn stream_epoch_fencing_old_epoch_rejected() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -303,9 +297,8 @@ async fn test_epoch_fencing_old_epoch_rejected() {
     ack_delivery(&manager, group, name, &consumer_b, &msgs_b[0]).await;
 }
 
-// @scenario rust_stream_multi_consumer_stress
 #[tokio::test]
-async fn test_multi_consumer_stress() {
+async fn stream_multi_consumer_stress() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 5000;
@@ -346,9 +339,8 @@ async fn test_multi_consumer_stress() {
     assert!(msgs3.is_empty());
 }
 
-// @scenario rust_stream_disconnect_redelivery_stress
 #[tokio::test]
-async fn test_disconnect_redelivery_stress() {
+async fn stream_disconnect_redelivery_stress() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.max_ack_pending = 1000;

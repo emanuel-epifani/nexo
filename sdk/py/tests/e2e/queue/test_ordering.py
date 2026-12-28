@@ -8,8 +8,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-# @scenario queue_priority
-async def test_priority_high_before_low(nexo: NexoClient):
+async def test_queue_priority(nexo: NexoClient):
     q_name = f"queue-prio-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -27,8 +26,7 @@ async def test_priority_high_before_low(nexo: NexoClient):
 
     assert received == ["high", "low"]
 
-# @scenario queue_fifo_same_priority
-async def test_fifo_ordering_same_priority(nexo: NexoClient):
+async def test_queue_fifo_same_priority(nexo: NexoClient):
     q_name = f"queue-fifo-same-prio-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 

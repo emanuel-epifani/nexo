@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_provisioning_result_describe_and_conflict
 #[tokio::test]
-async fn test_provisioning_result_describe_and_conflict() {
+async fn queue_provisioning_result_describe_and_conflict() {
     let (manager, _tmp) = setup_queue_manager().await;
     let name = format!("feature_definition_{}", Uuid::new_v4());
     let options = QueueCreateOptions {
@@ -41,9 +40,8 @@ async fn test_provisioning_result_describe_and_conflict() {
     );
 }
 
-// @scenario rust_queue_delete_queue
 #[tokio::test]
-async fn test_delete_queue() {
+async fn queue_delete_queue() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("adv_del_{}", Uuid::new_v4());
     manager

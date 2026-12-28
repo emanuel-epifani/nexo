@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_cleanup_on_disconnect
 #[tokio::test]
-async fn test_cleanup_on_disconnect() {
+async fn pubsub_cleanup_on_disconnect() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
 
@@ -32,9 +31,8 @@ async fn test_cleanup_on_disconnect() {
     );
 }
 
-// @scenario rust_pubsub_same_client_multiple_subscriptions
 #[tokio::test]
-async fn test_same_client_multiple_subscriptions() {
+async fn pubsub_same_client_multiple_subscriptions() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "multi_sub".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -59,9 +57,8 @@ async fn test_same_client_multiple_subscriptions() {
     assert!(result.is_err(), "Should not receive duplicate message");
 }
 
-// @scenario rust_pubsub_unsubscribe_without_subscribe
 #[tokio::test]
-async fn test_unsubscribe_without_subscribe() {
+async fn pubsub_unsubscribe_without_subscribe() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "never_subbed".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -76,9 +73,8 @@ async fn test_unsubscribe_without_subscribe() {
     assert_eq!(count, Ok(0), "Should have no subscribers");
 }
 
-// @scenario rust_pubsub_disconnect_during_subscribe
 #[tokio::test]
-async fn test_disconnect_during_subscribe() {
+async fn pubsub_disconnect_during_subscribe() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "race".to_string();
     let (tx, _rx) = mpsc::channel(8192);
@@ -106,9 +102,8 @@ async fn test_disconnect_during_subscribe() {
     disconnect_task.await.unwrap();
 }
 
-// @scenario rust_pubsub_unsubscribe_invalid_pattern_does_not_remove_valid_subscription
 #[tokio::test]
-async fn test_unsubscribe_invalid_pattern_does_not_remove_valid_subscription() {
+async fn pubsub_unsubscribe_invalid_pattern_does_not_remove_valid_subscription() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -134,9 +129,8 @@ async fn test_unsubscribe_invalid_pattern_does_not_remove_valid_subscription() {
     assert_eq!(msg.payload, Bytes::from("data"));
 }
 
-// @scenario rust_pubsub_unsubscribe_never_subscribed_is_noop
 #[tokio::test]
-async fn test_unsubscribe_never_subscribed_is_noop() {
+async fn pubsub_unsubscribe_never_subscribed_is_noop() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
     let (tx, mut rx) = mpsc::channel(8192);

@@ -20,7 +20,7 @@ src/
   transport/tcp/          # codec.rs (frame) · session.rs (conn↔session_id) · dispatch.rs (op→manager) · connection.rs (loop, fanout)
   wire/wire_codec.rs      # GENERATED — never edit
 test-matrix.md            # scenario catalog — single source of truth for test parity (SDK E2E + Rust)
-scripts/check-test-parity.mjs  # matrix ↔ implementation parity gate (+ node:test self-tests)
+scripts/check-test-parity.mjs  # matrix ↔ implementation parity gate
 tests/                    # Rust integration: <broker>_tests/main.rs + per-behavior modules, stress_tests/ per broker, common/ helpers
 sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts (stream/ is a package: types, commands, decoder, subscription, dls, group, stream) · data.ts · errors.ts
 sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py (stream/ package mirrors TS) · data.py · errors.py
@@ -77,7 +77,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 ## Cross-cutting rules
 
 - **Alignment**: any feature/behavior change is verified across `src/`, `sdk/ts/`, `sdk/py/`, `docs/` — state explicitly if one is not impacted.
-- **Test parity**: matrix-first — declare the scenario row in `test-matrix.md` before implementing, then tag the test with `// @scenario <id>` (Rust/TS) or `# @scenario <id>` (Python) directly above its declaration. `node scripts/check-test-parity.mjs` enforces exactly one implementation per language per active row; unit tests (fakes/mocks) are untracked. Unit tests only for algorithmically complex logic.
+- **Test parity**: matrix-first — declare the scenario row in `test-matrix.md` before implementing; the test's name IS the scenario ID (TS `it('<id>')`, Python `def test_<id>`, Rust `fn <id>`), no tags or annotations. `node scripts/check-test-parity.mjs` enforces exactly one implementation per language per active row and rejects any runnable test that is not a matrix scenario; unit tests (fakes/mocks) are untracked. Unit tests only for algorithmically complex logic.
 - **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests/main.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
 - **Complexity**: no accidental O(n)+ scans on hot paths — pick better data structures (domain-inherent O(n) like fan-out/drain is fine).
 - **Lint**: strict clippy/rustc denies (`unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` — Cargo.toml) — `cargo clippy --all-targets` must be clean.
@@ -92,7 +92,7 @@ scripts/check.sh                   # local gate: codegen sync + clippy + tests +
 cargo run                          # local server on 127.0.0.1:7654 (env via .env, see config.rs)
 cargo clippy --all-targets         # lint — must be clean
 cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, stress_tests, codec_fixtures)
-node scripts/check-test-parity.mjs # matrix ↔ test parity gate (+ node --test scripts/check-test-parity.test.mjs)
+node scripts/check-test-parity.mjs # matrix ↔ test parity gate
 cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture
 cd sdk/ts && npm test              # vitest: `unit` project (no server) + `server` project E2E/stress (spawns server on :7654)
 cd sdk/ts && npm run build

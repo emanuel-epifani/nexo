@@ -7,8 +7,7 @@ import { NotConnectedError, ResourceConfigurationConflictError, ResourceNotFound
 
 import { publish, subscribe, clientA } from './helpers';
 
-// @scenario stream_exists
-it('should return exists=true after create, false before', async () => {
+it('stream_exists', async () => {
     const name = `stream-exists-${randomUUID()}`;
     expect(await nexo.stream.exists(name)).toBe(false);
     await nexo.stream.create(name);
@@ -17,8 +16,7 @@ it('should return exists=true after create, false before', async () => {
     expect(await nexo.stream.exists(name)).toBe(false);
 });
 
-// @scenario stream_create_idempotent
-it('stream creation must be idempotent', async () => {
+it('stream_create_idempotent', async () => {
     const name = `stream-provision-${randomUUID()}`;
     const options = { retention: { maxAgeMs: 5000, maxBytes: 100000 } };
 
@@ -34,8 +32,7 @@ it('stream creation must be idempotent', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_config_conflict_typed
-it('conflicting stream configuration must raise a typed error', async () => {
+it('stream_config_conflict_typed', async () => {
     const name = `stream-conflict-${randomUUID()}`;
     const options = { retention: { maxAgeMs: 5000, maxBytes: 100000 } };
 
@@ -57,19 +54,16 @@ it('conflicting stream configuration must raise a typed error', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_invalid_name
-it('should reject stream names that escape the stream directory', async () => {
+it('stream_invalid_name', async () => {
     await expect(nexo.stream.create('../outside')).rejects.toThrow('Invalid stream name');
 });
 
-// @scenario stream_get_missing
-it('should fail fast when getting a non-existent stream', async () => {
+it('stream_get_missing', async () => {
     const name = `stream-get-missing-${randomUUID()}`;
     await expect(nexo.stream.get(name)).rejects.toBeInstanceOf(ResourceNotFoundError);
 });
 
-// @scenario stream_exists_transport_error
-it('should propagate connection errors from exists', async () => {
+it('stream_exists_transport_error', async () => {
     const disconnected = new NexoClient();
     try {
         await expect(disconnected.stream.exists('events')).rejects.toBeInstanceOf(NotConnectedError);
@@ -78,8 +72,7 @@ it('should propagate connection errors from exists', async () => {
     }
 });
 
-// @scenario stream_ops_after_delete_fail
-it('should fail operations after delete', async () => {
+it('stream_ops_after_delete_fail', async () => {
     const name = `stream-del-ops-${randomUUID()}`;
     await nexo.stream.create(name);
     await nexo.stream.delete(name);

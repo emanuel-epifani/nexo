@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_retry_and_dlq
 #[tokio::test]
-async fn test_retry_and_dlq() {
+async fn queue_retry_and_dlq() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_dlq_{}", Uuid::new_v4());
 
@@ -84,9 +83,8 @@ async fn test_retry_and_dlq() {
         .unwrap();
 }
 
-// @scenario rust_queue_dlq_delete_and_purge
 #[tokio::test]
-async fn test_dlq_delete_and_purge() {
+async fn queue_dlq_delete_and_purge() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("dlq_ops_{}", Uuid::new_v4());
 
@@ -143,9 +141,8 @@ async fn test_dlq_delete_and_purge() {
     assert_eq!(dlq_msgs.len(), 0, "DLQ should be empty after purge");
 }
 
-// @scenario rust_queue_dlq_persistence_after_restart
 #[tokio::test]
-async fn test_dlq_persistence_after_restart() {
+async fn queue_dlq_persistence_after_restart() {
     // Test that ensures DLQ (now internal to queue actor) survives a restart
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
@@ -224,9 +221,8 @@ async fn test_dlq_persistence_after_restart() {
     }
 }
 
-// @scenario rust_queue_failure_reason_survives_restart
 #[tokio::test]
-async fn test_failure_reason_survives_restart() {
+async fn queue_failure_reason_survives_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();
@@ -291,9 +287,8 @@ async fn test_failure_reason_survives_restart() {
     }
 }
 
-// @scenario rust_queue_dlq_seq_persists_and_peek_order
 #[tokio::test]
-async fn test_dlq_seq_persists_and_peek_order() {
+async fn queue_dlq_seq_persists_and_peek_order() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
     let mut sys_config = nexo::config::Config::global().queue.clone();

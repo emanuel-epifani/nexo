@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_concurrent_publish_disconnect
 #[tokio::test]
-async fn test_concurrent_publish_disconnect() {
+async fn pubsub_concurrent_publish_disconnect() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "concurrent".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -29,9 +28,8 @@ async fn test_concurrent_publish_disconnect() {
     disconnect_task.await.unwrap();
 }
 
-// @scenario rust_pubsub_concurrent_disconnect_and_publish
 #[tokio::test]
-async fn concurrent_disconnect_and_publish() {
+async fn pubsub_concurrent_disconnect_and_publish() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let manager = Arc::new(manager);
 
@@ -63,9 +61,8 @@ async fn concurrent_disconnect_and_publish() {
     p.unwrap();
 }
 
-// @scenario rust_pubsub_slow_subscriber_gets_disconnected
 #[tokio::test]
-async fn slow_subscriber_gets_disconnected() {
+async fn pubsub_slow_subscriber_gets_disconnected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     let (tx, _rx) = mpsc::channel(2);
@@ -84,9 +81,8 @@ async fn slow_subscriber_gets_disconnected() {
     );
 }
 
-// @scenario rust_pubsub_slow_subscriber_subscription_removed_from_tree
 #[tokio::test]
-async fn slow_subscriber_subscription_removed_from_tree() {
+async fn pubsub_slow_subscriber_subscription_removed_from_tree() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     let (tx, _rx) = mpsc::channel(2);
@@ -109,9 +105,8 @@ async fn slow_subscriber_subscription_removed_from_tree() {
     );
 }
 
-// @scenario rust_pubsub_slow_subscriber_does_not_block_others
 #[tokio::test]
-async fn slow_subscriber_does_not_block_others() {
+async fn pubsub_slow_subscriber_does_not_block_others() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     let (slow_tx, _slow_rx) = mpsc::channel(2);

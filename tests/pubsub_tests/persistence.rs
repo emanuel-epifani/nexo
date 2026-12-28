@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_retained_persistence_across_restart
 #[tokio::test]
-async fn test_retained_persistence_across_restart() {
+async fn pubsub_retained_persistence_across_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
 
@@ -51,9 +50,8 @@ async fn test_retained_persistence_across_restart() {
     // temp_dir gets dropped here at end of test
 }
 
-// @scenario rust_pubsub_retained_update_and_clear_persist_across_restart
 #[tokio::test]
-async fn test_retained_update_and_clear_persist_across_restart() {
+async fn pubsub_retained_update_and_clear_persist_across_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
 
@@ -108,9 +106,8 @@ async fn test_retained_update_and_clear_persist_across_restart() {
     }
 }
 
-// @scenario rust_pubsub_expired_retained_not_loaded_after_restart
 #[tokio::test]
-async fn test_expired_retained_not_loaded_after_restart() {
+async fn pubsub_expired_retained_not_loaded_after_restart() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
 
@@ -152,9 +149,8 @@ async fn test_expired_retained_not_loaded_after_restart() {
     }
 }
 
-// @scenario rust_pubsub_cleanup_expired_retained_background
 #[tokio::test]
-async fn test_cleanup_expired_retained_background() {
+async fn pubsub_cleanup_expired_retained_background() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "temp/sensor";
 
@@ -186,9 +182,8 @@ async fn test_cleanup_expired_retained_background() {
     assert!(result.is_err(), "Should not receive expired retained");
 }
 
-// @scenario rust_pubsub_shutdown_flushes_retained_messages
 #[tokio::test]
-async fn test_shutdown_flushes_retained_messages() {
+async fn pubsub_shutdown_flushes_retained_messages() {
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().to_str().unwrap().to_string();
 
@@ -227,9 +222,8 @@ async fn test_shutdown_flushes_retained_messages() {
     }
 }
 
-// @scenario rust_pubsub_shutdown_must_stop_old_tasks_from_overwriting_a_new_manager
 #[tokio::test]
-async fn shutdown_must_stop_old_tasks_from_overwriting_a_new_manager() {
+async fn pubsub_shutdown_must_stop_old_tasks_from_overwriting_a_new_manager() {
     let temp = tempfile::tempdir().unwrap();
     let mut old_config = manager_config(&temp);
     old_config.retained_flush_ms = 5_000;
@@ -280,9 +274,8 @@ async fn shutdown_must_stop_old_tasks_from_overwriting_a_new_manager() {
     assert_eq!(message.payload, Bytes::from_static(b"current"));
 }
 
-// @scenario rust_pubsub_failed_flush_must_be_retried_without_another_publish
 #[tokio::test]
-async fn failed_flush_must_be_retried_without_another_publish() {
+async fn pubsub_failed_flush_must_be_retried_without_another_publish() {
     let temp = tempfile::tempdir().unwrap();
     let database_path = temp.path().join("retained.redb");
 
@@ -320,9 +313,8 @@ async fn failed_flush_must_be_retried_without_another_publish() {
     assert_eq!(message.payload, Bytes::from_static(b"new"));
 }
 
-// @scenario rust_pubsub_malformed_retained_store_must_fail_startup_not_start_empty
 #[tokio::test]
-async fn malformed_retained_store_must_fail_startup_not_start_empty() {
+async fn pubsub_malformed_retained_store_must_fail_startup_not_start_empty() {
     let temp = tempfile::tempdir().unwrap();
     let database_path = temp.path().join("retained.redb");
     std::fs::write(&database_path, b"not a redb file").unwrap();

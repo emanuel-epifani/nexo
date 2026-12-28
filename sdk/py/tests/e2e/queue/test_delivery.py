@@ -9,8 +9,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-# @scenario queue_full_lifecycle
-async def test_full_lifecycle_push_subscribe_ack(nexo: NexoClient):
+async def test_queue_full_lifecycle(nexo: NexoClient):
     q_name = f"queue-life-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
     payload = {"task": "process_me"}
@@ -33,8 +32,7 @@ async def test_full_lifecycle_push_subscribe_ack(nexo: NexoClient):
     assert not sub.active
     await nexo.queue.delete(q_name)
 
-# @scenario queue_empty_no_wait
-async def test_consume_empty_queue_no_wait_returns_immediately(nexo: NexoClient):
+async def test_queue_empty_no_wait(nexo: NexoClient):
     q_name = f"queue-empty-nowait-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -49,8 +47,7 @@ async def test_consume_empty_queue_no_wait_returns_immediately(nexo: NexoClient)
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_partial_batch
-async def test_partial_batch_when_fewer_than_batch_size(nexo: NexoClient):
+async def test_queue_partial_batch(nexo: NexoClient):
     q_name = f"queue-partial-batch-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -69,8 +66,7 @@ async def test_partial_batch_when_fewer_than_batch_size(nexo: NexoClient):
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_long_poll_wakeup
-async def test_long_polling_wakeup_on_push(nexo: NexoClient):
+async def test_queue_long_poll_wakeup(nexo: NexoClient):
     q_name = f"queue-longpoll-wake-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -93,8 +89,7 @@ async def test_long_polling_wakeup_on_push(nexo: NexoClient):
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_subscribe_payload
-async def test_subscribe_receives_payload(nexo: NexoClient):
+async def test_queue_subscribe_payload(nexo: NexoClient):
     q_name = f"queue-token-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -106,8 +101,7 @@ async def test_subscribe_receives_payload(nexo: NexoClient):
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_redelivery_after_callback_failure
-async def test_redelivery_after_callback_failure(nexo: NexoClient):
+async def test_queue_redelivery_after_callback_failure(nexo: NexoClient):
     q_name = f"queue-redeliver-{uuid.uuid4()}"
     q = await create_queue(
         nexo, q_name, visibility_timeout_ms=100, max_deliveries=5
@@ -128,8 +122,7 @@ async def test_redelivery_after_callback_failure(nexo: NexoClient):
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_stop_cancels_long_poll
-async def test_stop_returns_quickly_when_long_polling(nexo: NexoClient):
+async def test_queue_stop_cancels_long_poll(nexo: NexoClient):
     import time
 
     q_name = f"queue-stop-longpoll-{uuid.uuid4()}"

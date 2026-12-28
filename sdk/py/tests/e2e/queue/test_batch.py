@@ -8,8 +8,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-# @scenario queue_push_batch
-async def test_push_batch(nexo: NexoClient):
+async def test_queue_push_batch(nexo: NexoClient):
     q_name = f"batch-push-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -31,8 +30,7 @@ async def test_push_batch(nexo: NexoClient):
     assert all(uuid.UUID(hex=message_id).version == 7 for message_id in ids)
     await nexo.queue.delete(q_name)
 
-# @scenario queue_push_batch_mixed_priority
-async def test_push_batch_mixed_priorities(nexo: NexoClient):
+async def test_queue_push_batch_mixed_priority(nexo: NexoClient):
     q_name = f"batch-prio-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 
@@ -55,8 +53,7 @@ async def test_push_batch_mixed_priorities(nexo: NexoClient):
     await sub.stop()
     await nexo.queue.delete(q_name)
 
-# @scenario queue_push_batch_empty
-async def test_empty_push_batch(nexo: NexoClient):
+async def test_queue_push_batch_empty(nexo: NexoClient):
     q_name = f"batch-empty-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
 

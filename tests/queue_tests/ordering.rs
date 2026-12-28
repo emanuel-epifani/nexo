@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_queue_fifo_ordering
 #[tokio::test]
-async fn test_fifo_ordering() {
+async fn queue_fifo_ordering() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_fifo_{}", Uuid::new_v4());
     manager
@@ -33,9 +32,8 @@ async fn test_fifo_ordering() {
     assert_eq!(m3.payload, Bytes::from("msg3"));
 }
 
-// @scenario rust_queue_priority_ordering
 #[tokio::test]
-async fn test_priority_ordering() {
+async fn queue_priority_ordering() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_priority_{}", Uuid::new_v4());
     manager
@@ -66,9 +64,8 @@ async fn test_priority_ordering() {
     assert_eq!(m3.payload, Bytes::from("low"));
 }
 
-// @scenario rust_queue_priority_than_fifo_ordering
 #[tokio::test]
-async fn test_priority_than_fifo_ordering() {
+async fn queue_priority_than_fifo_ordering() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_priority_{}", Uuid::new_v4());
     manager

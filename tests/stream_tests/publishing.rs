@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_stream_publish_nonexistent_stream
 #[tokio::test]
-async fn test_publish_nonexistent_stream() {
+async fn stream_publish_nonexistent_stream() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = Config::global().stream.clone();
     config.persistence_path = temp_dir.path().to_str().unwrap().to_string();
@@ -23,9 +22,8 @@ async fn test_publish_nonexistent_stream() {
     );
 }
 
-// @scenario rust_stream_batch_publish_single_item
 #[tokio::test]
-async fn test_batch_publish_single_item() {
+async fn stream_batch_publish_single_item() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -48,9 +46,8 @@ async fn test_batch_publish_single_item() {
     assert_eq!(msgs[0].payload, Bytes::from("hello"));
 }
 
-// @scenario rust_stream_batch_publish_multiple_items
 #[tokio::test]
-async fn test_batch_publish_multiple_items() {
+async fn stream_batch_publish_multiple_items() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -75,9 +72,8 @@ async fn test_batch_publish_multiple_items() {
     }
 }
 
-// @scenario rust_stream_batch_publish_with_keys
 #[tokio::test]
-async fn test_batch_publish_with_keys() {
+async fn stream_batch_publish_with_keys() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -102,9 +98,8 @@ async fn test_batch_publish_with_keys() {
     assert!(msgs[2].key.is_empty());
 }
 
-// @scenario rust_stream_batch_publish_empty
 #[tokio::test]
-async fn test_batch_publish_empty() {
+async fn stream_batch_publish_empty() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -122,9 +117,8 @@ async fn test_batch_publish_empty() {
     assert!(msgs.is_empty());
 }
 
-// @scenario rust_stream_batch_publish_nonexistent_stream
 #[tokio::test]
-async fn test_batch_publish_nonexistent_stream() {
+async fn stream_batch_publish_nonexistent_stream() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -136,9 +130,8 @@ async fn test_batch_publish_nonexistent_stream() {
 }
 
 // Concurrent publish must preserve contiguous seqs.
-// @scenario rust_stream_concurrent_publish_preserves_contiguous_seqs
 #[tokio::test]
-async fn concurrent_publish_preserves_contiguous_seqs() {
+async fn stream_concurrent_publish_preserves_contiguous_seqs() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -193,9 +186,8 @@ async fn concurrent_publish_preserves_contiguous_seqs() {
 
 /// A publish rejected at admission must not consume a sequence: the
 /// next valid publish still gets seq 1.
-// @scenario rust_stream_rejected_publish_does_not_commit_sequence
 #[tokio::test]
-async fn rejected_publish_does_not_commit_sequence() {
+async fn stream_rejected_publish_does_not_commit_sequence() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;
@@ -224,9 +216,8 @@ async fn rejected_publish_does_not_commit_sequence() {
     assert_eq!(messages[0].payload, Bytes::from("committed"));
 }
 
-// @scenario rust_stream_bounded_storage_queue_waits_without_dropping_publishes
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bounded_storage_queue_waits_without_dropping_publishes() {
+async fn stream_bounded_storage_queue_waits_without_dropping_publishes() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     config.storage_queue_capacity = 1;
@@ -277,9 +268,8 @@ async fn bounded_storage_queue_waits_without_dropping_publishes() {
 
 /// Read-after-write consistency through the store: every committed
 /// publish is immediately readable, ranges included.
-// @scenario rust_stream_read_after_write_consistent
 #[tokio::test]
-async fn read_after_write_consistent() {
+async fn stream_read_after_write_consistent() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
     let manager = build_manager(config).await;

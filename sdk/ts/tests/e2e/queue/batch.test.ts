@@ -3,8 +3,7 @@ import { createQueue, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-// @scenario queue_push_batch
-it('should push batch of messages', async () => {
+it('queue_push_batch', async () => {
     const qName = `batch-push-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -26,8 +25,7 @@ it('should push batch of messages', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_push_batch_mixed_priority
-it('should push batch with mixed priorities', async () => {
+it('queue_push_batch_mixed_priority', async () => {
     const qName = `batch-prio-${randomUUID()}`;
     const q = await createQueue(qName);
 
@@ -50,8 +48,7 @@ it('should push batch with mixed priorities', async () => {
     await nexo.queue.delete(qName);
 });
 
-// @scenario queue_push_batch_empty
-it('should handle empty pushBatch gracefully', async () => {
+it('queue_push_batch_empty', async () => {
     const qName = `batch-empty-${randomUUID()}`;
     const q = await createQueue(qName);
 

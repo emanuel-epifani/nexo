@@ -4,8 +4,7 @@ import uuid
 
 from nexo import NexoClient
 
-# @scenario store_basic_crud
-async def test_basic_crud(nexo: NexoClient):
+async def test_store_basic_crud(nexo: NexoClient):
     key = f"crud:{uuid.uuid4()}"
     value = "persistent_value"
 
@@ -16,19 +15,16 @@ async def test_basic_crud(nexo: NexoClient):
     await nexo.store.map.delete(key)
     assert await nexo.store.map.get(key) is None
 
-# @scenario store_get_nonexistent
-async def test_get_nonexistent_returns_none(nexo: NexoClient):
+async def test_store_get_nonexistent(nexo: NexoClient):
     key = f"missing:{uuid.uuid4()}"
     assert await nexo.store.map.get(key) is None
 
-# @scenario store_del_nonexistent
-async def test_del_nonexistent_is_idempotent(nexo: NexoClient):
+async def test_store_del_nonexistent(nexo: NexoClient):
     key = f"del-missing:{uuid.uuid4()}"
     await nexo.store.map.delete(key)
     assert await nexo.store.map.get(key) is None
 
-# @scenario store_overwrite
-async def test_overwrite_existing_key(nexo: NexoClient):
+async def test_store_overwrite(nexo: NexoClient):
     key = f"overwrite:{uuid.uuid4()}"
     await nexo.store.map.set(key, "first")
     assert await nexo.store.map.get(key) == "first"
@@ -38,8 +34,7 @@ async def test_overwrite_existing_key(nexo: NexoClient):
 
     await nexo.store.map.delete(key)
 
-# @scenario store_large_value
-async def test_large_value_1mb(nexo: NexoClient):
+async def test_store_large_value(nexo: NexoClient):
     key = f"large:{uuid.uuid4()}"
     large_value = "x" * (1024 * 1024)
     await nexo.store.map.set(key, large_value)

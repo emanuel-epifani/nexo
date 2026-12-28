@@ -2,8 +2,7 @@ import { it, expect } from 'vitest';
 import { nexo } from '../../nexo';
 import { randomUUID } from 'crypto';
 
-// @scenario store_basic_crud
-it('should perform basic CRUD operations', async () => {
+it('store_basic_crud', async () => {
     const key = `crud:${randomUUID()}`;
     const value = 'persistent_value';
 
@@ -21,21 +20,18 @@ it('should perform basic CRUD operations', async () => {
     expect(await nexo.store.map.get(key)).toBeNull();
 });
 
-// @scenario store_get_nonexistent
-it('should return null for get on non-existent key', async () => {
+it('store_get_nonexistent', async () => {
     const key = `missing:${randomUUID()}`;
     expect(await nexo.store.map.get(key)).toBeNull();
 });
 
-// @scenario store_del_nonexistent
-it('should succeed del on non-existent key (idempotent)', async () => {
+it('store_del_nonexistent', async () => {
     const key = `del-missing:${randomUUID()}`;
     await nexo.store.map.delete(key);
     expect(await nexo.store.map.get(key)).toBeNull();
 });
 
-// @scenario store_overwrite
-it('should overwrite existing key with new value', async () => {
+it('store_overwrite', async () => {
     const key = `overwrite:${randomUUID()}`;
     await nexo.store.map.set(key, 'first');
     expect(await nexo.store.map.get(key)).toBe('first');
@@ -46,8 +42,7 @@ it('should overwrite existing key with new value', async () => {
     await nexo.store.map.delete(key);
 });
 
-// @scenario store_large_value
-it('should handle large values (1MB)', async () => {
+it('store_large_value', async () => {
     const key = `large:${randomUUID()}`;
     const largeValue = 'x'.repeat(1024 * 1024);
     await nexo.store.map.set(key, largeValue);

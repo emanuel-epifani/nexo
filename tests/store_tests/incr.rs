@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_store_incr_new_key_starts_from_zero
 #[tokio::test]
-async fn test_incr_new_key_starts_from_zero() {
+async fn store_incr_new_key_starts_from_zero() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_new_{}", Uuid::new_v4());
 
@@ -10,9 +9,8 @@ async fn test_incr_new_key_starts_from_zero() {
     assert_eq!(result, 1);
 }
 
-// @scenario rust_store_incr_existing_integer
 #[tokio::test]
-async fn test_incr_existing_integer() {
+async fn store_incr_existing_integer() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_existing_{}", Uuid::new_v4());
 
@@ -25,9 +23,8 @@ async fn test_incr_existing_integer() {
     assert_eq!(stored, encode_int(15));
 }
 
-// @scenario rust_store_incr_negative_delta
 #[tokio::test]
-async fn test_incr_negative_delta() {
+async fn store_incr_negative_delta() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_neg_{}", Uuid::new_v4());
 
@@ -36,9 +33,8 @@ async fn test_incr_negative_delta() {
     assert_eq!(result, 7);
 }
 
-// @scenario rust_store_incr_non_integer_value_errors
 #[tokio::test]
-async fn test_incr_non_integer_value_errors() {
+async fn store_incr_non_integer_value_errors() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_str_{}", Uuid::new_v4());
 
@@ -54,9 +50,8 @@ async fn test_incr_non_integer_value_errors() {
     );
 }
 
-// @scenario rust_store_incr_overflow_errors
 #[tokio::test]
-async fn test_incr_overflow_errors() {
+async fn store_incr_overflow_errors() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_overflow_{}", Uuid::new_v4());
 
@@ -69,9 +64,8 @@ async fn test_incr_overflow_errors() {
     assert_eq!(result.unwrap_err(), "increment would overflow");
 }
 
-// @scenario rust_store_incr_preserves_ttl
 #[tokio::test]
-async fn test_incr_preserves_ttl() {
+async fn store_incr_preserves_ttl() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_ttl_{}", Uuid::new_v4());
 
@@ -93,9 +87,8 @@ async fn test_incr_preserves_ttl() {
     );
 }
 
-// @scenario rust_store_incr_on_expired_key_starts_from_zero
 #[tokio::test]
-async fn test_incr_on_expired_key_starts_from_zero() {
+async fn store_incr_on_expired_key_starts_from_zero() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_expired_{}", Uuid::new_v4());
 
@@ -112,9 +105,8 @@ async fn test_incr_on_expired_key_starts_from_zero() {
     assert_eq!(result, 1);
 }
 
-// @scenario rust_store_incr_negative_on_new_key
 #[tokio::test]
-async fn test_incr_negative_on_new_key() {
+async fn store_incr_negative_on_new_key() {
     let (manager, _tmp) = setup_store_manager().await;
     let key = format!("incr_neg_new_{}", Uuid::new_v4());
 

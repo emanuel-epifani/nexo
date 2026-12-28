@@ -7,8 +7,7 @@ import { ResourceNotFoundError } from '../../../src/errors';
 
 import { getStream, publish, subscribe, seek, clientA } from './helpers';
 
-// @scenario stream_happy_path
-it('should support Happy Path (Publish/Subscribe)', async () => {
+it('stream_happy_path', async () => {
     const name = `stream-basic-${randomUUID()}`;
     await nexo.stream.create(name);
 
@@ -22,8 +21,7 @@ it('should support Happy Path (Publish/Subscribe)', async () => {
     await sub.stop();
 });
 
-// @scenario stream_subscribe_nonexistent
-it('should fail subscribe when stream does not exist', async () => {
+it('stream_subscribe_nonexistent', async () => {
     const name = `stream-missing-${randomUUID()}`;
     await expect(
         subscribe(clientA, name, 'missing-group', () => {
@@ -31,8 +29,7 @@ it('should fail subscribe when stream does not exist', async () => {
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
 });
 
-// @scenario stream_consumer_disconnect
-it('should handle consumer disconnect with zero data loss', async () => {
+it('stream_consumer_disconnect', async () => {
     const tempClientA = await NexoClient.connect();
     const tempClientB = await NexoClient.connect();
 
@@ -74,8 +71,7 @@ it('should handle consumer disconnect with zero data loss', async () => {
     await tempClientB.disconnect();
 });
 
-// @scenario stream_seek
-it('should support Seek (Beginning/End)', async () => {
+it('stream_seek', async () => {
     const name = `stream-seek-${randomUUID()}`;
     const group = 'seek-group';
     await nexo.stream.create(name);
@@ -109,8 +105,7 @@ it('should support Seek (Beginning/End)', async () => {
     await subStart.stop();
 });
 
-// @scenario stream_invalid_runtime_options
-it('should reject invalid seek and subscription polling options', async () => {
+it('stream_invalid_runtime_options', async () => {
     const name = `stream-invalid-options-${randomUUID()}`;
     await nexo.stream.create(name);
     const group = (await getStream(nexo, name)).group('group');
@@ -124,8 +119,7 @@ it('should reject invalid seek and subscription polling options', async () => {
     await nexo.stream.delete(name);
 });
 
-// @scenario stream_invalid_executor_options
-it('should reject invalid continuous-executor subscribe options before joining', async () => {
+it('stream_invalid_executor_options', async () => {
     const name = `stream-opt-validation-${randomUUID()}`;
     await nexo.stream.create(name);
     const group = (await getStream(nexo, name)).group('group');

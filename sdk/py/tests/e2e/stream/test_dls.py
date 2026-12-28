@@ -7,8 +7,7 @@ from nexo import (
 )
 from tests.e2e.stream.helpers import create_stream
 
-# @scenario stream_peek_dls_empty
-async def test_peek_dls_empty_returns_empty(nexo: NexoClient):
+async def test_stream_peek_dls_empty(nexo: NexoClient):
     name = f"stream-dls-empty-{uuid.uuid4()}"
     group = "g-dls-empty"
     stream = await create_stream(nexo, name)
@@ -21,8 +20,7 @@ async def test_peek_dls_empty_returns_empty(nexo: NexoClient):
     assert callable(dls.delete)
     await nexo.stream.delete(name)
 
-# @scenario stream_purge_dls_empty
-async def test_purge_dls_empty_returns_zero(nexo: NexoClient):
+async def test_stream_purge_dls_empty(nexo: NexoClient):
     name = f"stream-dls-purge-empty-{uuid.uuid4()}"
     group = "g-dls-purge"
     stream = await create_stream(nexo, name)

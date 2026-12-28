@@ -1,8 +1,7 @@
 use super::*;
 
-// @scenario rust_pubsub_basic_pub_sub
 #[tokio::test]
-async fn test_basic_pub_sub() {
+async fn pubsub_basic_pub_sub() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -25,9 +24,8 @@ async fn test_basic_pub_sub() {
     assert_eq!(msg.payload, payload);
 }
 
-// @scenario rust_pubsub_wildcard_plus_single_level
 #[tokio::test]
-async fn test_wildcard_plus_single_level() {
+async fn pubsub_wildcard_plus_single_level() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "wild_plus".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -58,9 +56,8 @@ async fn test_wildcard_plus_single_level() {
     assert_eq!(count, Ok(0));
 }
 
-// @scenario rust_pubsub_wildcard_hash_multi_level
 #[tokio::test]
-async fn test_wildcard_hash_multi_level() {
+async fn pubsub_wildcard_hash_multi_level() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "wild_hash".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -88,9 +85,8 @@ async fn test_wildcard_hash_multi_level() {
     assert_eq!(rx.recv().await.unwrap().topic, "logs/app/backend/error");
 }
 
-// @scenario rust_pubsub_global_hash_subscriber
 #[tokio::test]
-async fn test_global_hash_subscriber() {
+async fn pubsub_global_hash_subscriber() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "global".to_string();
     let (tx, mut rx) = mpsc::channel(8192);
@@ -120,9 +116,8 @@ async fn test_global_hash_subscriber() {
     assert!(topics.contains(&"any/random/topic".to_string()));
 }
 
-// @scenario rust_pubsub_multiple_clients_same_topic
 #[tokio::test]
-async fn test_multiple_clients_same_topic() {
+async fn pubsub_multiple_clients_same_topic() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let topic = "broadcast/news";
 
@@ -148,9 +143,8 @@ async fn test_multiple_clients_same_topic() {
     }
 }
 
-// @scenario rust_pubsub_multiple_wildcards_same_message
 #[tokio::test]
-async fn test_multiple_wildcards_same_message() {
+async fn pubsub_multiple_wildcards_same_message() {
     let (manager, _tmp) = setup_pubsub_manager().await;
 
     // Client subscribes to multiple overlapping patterns

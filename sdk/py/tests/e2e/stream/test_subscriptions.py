@@ -12,8 +12,7 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
-# @scenario stream_happy_path
-async def test_happy_path_publish_subscribe(nexo: NexoClient):
+async def test_stream_happy_path(nexo: NexoClient):
     name = f"stream-basic-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
 
@@ -32,16 +31,14 @@ async def test_happy_path_publish_subscribe(nexo: NexoClient):
     assert not sub.active
     await nexo.stream.delete(name)
 
-# @scenario stream_subscribe_nonexistent
-async def test_subscribe_nonexistent_stream(nexo: NexoClient):
+async def test_stream_subscribe_nonexistent(nexo: NexoClient):
     name = f"stream-missing-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
     await nexo.stream.delete(name)
     with pytest.raises(ResourceNotFoundError):
         await stream.group("missing-group").subscribe(lambda _: None)
 
-# @scenario stream_consumer_disconnect
-async def test_consumer_disconnect_zero_data_loss(nexo: NexoClient):
+async def test_stream_consumer_disconnect(nexo: NexoClient):
     temp_a = await NexoClient.connect()
     temp_b = await NexoClient.connect()
 
@@ -79,8 +76,7 @@ async def test_consumer_disconnect_zero_data_loss(nexo: NexoClient):
         temp_b.disconnect()
         raise
 
-# @scenario stream_seek
-async def test_seek_beginning_and_end(nexo: NexoClient):
+async def test_stream_seek(nexo: NexoClient):
     name = f"stream-seek-{uuid.uuid4()}"
     group = "seek-group"
     stream = await create_stream(nexo, name)
@@ -109,8 +105,7 @@ async def test_seek_beginning_and_end(nexo: NexoClient):
 
     await sub_start.stop()
 
-# @scenario stream_invalid_runtime_options
-async def test_reject_invalid_seek_and_subscription_options(nexo: NexoClient):
+async def test_stream_invalid_runtime_options(nexo: NexoClient):
     name = f"stream-invalid-options-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
     group = stream.group("group")
@@ -124,8 +119,7 @@ async def test_reject_invalid_seek_and_subscription_options(nexo: NexoClient):
         await group.subscribe(lambda _: None, stop_timeout_ms=0)
     await nexo.stream.delete(name)
 
-# @scenario stream_invalid_executor_options
-async def test_reject_invalid_continuous_executor_options(nexo: NexoClient):
+async def test_stream_invalid_executor_options(nexo: NexoClient):
     name = f"stream-opt-validation-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
     group = stream.group("group")
