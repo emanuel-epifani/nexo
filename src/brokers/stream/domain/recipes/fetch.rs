@@ -326,7 +326,7 @@ pub(super) fn fetch(
             selected.push(Selected::Keyed(Box::new(KeyedSel {
                 key_id: c.key_id,
                 fresh: c.fresh,
-                receipt: Uuid::new_v4().into_bytes(),
+                receipt: Uuid::now_v7().into_bytes(),
                 first_pos: c.head_pos,
                 upper_pos,
                 logical: c.ev.logical,
@@ -364,7 +364,7 @@ pub(super) fn fetch(
             events_left -= 1;
             selected.push(Selected::Keyless(KeylessSel {
                 seq,
-                receipt: Uuid::new_v4().into_bytes(),
+                receipt: Uuid::now_v7().into_bytes(),
                 meta: ev,
             }));
         }
