@@ -1,6 +1,6 @@
 # Nexo Stream: dal fan-out V2 alla discovery lazy (modello D)
 
-> Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32` (schema 2); l'implementazione del modello D (schema 3 — schema del database, non versione del protocollo) vive nello stesso commit di questo file. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
+> Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32`; l'implementazione del modello D vive nello stesso commit di questo file. Lo schema del database è unico e non versionato: database incompatibili vengono rifiutati dalla validazione. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
 >
 > **Aggiornamento 27 dicembre 2026**: un secondo intervento corregge una regressione del modello D con i limiti di default degli SDK e aggiunge pagine in profondità e commit condivisi tra fetch. Leggi §8 per primo: contiene i numeri da usare. Le tabelle del §5 restano come storico.
 
@@ -106,7 +106,7 @@ Algoritmo di discovery (in fetch, prima della selezione):
 
 ## 5. Risultati sul broker completo
 
-Fonte congelata: [tests/stress_tests/stream-lazy.md](tests/stress_tests/stream-lazy.md) — build release locali, macOS arm64, V2 `8638f32` vs schema 3; mediane di tre trial TCP con alternanza, DB fresco per trial, loopback, 8 publisher, batch da 100, eventi JSON da 512 byte; fetch 512 messaggi/512 chiavi/512 per chiave/10 MiB; uno stream, 64 chiavi round-robin, due gruppi attivi, un membro per gruppo salvo diversa nota. Ogni evento sorgente conta una volta, non una per gruppo; il timing live include l'ultimo ACK confermato. Il client verifica in diretta ID, chiave, payload, duplicati, esiti degli ACK e ordine di producer/chiave **per worker**, non tra worker. Sono confronti di workload, non stime di capacità.
+Fonte congelata: [tests/stress_tests/stream-lazy.md](tests/stress_tests/stream-lazy.md) — build release locali, macOS arm64, V2 `8638f32` vs modello D; mediane di tre trial TCP con alternanza, DB fresco per trial, loopback, 8 publisher, batch da 100, eventi JSON da 512 byte; fetch 512 messaggi/512 chiavi/512 per chiave/10 MiB; uno stream, 64 chiavi round-robin, due gruppi attivi, un membro per gruppo salvo diversa nota. Ogni evento sorgente conta una volta, non una per gruppo; il timing live include l'ultimo ACK confermato. Il client verifica in diretta ID, chiave, payload, duplicati, esiti degli ACK e ordine di producer/chiave **per worker**, non tra worker. Sono confronti di workload, non stime di capacità.
 
 | Carico | Eventi | V2 eventi/s | Lazy eventi/s | Variazione |
 | --- | ---: | ---: | ---: | ---: |
@@ -152,7 +152,7 @@ Singole run dai file di stress (non mediane storiche; la pipeline Rust viene dal
 - Python: publish concorrente 48.410 → 49.854; batch 394.382 → 405.090; subscribe+ACK 66.169 → 66.109; sequenziale 7.796 → 8.192.
 - Rust: publish concorrente x16 142.215 → 162.385; batch 100 con 20.000 chiavi e 4 gruppi 24.089 → 187.898; pipeline 64 chiavi: g1 17.443 → 20.838, g4 6.319 → 7.140 eventi/s sorgente.
 
-## 6. Verifiche, migrazione e riproduzione
+## 6. Verifiche e riproduzione
 
 Stato delle verifiche all'atto del commit:
 
@@ -161,7 +161,7 @@ Stato delle verifiche all'atto del commit:
 - Codegen sync, parità matrix, clippy `--all-targets` (warning preesistenti non correlati), suite Rust complete, type check TS/Python, build SDK — verdi.
 - **Il gate globale `scripts/check.sh` NON è verde**: 5 failure TS Pub/Sub; nella run Python completa manuale 3 failure Pub/Sub e teardown rimasto appeso. Nessuna prova che siano preesistenti su baseline pulita, ma nessuna modifica al codice Pub/Sub in questo commit. Da chiarire prima di qualsiasi release — nessuna affermazione di release è fatta qui.
 
-Test chiave per nome: scenari di parità `stream_blocked_prefix_refill` e `rust_stream_blocked_prefix_restart`; regressioni interne `confirmation_ahead_of_scan_keeps_sparse_fence_without_duplicates` e `upgrade_v2_invalid_schema_rolls_back`.
+Test chiave per nome: scenari di parità `stream_blocked_prefix_refill` e `rust_stream_blocked_prefix_restart`; regressioni interne `confirmation_ahead_of_scan_keeps_sparse_fence_without_duplicates` e `incompatible_schema_fails_closed`.
 
 Processo: matrix-first in [test-matrix.md](test-matrix.md), regole in [AGENTS.md](AGENTS.md). Comandi mirati:
 
@@ -180,7 +180,7 @@ Le suite SDK vanno eseguite **in sequenza** con la porta 7654 libera (la global-
 
 Artefatti locali opzionali in `scratch/stream-lab/archive/model-d/`: i log `model-d-paired-final.jsonl`, `model-d-profile-{before,final}.jsonl`, `model-d-blocked-final.jsonl`, `model-d-gate.log` e gli script `model_d_tcp.py`, `model_d_blocked.py`, `model_d_profile.py`, `model_d_maintenance.py` dipendono da staging e nomi locali, **non sono versionati**, possono mancare e non costituiscono una riproduzione a comando singolo: un clone pulito richiede un harness TCP equivalente.
 
-Migrazione 2 → 3: atomica in una transazione al primo open; epoch V2 inizializzate ripartono da `last_seq` e perdono le lane vuote ridondanti; epoch incomplete ripartono da `start_after_seq` conservando le fence. La ricostruzione dell'indice costa tempo e disco proporzionali alla storia trattenuta; la validazione controlla gli oggetti e le colonne di schema richiesti — **non tutti i dati** — prima del commit, con rollback su schema non conforme. Backup a broker fermo, nessun downgrade possibile. **Nessun database utente è stato migrato.**
+Schema unico e non versionato: un database nuovo viene creato dallo schema corrente; uno esistente viene validato e, se manca di oggetti o colonne richiesti, l'apertura fallisce senza modificarlo. In pre-produzione i database locali incompatibili vanno rimossi e ricreati.
 
 ## 7. Problemi aperti
 
@@ -199,7 +199,7 @@ Per riprendere in una nuova chat: «Leggi `AGENTS.md` e `STREAM_REFACTOR.md`. Pa
 
 **Perché.** Tutti i benchmark precedenti chiedevano 512 slot chiave per fetch. Gli SDK usano `concurrency=16`, `batchSize=100`, `keyBatchSize=32`. Con quei limiti e chiavi tipo `orderId` il modello D era più lento della V2: 1,3 eventi per lease contro 3,6-5, perché il batch si fermava a 1024-2048 eventi oltre la scansione.
 
-**Cosa cambia** (nessuna modifica a schema, wire o SDK):
+**Cosa cambia** (nessuna modifica a wire o SDK; schema unico e non versionato):
 
 1. Il batch cresce su tutto il backlog della chiave.
 2. Pagine in profondità (`MIN_KEY_DEPTH = 8`): meno chiavi per pagina, ciascuna con il suo backlog. Alzare la `concurrency` non rallenta più il recupero arretrati.
@@ -245,7 +245,7 @@ Harness locale: `scratch/stream-lab/real/` (`build.py`, `run.py`, `report.py`), 
 | DLS / park / replay | [src/brokers/stream/domain/recipes/dls.rs](src/brokers/stream/domain/recipes/dls.rs) |
 | lane, fence | [src/brokers/stream/domain/recipes/lanes.rs](src/brokers/stream/domain/recipes/lanes.rs) |
 | retention paginata | [src/brokers/stream/domain/recipes/retention.rs](src/brokers/stream/domain/recipes/retention.rs) |
-| schema, upgrade 2→3, recovery | [src/brokers/stream/domain/storage.rs](src/brokers/stream/domain/storage.rs) |
+| schema, validazione, recovery | [src/brokers/stream/domain/storage.rs](src/brokers/stream/domain/storage.rs) |
 | effetti scan_more | [src/brokers/stream/domain/ops.rs](src/brokers/stream/domain/ops.rs) |
 | writer engine | [src/brokers/stream/durable/engine.rs](src/brokers/stream/durable/engine.rs) |
 | catena di re-submit | [src/brokers/stream/worker.rs](src/brokers/stream/worker.rs), [src/brokers/stream/manager.rs](src/brokers/stream/manager.rs) |

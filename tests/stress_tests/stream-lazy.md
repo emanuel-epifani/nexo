@@ -3,7 +3,7 @@
 The tables below predate depth-first pages and shared fetch commits, and use
 512 key slots per fetch. See the last section for official SDK limits.
 
-Local release builds, macOS arm64, V2 `8638f32` vs schema 3. Both use
+Local release builds, macOS arm64, V2 `8638f32` vs modello D. Both use
 one SQLite writer, WAL, synchronous NORMAL, automatic checkpoints and the
 bounded channel. These are workload comparisons, not capacity estimates.
 
@@ -74,7 +74,7 @@ savings, and every active group still does independent work.
   trials. After reopening, lease recovery alone took 0.551 vs 0.448 ms and
   retained 69,632 vs 32 lanes. Expiring all events and finishing key pruning
   took 627 vs 62 ms; the longest transaction per trial had a median of
-  123 vs 2.94 ms. Startup migration is not included.
+  123 vs 2.94 ms. Startup schema validation is not included.
 - **Restricted key slots**: the in-process `bench_stream_drain_keyed_batches`
   case with 24,000 events, 64 keys, 16 key slots and 32 events per key dropped
   from 612k to 309k events/s with one slice of lookahead. Allowing two slices

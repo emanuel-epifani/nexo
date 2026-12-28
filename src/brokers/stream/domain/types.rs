@@ -19,9 +19,6 @@ pub const EVENT_LOGICAL_OVERHEAD_BYTES: u64 = 26;
 pub const DB_FILE_NAME: &str = "streams.sqlite3";
 /// Advisory process-ownership lock kept next to the database.
 pub const LOCK_FILE_NAME: &str = "streams.lock";
-/// On-disk schema version persisted in `schema_meta`.
-pub const SCHEMA_VERSION: i64 = 3;
-
 #[inline]
 pub fn encode_u64(value: u64) -> [u8; 8] {
     value.to_be_bytes()

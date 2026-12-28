@@ -2,13 +2,12 @@
 //!
 //! One database file (WAL) inside the persistence root holds every resource
 //! of the domain, so a commit is the only unit of durability. `Spec` carries
-//! the per-domain constants — file names, schema, version, validation — and
-//! the `synchronous` mode that defines the commit's crash contract.
+//! the per-domain constants — file names, schema, validation — and the
+//! `synchronous` mode that defines the commit's crash contract.
 //!
-//! Startup fails closed: an unrecognized directory layout, a schema that is
-//! not `spec.schema_version`, an unsafe symlink, or another live process
-//! holding the lock are all startup errors. Nothing is ever recreated over
-//! existing bytes.
+//! Startup fails closed: an unrecognized directory layout, an incompatible
+//! schema, an unsafe symlink, or another live process holding the lock are
+//! all startup errors. Nothing is ever recreated over existing bytes.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::Path;
@@ -26,18 +25,13 @@ pub struct Spec {
     pub db_file: &'static str,
     pub lock_file: &'static str,
     pub schema: &'static str,
-    pub schema_version: i64,
     /// `synchronous` pragma: "NORMAL" promises crash-consistency of the
     /// database file, not survival of a power loss; "FULL" fsyncs every
     /// commit batch.
     pub synchronous: &'static str,
-    /// Fail closed when a version-stamped database misses tables or indexes
-    /// (partial schema creation, manual tampering).
+    /// Fail closed when an existing database misses required tables or
+    /// indexes (partial schema creation, manual tampering).
     pub validate: fn(&Connection) -> Result<(), BrokerError>,
-    /// One-time migration from a known older `schema_meta` version, run
-    /// under the process lock before validation. Must fail closed on any
-    /// version it does not know — never reset or adopt parallel formats.
-    pub upgrade: fn(&Connection, i64) -> Result<(), BrokerError>,
 }
 
 /// Owns the SQLite connection and the process lock file.
@@ -105,50 +99,12 @@ impl Store {
         // the default cache of 16 would thrash on any mixed workload.
         conn.set_prepared_statement_cache_capacity(256);
 
-        let fresh = !table_exists(&conn, spec)?;
+        let fresh = !has_tables(&conn, spec)?;
         if fresh {
             conn.execute_batch(spec.schema).map_err(|e| {
                 BrokerError::storage(format!("Cannot create {} schema: {e}", spec.kind))
             })?;
-            conn.execute(
-                "INSERT INTO schema_meta(schema_version) VALUES (?1)",
-                [spec.schema_version],
-            )
-            .map_err(|e| BrokerError::storage(format!("Cannot stamp schema version: {e}")))?;
         } else {
-            let version: i64 = conn
-                .query_row(
-                    "SELECT schema_version FROM schema_meta LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(|e| {
-                    BrokerError::storage(format!(
-                        "Cannot read {} schema version: {e}",
-                        spec.kind
-                    ))
-                })?;
-            if version != spec.schema_version {
-                (spec.upgrade)(&conn, version)?;
-                let version: i64 = conn
-                    .query_row(
-                        "SELECT schema_version FROM schema_meta LIMIT 1",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .map_err(|e| {
-                        BrokerError::storage(format!(
-                            "Cannot read {} schema version: {e}",
-                            spec.kind
-                        ))
-                    })?;
-                if version != spec.schema_version {
-                    return Err(BrokerError::storage(format!(
-                        "Unsupported {} schema version {version} (expected {})",
-                        spec.kind, spec.schema_version
-                    )));
-                }
-            }
             (spec.validate)(&conn)?;
         }
 
@@ -222,9 +178,10 @@ fn reject_symlink(path: &Path, spec: Spec) -> Result<(), BrokerError> {
     }
 }
 
-fn table_exists(conn: &Connection, spec: Spec) -> Result<bool, BrokerError> {
+fn has_tables(conn: &Connection, spec: Spec) -> Result<bool, BrokerError> {
     conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
         [],
         |r| r.get::<_, i64>(0),
     )

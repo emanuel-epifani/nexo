@@ -546,8 +546,7 @@ Nexo stores every stream — messages, keys, consumer groups, leases, and the de
 - **Batching**: `publishBatch` commits multiple messages as one transaction and is the preferred API for high-throughput ingestion.
 - **Limits**: A publish batch may contain at most 65,536 messages and each encoded record may be at most 64 MiB. A record that can never fit inside a FETCH response is rejected at publish time. Limits are checked before allocation.
 - **Recovery**: On startup Nexo opens the database, wipes stale membership rows, and reconciles every outstanding lease — messages leased-but-unacked at shutdown are re-offered or parked by `maxDeliveries`. Consumer group progress, DLS entries, and parked keys are all durable.
-- **SQLite upgrade**: On first open, a schema 2 database is upgraded to schema 3 in a single transaction. This rebuilds an event index and can take time and temporary disk space proportional to retained history. Stop the broker and back up the persistence directory before upgrading. Older binaries cannot open the upgraded database; restore the pre-upgrade backup to roll back.
-- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. Foreign files and unsupported schema versions abort startup.
+- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. Foreign files and incompatible database schemas abort startup.
 
 Publishing appends each event once and updates stream-local key positions. It does not create delivery rows for consumer groups. Joining or seeking establishes a starting position, not a copy of the backlog. A waiting fetch wakes after a stream publish or a change to its group's deliveries.
 

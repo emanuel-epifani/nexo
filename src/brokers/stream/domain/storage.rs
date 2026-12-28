@@ -9,7 +9,7 @@
 use rusqlite::Connection;
 
 use crate::brokers::stream::domain::ops::Continuation;
-use crate::brokers::stream::domain::types::{DB_FILE_NAME, LOCK_FILE_NAME, SCHEMA_VERSION};
+use crate::brokers::stream::domain::types::{DB_FILE_NAME, LOCK_FILE_NAME};
 use crate::brokers::BrokerError;
 use crate::brokers::stream::durable::{Spec, Store};
 
@@ -18,10 +18,6 @@ use crate::brokers::stream::durable::{Spec, Store};
 const RECOVERY_SLICE: usize = 1024;
 
 pub(crate) const SCHEMA: &str = r#"
-CREATE TABLE schema_meta (
-    schema_version INTEGER NOT NULL
-);
-
 CREATE TABLE streams (
     id                 BLOB(16) PRIMARY KEY,
     name               TEXT NOT NULL,
@@ -234,10 +230,8 @@ pub const SPEC: Spec = Spec {
     db_file: DB_FILE_NAME,
     lock_file: LOCK_FILE_NAME,
     schema: SCHEMA,
-    schema_version: SCHEMA_VERSION,
     synchronous: "NORMAL",
     validate: validate_schema,
-    upgrade: upgrade_schema,
 };
 
 /// Crash recovery: rebuild the durable-obligation set without touching
@@ -341,8 +335,8 @@ pub fn recover(store: &mut Store) -> Result<Vec<Continuation>, BrokerError> {
 }
 
 
-/// Fail closed when a version-stamped database is missing tables or indexes
-/// (partial schema creation, manual tampering).
+/// Fail closed when an existing database is missing required tables or
+/// indexes (partial schema creation, manual tampering).
 fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
     const OBJECTS: &[&str] = &[
         "streams",
@@ -407,75 +401,5 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
             "Stream database schema is missing 'group_epochs.scanned_seq'",
         ));
     }
-    Ok(())
-}
-
-/// One-way V2 → V3 migration: keyed lane discovery replaces eager epoch
-/// initialization. Only a well-formed V2 database is migrated — anything
-/// else fails closed. Fully initialized V2 epochs are covered up to the
-/// stream tail, so their empty lanes carry no information and are dropped;
-/// unfinished epochs keep every lane fence and rescan lazily from their
-/// start boundary.
-fn upgrade_schema(conn: &Connection, from_version: i64) -> Result<(), BrokerError> {
-    if from_version != 2 {
-        return Err(BrokerError::storage(format!(
-            "Unsupported stream schema version {from_version} (expected 2 or 3)"
-        )));
-    }
-    // Validate the V2 objects the migration reads before touching anything.
-    for object in ["group_epochs", "streams", "key_lanes"] {
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1",
-                [object],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|count| count > 0)
-            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
-        if !exists {
-            return Err(BrokerError::storage(format!(
-                "Cannot upgrade stream database: missing '{object}'"
-            )));
-        }
-    }
-    for column in ["initialized", "init_key_cursor", "init_key_target"] {
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('group_epochs') WHERE name = ?1",
-                [column],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|count| count > 0)
-            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
-        if !exists {
-            return Err(BrokerError::storage(format!(
-                "Cannot upgrade stream database: group_epochs.{column} missing"
-            )));
-        }
-    }
-    let tx = conn.unchecked_transaction().map_err(|e| {
-        BrokerError::storage(format!("Stream schema upgrade failed to start: {e}"))
-    })?;
-    tx.execute_batch(
-        "ALTER TABLE group_epochs ADD COLUMN scanned_seq BLOB(8) NOT NULL
-             DEFAULT X'0000000000000000' CHECK(length(scanned_seq)=8);
-         UPDATE group_epochs SET scanned_seq=CASE WHEN initialized=1
-             THEN (SELECT last_seq FROM streams WHERE id=group_epochs.stream_id)
-             ELSE start_after_seq END;
-         DELETE FROM key_lanes WHERE state=0 AND epoch_id IN
-             (SELECT id FROM group_epochs WHERE initialized=1);
-         ALTER TABLE group_epochs DROP COLUMN initialized;
-         ALTER TABLE group_epochs DROP COLUMN init_key_cursor;
-         ALTER TABLE group_epochs DROP COLUMN init_key_target;
-         DROP INDEX events_by_key_seq;
-         CREATE INDEX events_keyed_scan ON events(stream_id, seq, key_id, key_pos)
-             WHERE key_id<>0;
-         UPDATE schema_meta SET schema_version=3;",
-    )
-    .map_err(|e| BrokerError::storage(format!("Stream schema upgrade failed: {e}")))?;
-    // Validate inside the transaction so a broken migration never commits.
-    validate_schema(&tx)?;
-    tx.commit()
-        .map_err(|e| BrokerError::storage(format!("Stream schema upgrade commit failed: {e}")))?;
     Ok(())
 }
