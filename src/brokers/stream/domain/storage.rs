@@ -118,6 +118,11 @@ CREATE TABLE key_lanes (
     lease_acked     INTEGER NOT NULL DEFAULT 0 CHECK (lease_acked >= 0
                                                     AND lease_acked <= lease_count),
     lease_bytes     INTEGER NOT NULL DEFAULT 0 CHECK (lease_bytes >= 0),
+    cursor_seq      BLOB(8) NOT NULL DEFAULT X'0000000000000000'
+                        CHECK(length(cursor_seq)=8),
+    has_replay      INTEGER NOT NULL DEFAULT 0 CHECK (has_replay IN (0, 1)),
+    lease_last_seq  BLOB(8) NOT NULL DEFAULT X'0000000000000000'
+                        CHECK(length(lease_last_seq)=8),
     PRIMARY KEY (epoch_id, key_id),
     -- LEASED iff the lease owner triple is set.
     CHECK ((state = 2) = (receipt IS NOT NULL AND owner IS NOT NULL
@@ -142,7 +147,6 @@ CREATE INDEX lane_owners ON key_lanes(connection_id, owner, epoch_id) WHERE stat
 CREATE UNIQUE INDEX lane_receipts ON key_lanes(epoch_id, receipt) WHERE state = 2;
 CREATE INDEX lane_normal_frontier ON key_lanes(epoch_id, normal_seq)
     WHERE normal_seq IS NOT NULL AND state <> 3;
-CREATE INDEX lane_head_expiry ON key_lanes(stream_id, head_seq) WHERE head_seq IS NOT NULL;
 -- Per-key sweep used by retention (any state) and lane lookups by key.
 CREATE INDEX lanes_by_key ON key_lanes(stream_id, key_id, epoch_id);
 
@@ -220,8 +224,6 @@ CREATE INDEX dls_order ON dls_ranges(epoch_id, first_seq, key_id, first_pos)
 CREATE INDEX dls_by_key ON dls_ranges(stream_id, key_id, epoch_id, first_pos);
 CREATE INDEX retired_stream_keys ON stream_keys(stream_id, key_id)
     WHERE key_id > 0 AND last_pos = retained_after_pos;
-CREATE INDEX nonempty_lanes_by_key ON key_lanes(stream_id, key_id)
-    WHERE state <> 0;
 CREATE INDEX replay_by_key ON replay_intents(stream_id, key_id);
 "#;
 
@@ -354,7 +356,6 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
         "lane_owners",
         "lane_receipts",
         "lane_normal_frontier",
-        "lane_head_expiry",
         "lanes_by_key",
         "keyless_ready",
         "keyless_deadlines",
@@ -368,7 +369,6 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
         "dls_order",
         "dls_by_key",
         "retired_stream_keys",
-        "nonempty_lanes_by_key",
         "replay_by_key",
         "events_key_pos",
         "events_keyed_scan",
@@ -388,18 +388,27 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
             )));
         }
     }
-    let has_scanned: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('group_epochs') WHERE name = 'scanned_seq'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .map(|count| count > 0)
-        .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
-    if !has_scanned {
-        return Err(BrokerError::storage(
-            "Stream database schema is missing 'group_epochs.scanned_seq'",
-        ));
+    for (table, column) in [
+        ("group_epochs", "scanned_seq"),
+        ("key_lanes", "cursor_seq"),
+        ("key_lanes", "has_replay"),
+        ("key_lanes", "lease_last_seq"),
+    ] {
+        let exists: bool = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"
+                ),
+                [column],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
+        if !exists {
+            return Err(BrokerError::storage(format!(
+                "Stream database schema is missing '{table}.{column}'"
+            )));
+        }
     }
     Ok(())
 }

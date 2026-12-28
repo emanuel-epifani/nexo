@@ -166,6 +166,7 @@ fn replay_intents_are_singleton_and_preserve_cursor() {
         tail,
         "unpark anchors the cursor at the parked tail"
     );
+    assert_eq!(lane_of(&conn, &c1.epoch, b"a").has_replay, 1);
 
     let page = fetch_page(&conn, "s", &c1, 5, 5, 1, 1 << 20, &ctx);
     assert_eq!(page.batches.len(), 1);
@@ -192,6 +193,7 @@ fn replay_intents_are_singleton_and_preserve_cursor() {
         tail,
         "replays never rewind the original cursor"
     );
+    assert_eq!(lane_of(&conn, &c1.epoch, b"a").has_replay, 1);
 
     let page = fetch_page(&conn, "s", &c1, 5, 5, 1, 1 << 20, &ctx);
     assert_eq!(seqs(&page.batches[0]), vec![4]);
@@ -538,6 +540,7 @@ fn confirmation_ahead_of_scan_keeps_sparse_fence_without_duplicates() {
     let lane = lane_of(&conn, &c.epoch, b"a");
     assert_eq!(lane.state, LaneState::Empty as i64);
     assert_eq!(lane.cursor_pos, 2);
+    assert_eq!(lane.cursor_seq, 3);
 
     publish(&conn, "s", &[keyed(b"a", b"3")], &ctx).unwrap();
 
@@ -1287,4 +1290,43 @@ fn idle_polls_retire_confirmed_markers() {
     let epoch = load_epoch(&conn, &c.epoch).unwrap().unwrap();
     let stream = require_stream(&conn, "s").unwrap();
     assert_eq!(ack_floor(&conn, &epoch, &stream).unwrap(), 6000);
+}
+
+
+/// A fresh head not selected by the current fetch (reserved backlog)
+/// must be materialized as READY and delivered exactly once later.
+#[test]
+fn direct_claim_unselected_fresh_is_ready_later() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    create_stream_with_config(&conn, "s", &test_config()).unwrap();
+    publish(
+        &conn,
+        "s",
+        &[keyed(b"a", b"1"), keyed(b"a", b"2"), keyed(b"b", b"1"), keyed(b"b", b"2")],
+        &ctx,
+    )
+    .unwrap();
+    let c = new_member(&mut conn, "s", "g", "connA", &ctx);
+    let page = fetch_page(&conn, "s", &c, 2, 2, 2, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![1, 2]);
+    assert_eq!(
+        upd(&conn, "s", &c, page.batches[0].receipt, 2, BatchDisposition::Checkpoint, &ctx),
+        None
+    );
+    let page = fetch_page(&conn, "s", &c, 2, 2, 2, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(seqs(&page.batches[0]), vec![3, 4]);
+    assert_eq!(
+        upd(&conn, "s", &c, page.batches[0].receipt, 2, BatchDisposition::Checkpoint, &ctx),
+        None
+    );
+    let lanes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM key_lanes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(lanes, 0);
 }

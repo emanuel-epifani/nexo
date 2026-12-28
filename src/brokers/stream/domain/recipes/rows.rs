@@ -47,6 +47,10 @@ pub struct LaneRow {
     pub lease_count: i64,
     pub lease_acked: i64,
     pub lease_bytes: i64,
+    pub cursor_seq: u64,
+    pub has_replay: i64,
+    pub lease_last_seq: u64,
+    pub key_last_pos: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------

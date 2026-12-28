@@ -233,6 +233,95 @@ La riga a 1 gruppo viene da una serie separata, con gli stessi limiti.
 
 Harness locale: `scratch/stream-lab/real/` (`build.py`, `run.py`, `report.py`), non versionato.
 
+## 9. Riduzione query e indici dopo §8
+
+Dopo il secondo intervento la lane pagava ancora il ciclo di vita completo:
+discovery `INSERT` READY, fetch `UPDATE` LEASED, ACK con tre `SELECT` di
+ricalcolo e `DELETE`. Con i limiti SDK di default (100 messaggi, 32 per
+chiave, 16 slot) e 5.000 chiavi, un evento per chiave costava 6,815 statement
+SQL per evento (4,25 di ACK); con 6 eventi per chiave 1,469.
+
+Modifiche applicate (schema unico, senza versionamento):
+
+- rimossi `lane_head_expiry` (nessun uso) e `nonempty_lanes_by_key`
+  (`lanes_by_key` copre le query di pruning);
+- aggiunti a `key_lanes` `cursor_seq` (seq dell'ultimo originale risolto),
+  `has_replay` e `lease_last_seq`;
+- il fast path di ACK usa `stream_keys.last_pos` e `cursor_seq` per
+  decidere senza query se cancellare la lane o lasciare una fence;
+  `replay_intents` viene interrogato solo quando `has_replay <> 0`;
+- discovery inserisce le teste fresche in batch e ritira le fence in batch.
+
+Il claim diretto in `LEASED` è implementato: discovery restituisce le teste
+fresche al fetch; il fetch carica metadati e coda in un solo scan CTE, inserisce
+in batch le teste selezionate direttamente come `LEASED` e inserisce come
+`READY` solo quelle non selezionate (cap/budget). Il join dei metadati usa un
+`CROSS JOIN` esplicito su `events` per evitare che SQLite, con poche righe
+fresche, scelga un piano che scansiona `stream_keys`.
+
+Misure in-process Rust manager, 128 byte di payload, 1 gruppo, limiti SDK,
+mediana di tre run in-process per la forma keyed; il controllo TCP è sotto:
+
+| Forma | SQL/evento prima | SQL/evento dopo | Eventi/s prima | Eventi/s dopo |
+| --- | ---: | ---: | ---: | ---: |
+| 1 evento/chiave, 5.000 chiavi | 6,815 | **1,940** | 42,942 | **57,505** |
+| 6 eventi/chiave, 5.000 chiavi | 1,469 | **0,657** | 168,577 | **196,993** |
+
+Sul benchmark `bench_stream_drain_keyed_batches`:
+
+| Caso | SQL/evento prima | SQL/evento dopo | Eventi/s prima | Eventi/s dopo |
+| --- | ---: | ---: | ---: | ---: |
+| 1 chiave, batch 1 | 15,006 | 14,006 | 6,581 | 7,031 |
+| 1 chiave, batch 32 | 0,532 | 0,500 | 158,284 | 168,467 |
+| 64 chiavi, batch 1 | 6,813 | 3,933 | 46,751 | 51,388 |
+| 64 chiavi, batch 32 | 0,313 | 0,187 | 498,582 | 530,077 |
+
+Verifica TCP con build release, client Go, stessi casi di `target/model-d-tcp` ma
+su tre trial (mediana; confronto V2 `8638f32` vs schema attuale):
+
+| Caso TCP | V2 eventi/s | Attuale eventi/s | Variazione | Lane dopo |
+| --- | ---: | ---: | ---: | ---: |
+| k64 (128.000 eventi, 64 chiavi) | 70.621 | 83.231 | +18% | 0 |
+| mix (320.000 eventi, chiavi miste) | 30.867 | 57.798 | +87% | 0 |
+| g16 (64.000 eventi, 16 gruppi) | 13.854 | 16.399 | +18% | 0 |
+
+La verifica TCP precedente usa payload e limiti del vecchio harness (512 slot),
+non i limiti SDK di default; serve come controllo di direzione, non come
+sostituto del §8.
+
+Confronto TCP reale con limiti SDK (`100 messaggi`, `32 per chiave`, `16 slot`),
+tre trial alternati per modello, database fresco per trial, build precedente
+(`scratch/stream-lab/real/bin/final`) contro lo schema attuale (`bin/schema`).
+La macchina non era completamente idle (load medio 2,3–4,2): i valori sono
+confronti relativi, non capacità assolute.
+
+| Caso SDK | Precedente eventi/s | Attuale eventi/s | Variazione |
+| --- | ---: | ---: | ---: |
+| orders, 1 gruppo | 29.160 | 30.660 | +5,1% |
+| orders, 3 gruppi | 16.510 | 17.923 | +8,6% |
+| orders, 10 gruppi | 6.467 | 7.015 | +8,5% |
+| orders, 20 gruppi | 3.002 | 3.446 | +14,8% |
+| orders, 3 gruppi, 4 membri | 12.990 | 14.545 | +12,0% |
+| users Zipf, 3 gruppi | 12.570 | 13.847 | +10,2% |
+| keyless, 3 gruppi | 35.959 | 36.351 | +1,1% |
+| catch-up 16 slot, 1 gruppo | 82.648 | 91.147 | +10,3% |
+| catch-up 16 slot, 3 gruppi | 32.011 | 35.684 | +11,5% |
+| catch-up 16 slot, 10 gruppi | 8.643 | 9.991 | +15,6% |
+| catch-up users 16 slot | 105.692 | 110.023 | +4,1% |
+| catch-up 64 slot | 78.024 | 81.267 | +4,2% |
+| orders batch, 1 gruppo | 48.428 | 51.191 | +5,7% |
+| orders batch, 3 gruppi | 24.637 | 26.532 | +7,7% |
+| fixed 64 chiavi, 3 gruppi | 32.706 | 33.896 | +3,6% |
+
+Test aggiunti per il claim diretto e il fail-closed: 58 unit test Stream e 78
+integration test Rust; TS 77 e Python 79 test Stream verdi.
+
+Esperimento negativo: aggiornare tutte le lease keyed con un solo
+`UPDATE ... FROM`/`RETURNING` riduce gli statement a 1,94/evento, ma la run
+in-process a un evento/chiave è più lenta (~44k contro ~51,7k eventi/s):
+tenuto l'aggiornamento per lane. Il claim diretto in `LEASED` è stato
+implementato separatamente e misurato sopra.
+
 ## Mappa del codice
 
 | area | file |

@@ -1,4 +1,5 @@
 use super::*;
+use super::discovery::{insert_ready_lanes, FreshLane};
 
 struct EvMeta {
     seq: u64,
@@ -10,6 +11,7 @@ struct EvMeta {
 
 struct KeyedSel {
     key_id: i64,
+    fresh: bool,
     receipt: [u8; 16],
     first_pos: u64,
     upper_pos: u64,
@@ -89,6 +91,7 @@ pub(super) fn fetch(
         head_origin: i64,
         last_pos: u64,
         ev: EvMeta,
+        fresh: bool,
     }
     struct RetryCand {
         ticket: i64,
@@ -125,12 +128,75 @@ pub(super) fn fetch(
                         logical: r.get::<_, i64>(8)?.max(0) as u64,
                     },
                     key_len: r.get::<_, i64>(9)?.max(0) as usize,
+                    fresh: false,
                 })
             },
             "Cannot scan ready lanes",
         )?
         .into()
     };
+    let mut loaded_fresh: Vec<FreshLane> = Vec::with_capacity(scan.fresh.len());
+    if !scan.fresh.is_empty() {
+        let mut text = String::from("WITH fresh(key_id, pos) AS (VALUES ");
+        let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(scan.fresh.len() * 2 + 2);
+        for (i, lane) in scan.fresh.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str("(?,?)");
+            values.push(rusqlite::types::Value::Integer(lane.key_id));
+            values.push(rusqlite::types::Value::Blob(encode_u64(lane.pos).to_vec()));
+        }
+        text.push_str(
+            ") SELECT f.key_id, e.seq, e.key_pos, e.timestamp_ms, e.payload_bytes,
+                    e.logical_bytes, LENGTH(k.key), k.last_pos
+             FROM fresh f
+             CROSS JOIN events e
+                 ON e.stream_id=? AND e.key_id=f.key_id AND e.key_pos=f.pos
+             JOIN stream_keys k ON k.stream_id=? AND k.key_id=f.key_id",
+        );
+        values.push(rusqlite::types::Value::Blob(epoch.stream_id.to_vec()));
+        values.push(rusqlite::types::Value::Blob(epoch.stream_id.to_vec()));
+        let mut meta: std::collections::HashMap<i64, (EvMeta, usize, u64)> = query_vec(
+            conn,
+            &text,
+            rusqlite::params_from_iter(values),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    (
+                        EvMeta {
+                            seq: blob8(r, 1, "seq")?,
+                            key_pos: blob8(r, 2, "key_pos")?,
+                            timestamp_ms: r.get(3)?,
+                            payload_bytes: r.get::<_, i64>(4)?.max(0) as u64,
+                            logical: r.get::<_, i64>(5)?.max(0) as u64,
+                        },
+                        r.get::<_, i64>(6)?.max(0) as usize,
+                        blob8(r, 7, "last_pos")?,
+                    ),
+                ))
+            },
+            "Cannot load fresh keyed candidates",
+        )?
+        .into_iter()
+        .collect();
+        for lane in &scan.fresh {
+            if let Some((ev, key_len, last_pos)) = meta.remove(&lane.key_id) {
+                lanes.push_back(LaneCand {
+                    ticket: lane.ticket,
+                    key_id: lane.key_id,
+                    key_len,
+                    head_pos: lane.pos,
+                    head_origin: Origin::Original as i64,
+                    last_pos,
+                    ev,
+                    fresh: true,
+                });
+                loaded_fresh.push(*lane);
+            }
+        }
+    }
     let mut retries: std::collections::VecDeque<RetryCand> = query_vec(
         conn,
         "SELECT d.ready_ticket, d.seq, d.key_pos, e.timestamp_ms, e.payload_bytes,
@@ -259,6 +325,7 @@ pub(super) fn fetch(
             reserved += (upper_pos - c.head_pos + 1).min(depth as u64) as usize - 1;
             selected.push(Selected::Keyed(Box::new(KeyedSel {
                 key_id: c.key_id,
+                fresh: c.fresh,
                 receipt: Uuid::new_v4().into_bytes(),
                 first_pos: c.head_pos,
                 upper_pos,
@@ -389,6 +456,20 @@ pub(super) fn fetch(
         }
     }
 
+    let selected_fresh: std::collections::HashSet<i64> = selected
+        .iter()
+        .filter_map(|s| match s {
+            Selected::Keyed(batch) if batch.fresh => Some(batch.key_id),
+            _ => None,
+        })
+        .collect();
+    let unselected_fresh: Vec<FreshLane> = loaded_fresh
+        .into_iter()
+        .filter(|lane| !selected_fresh.contains(&lane.key_id))
+        .collect();
+    if !unselected_fresh.is_empty() {
+        insert_ready_lanes(conn, &epoch, &unselected_fresh)?;
+    }
     if selected.is_empty() {
         if scan.dirty {
             save_epoch(conn, &epoch)?;
@@ -466,34 +547,116 @@ pub(super) fn fetch(
             }
         }
     }
+    let fresh_selected: Vec<&KeyedSel> = selected
+        .iter()
+        .filter_map(|s| match s {
+            Selected::Keyed(batch) if batch.fresh => Some(batch.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let fresh_updated: std::collections::HashSet<i64> = if fresh_selected.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        let mut updated = std::collections::HashSet::with_capacity(fresh_selected.len());
+        for chunk in fresh_selected.chunks(50) {
+            let mut text = String::from(
+                "INSERT INTO key_lanes(epoch_id, stream_id, key_id, cursor_pos, normal_seq,
+                    head_seq, head_pos, head_origin, state, attempts, ready_ticket, receipt,
+                    owner, connection_id, deadline_ms, lease_first_pos, lease_count,
+                    lease_acked, lease_bytes, cursor_seq, has_replay, lease_last_seq)
+                 VALUES ",
+            );
+            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() * 15);
+            for (i, batch) in chunk.iter().enumerate() {
+                if i > 0 {
+                    text.push(',');
+                }
+                text.push_str("(?,?,?,?,?,?,?,0,2,1,0,?,?,?,?,?,?,0,?,X'0000000000000000',0,?)");
+                let head_seq = batch.metas.first().map(|m| m.seq).unwrap_or(0);
+                let lease_last_seq = batch.metas.last().map(|m| m.seq).unwrap_or(0);
+                values.extend([
+                    rusqlite::types::Value::Blob(epoch.id.to_vec()),
+                    rusqlite::types::Value::Blob(epoch.stream_id.to_vec()),
+                    rusqlite::types::Value::Integer(batch.key_id),
+                    rusqlite::types::Value::Blob(
+                        encode_u64(batch.first_pos.saturating_sub(1)).to_vec(),
+                    ),
+                    rusqlite::types::Value::Blob(encode_u64(head_seq).to_vec()),
+                    rusqlite::types::Value::Blob(encode_u64(head_seq).to_vec()),
+                    rusqlite::types::Value::Blob(encode_u64(batch.first_pos).to_vec()),
+                    rusqlite::types::Value::Blob(batch.receipt.to_vec()),
+                    rusqlite::types::Value::Text(identity.consumer_id.clone()),
+                    rusqlite::types::Value::Text(identity.connection_id.clone()),
+                    rusqlite::types::Value::Integer(deadline),
+                    rusqlite::types::Value::Blob(encode_u64(batch.first_pos).to_vec()),
+                    rusqlite::types::Value::Integer(batch.metas.len() as i64),
+                    rusqlite::types::Value::Integer(batch.logical as i64),
+                    rusqlite::types::Value::Blob(encode_u64(lease_last_seq).to_vec()),
+                ]);
+            }
+            text.push_str(
+                " ON CONFLICT(epoch_id, key_id) DO UPDATE SET
+                    cursor_pos=excluded.cursor_pos, cursor_seq=X'0000000000000000',
+                    normal_seq=excluded.normal_seq, head_seq=excluded.head_seq,
+                    head_pos=excluded.head_pos, head_origin=0, state=2, attempts=1,
+                    ready_ticket=0, receipt=excluded.receipt, owner=excluded.owner,
+                    connection_id=excluded.connection_id, deadline_ms=excluded.deadline_ms,
+                    lease_first_pos=excluded.lease_first_pos,
+                    lease_count=excluded.lease_count, lease_acked=0,
+                    lease_bytes=excluded.lease_bytes, lease_last_seq=excluded.lease_last_seq,
+                    has_replay=key_lanes.has_replay
+                 WHERE key_lanes.state=0
+                 RETURNING key_id",
+            );
+            for key_id in query_vec(
+                conn,
+                &text,
+                rusqlite::params_from_iter(values),
+                |r| r.get::<_, i64>(0),
+                "Cannot lease fresh lanes",
+            )? {
+                updated.insert(key_id);
+            }
+        }
+        updated
+    };
     for sel in selected {
         match sel {
             Selected::Keyed(batch) => {
-                let changed = sql(
-                    exec(
-                        conn,
-                        "UPDATE key_lanes SET state=2, receipt=?3, owner=?4, connection_id=?5,
-                            deadline_ms=?6, attempts=attempts+1, lease_first_pos=?7,
-                            lease_count=?8, lease_acked=0, lease_bytes=?9
-                         WHERE epoch_id=?1 AND key_id=?2 AND state=1",
-                        params![
-                            epoch.id.as_slice(),
-                            batch.key_id,
-                            batch.receipt.as_slice(),
-                            identity.consumer_id,
-                            identity.connection_id,
-                            deadline,
-                            encode_u64(batch.first_pos).as_slice(),
-                            batch.metas.len() as i64,
-                            batch.logical as i64,
-                        ],
-                    ),
-                    "Cannot lease lane",
-                )?;
-                if changed == 0 {
-                    continue;
+                if batch.fresh {
+                    if !fresh_updated.contains(&batch.key_id) {
+                        continue;
+                    }
+                } else {
+                    let lease_last_seq = batch.metas.last().map(|m| m.seq).unwrap_or(0);
+                    let changed = sql(
+                        exec(
+                            conn,
+                            "UPDATE key_lanes SET state=2, receipt=?3, owner=?4, connection_id=?5,
+                                deadline_ms=?6, attempts=attempts+1, lease_first_pos=?7,
+                                lease_count=?8, lease_acked=0, lease_bytes=?9, lease_last_seq=?10
+                             WHERE epoch_id=?1 AND key_id=?2 AND state=1",
+                            params![
+                                epoch.id.as_slice(),
+                                batch.key_id,
+                                batch.receipt.as_slice(),
+                                identity.consumer_id,
+                                identity.connection_id,
+                                deadline,
+                                encode_u64(batch.first_pos).as_slice(),
+                                batch.metas.len() as i64,
+                                batch.logical as i64,
+                                encode_u64(lease_last_seq).as_slice(),
+                            ],
+                        ),
+                        "Cannot lease lane",
+                    )?;
+                    if changed == 0 {
+                        continue;
+                    }
                 }
                 epoch.pending += batch.metas.len() as i64;
+
                 epoch.pending_bytes += batch.logical as i64;
                 let key = key_bytes.get(&batch.key_id).cloned().ok_or_else(|| {
                     CmdError::Fatal(BrokerError::storage(

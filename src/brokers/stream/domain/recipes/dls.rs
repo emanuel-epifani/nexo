@@ -179,9 +179,23 @@ pub(super) fn try_unpark_lane(conn: &Connection, epoch: &mut EpochRow, key_id: i
         "Cannot clear memberless ranges",
     )?;
     let tail = key_tail_pos(conn, &epoch.stream_id, key_id)?;
+    let tail_seq: u64 = query_one(
+        conn,
+        "SELECT seq FROM events WHERE stream_id=?1 AND key_id=?2 AND key_pos=?3",
+        params![
+            epoch.stream_id.as_slice(),
+            key_id,
+            encode_u64(tail).as_slice()
+        ],
+        |r| blob8(r, 0, "seq"),
+    )
+    .optional()
+    .map_err(|e| fatal("Cannot load key tail sequence", e))?
+    .unwrap_or(0);
     // The cursor jump rides on the recompute write — no separate UPDATE + reload.
     let mut lane = lane;
     lane.cursor_pos = tail;
+    lane.cursor_seq = tail_seq;
     recompute_lane(conn, epoch, &lane)
 }
 
@@ -254,6 +268,14 @@ pub(super) fn dls_point_op(
                 ),
                 "Cannot record replay intent",
             )?;
+            sql(
+                exec(
+                    conn,
+                    "UPDATE key_lanes SET has_replay=1 WHERE epoch_id=?1 AND key_id=?2",
+                    params![epoch.id.as_slice(), key_id],
+                ),
+                "Cannot mark replay intent",
+            )?;
             // If the removal emptied the DLS membership, the lane resumes and
             // the intent becomes deliverable immediately.
             if try_unpark_lane(conn, &mut epoch, key_id)? {
@@ -319,11 +341,14 @@ pub(super) fn purge_dls(
         "Cannot scan parked lanes",
     )?;
     // Key tails for all parked lanes in one IN-scan on stream_keys.
-    let tails: std::collections::HashMap<i64, u64> = if parked.is_empty() {
+    let tails: std::collections::HashMap<i64, (u64, u64)> = if parked.is_empty() {
         std::collections::HashMap::new()
     } else {
         let mut text = String::from(
-            "SELECT key_id, last_pos FROM stream_keys WHERE stream_id=?1 AND key_id IN (",
+            "SELECT k.key_id, k.last_pos, e.seq FROM stream_keys k
+             LEFT JOIN events e ON e.stream_id=k.stream_id AND e.key_id=k.key_id
+                 AND e.key_pos=k.last_pos
+             WHERE k.stream_id=?1 AND k.key_id IN (",
         );
         let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(parked.len() + 1);
         values.push(rusqlite::types::Value::Blob(epoch.stream_id.to_vec()));
@@ -339,7 +364,15 @@ pub(super) fn purge_dls(
             conn,
             &text,
             rusqlite::params_from_iter(values),
-            |r| Ok((r.get::<_, i64>(0)?, blob8(r, 1, "last_pos")?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    (
+                        blob8(r, 1, "last_pos")?,
+                        opt_blob8(r, 2, "tail_seq")?.unwrap_or(0),
+                    ),
+                ))
+            },
             "Cannot load key tails",
         )?
         .into_iter()
@@ -347,9 +380,10 @@ pub(super) fn purge_dls(
     };
     let mut resumed = false;
     for mut lane in parked {
-        let tail = tails.get(&lane.key_id).copied().unwrap_or(0);
+        let (tail, tail_seq) = tails.get(&lane.key_id).copied().unwrap_or((0, 0));
         // The cursor jump rides on the recompute write — no UPDATE + reload.
         lane.cursor_pos = tail;
+        lane.cursor_seq = tail_seq;
         if recompute_lane(conn, &mut epoch, &lane)? {
             resumed = true;
         }

@@ -41,6 +41,48 @@ fn close_lane_lease(
             ),
             "Cannot consume replay intent",
         )?;
+        return recompute_lane(conn, epoch, lane);
+    }
+    // Fast path for a completed original key at its tail with no replay:
+    // cursor_seq is the last resolved event's seq, so the scan watermark
+    // alone decides between deleting the lane and leaving a sparse fence.
+    if lane.has_replay == 0
+        && lane
+            .key_last_pos
+            .is_some_and(|tail| lane.cursor_pos >= tail)
+        && (lane.cursor_pos == 0 || lane.cursor_seq > 0)
+    {
+        if lane.cursor_seq <= epoch.scanned_seq {
+            sql(
+                exec(
+                    conn,
+                    "DELETE FROM key_lanes WHERE epoch_id=?1 AND key_id=?2",
+                    params![epoch.id.as_slice(), lane.key_id],
+                ),
+                "Cannot delete resolved lane",
+            )?;
+        } else {
+            sql(
+                exec(
+                    conn,
+                    &format!(
+                        "UPDATE key_lanes SET state=0, normal_seq=NULL, head_seq=NULL,
+                            head_pos=NULL, head_origin=NULL, attempts=0, ready_ticket=0,
+                            deadline_ms=NULL, cursor_pos=?3, cursor_seq=?4, has_replay=0,
+                            {CLEAR_LEASE}
+                         WHERE epoch_id=?1 AND key_id=?2"
+                    ),
+                    params![
+                        epoch.id.as_slice(),
+                        lane.key_id,
+                        encode_u64(lane.cursor_pos).as_slice(),
+                        encode_u64(lane.cursor_seq).as_slice(),
+                    ],
+                ),
+                "Cannot fence resolved lane",
+            )?;
+        }
+        return Ok(false);
     }
     recompute_lane(conn, epoch, lane)
 }
@@ -173,6 +215,9 @@ fn update_lane(
             lane.attempts = 1;
             lane.normal_seq = lane.head_seq;
         }
+    }
+    if !replay && completed == count {
+        lane.cursor_seq = lane.lease_last_seq;
     }
     let remaining = count - completed;
     let renew_deadline = ctx.now_ms.saturating_add(stream.config.ack_wait_ms) as i64;
@@ -445,7 +490,11 @@ pub fn update_batches(
             .collect();
         let (lane_text, lane_values) = in_list(
             &format!(
-                "SELECT {LANE_COLS} FROM key_lanes
+                "SELECT {LANE_COLS},
+                    (SELECT last_pos FROM stream_keys k
+                     WHERE k.stream_id=key_lanes.stream_id
+                       AND k.key_id=key_lanes.key_id)
+                 FROM key_lanes
                  WHERE epoch_id=?1 AND state=2 AND receipt IN ("
             ),
             &epoch.id,
@@ -455,7 +504,11 @@ pub fn update_batches(
             conn,
             &lane_text,
             rusqlite::params_from_iter(lane_values),
-            |r| lane_row(r, 0),
+            |r| {
+                let mut lane = lane_row(r, 0)?;
+                lane.key_last_pos = Some(blob8(r, 19, "key_last_pos")?);
+                Ok(lane)
+            },
             "Cannot locate lane leases",
         )? {
             if let Some(key) = lane

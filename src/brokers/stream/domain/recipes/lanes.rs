@@ -17,15 +17,20 @@ pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &Lan
         .filter(|&(_, seq)| seq <= epoch.scanned_seq);
     let normal_seq = next_original.map(|(_, seq)| seq);
 
-    let intent: Option<(u64, u64)> = query_one(
-        conn,
-        "SELECT key_pos, seq FROM replay_intents WHERE epoch_id=?1 AND key_id=?2
-         ORDER BY key_pos LIMIT 1",
-        params![epoch.id.as_slice(), lane.key_id],
-        |r| Ok((blob8(r, 0, "key_pos")?, blob8(r, 1, "seq")?)),
-    )
-    .optional()
-    .map_err(|e| fatal("Cannot load replay intents", e))?;
+    let intent: Option<(u64, u64)> = if lane.has_replay != 0 {
+        query_one(
+            conn,
+            "SELECT key_pos, seq FROM replay_intents WHERE epoch_id=?1 AND key_id=?2
+             ORDER BY key_pos LIMIT 1",
+            params![epoch.id.as_slice(), lane.key_id],
+            |r| Ok((blob8(r, 0, "key_pos")?, blob8(r, 1, "seq")?)),
+        )
+        .optional()
+        .map_err(|e| fatal("Cannot load replay intents", e))?
+    } else {
+        None
+    };
+    let has_replay = intent.is_some();
 
     let head = match (next_original, intent) {
         (Some((pos, seq)), Some((ipos, iseq))) => {
@@ -92,7 +97,7 @@ pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &Lan
             &format!(
                 "UPDATE key_lanes SET cursor_pos=?3, normal_seq=?4, head_seq=?5, head_pos=?6,
                     head_origin=?7, state=?8, attempts=?9, ready_ticket=?10, deadline_ms=NULL,
-                    {CLEAR_LEASE}
+                    has_replay=?11, {CLEAR_LEASE}
                  WHERE epoch_id=?1 AND key_id=?2"
             ),
             params![
@@ -106,6 +111,7 @@ pub(super) fn recompute_lane(conn: &Connection, epoch: &mut EpochRow, lane: &Lan
                 state,
                 attempts,
                 ticket,
+                has_replay as i64,
             ],
         ),
         "Cannot update lane",
@@ -134,6 +140,10 @@ pub(super) fn lane_row(r: &rusqlite::Row<'_>, base: usize) -> rusqlite::Result<L
         lease_count: r.get(base + 13)?,
         lease_acked: r.get(base + 14)?,
         lease_bytes: r.get(base + 15)?,
+        cursor_seq: blob8(r, base + 16, "cursor_seq")?,
+        has_replay: r.get(base + 17)?,
+        lease_last_seq: blob8(r, base + 18, "lease_last_seq")?,
+        key_last_pos: None,
     })
 }
 
@@ -142,7 +152,7 @@ pub(super) fn lane_row(r: &rusqlite::Row<'_>, base: usize) -> rusqlite::Result<L
 pub(super) const LANE_COLS: &str =
     "key_id, cursor_pos, normal_seq, head_seq, head_pos, head_origin, state,
     attempts, receipt, owner, connection_id, deadline_ms, lease_first_pos, lease_count,
-    lease_acked, lease_bytes";
+    lease_acked, lease_bytes, cursor_seq, has_replay, lease_last_seq";
 
 pub(super) fn load_lane(conn: &Connection, epoch_id: &[u8; 16], key_id: i64) -> R<Option<LaneRow>> {
     query_one(
@@ -174,7 +184,8 @@ pub(super) fn load_lane_by_receipt(
 }
 
 pub(super) const CLEAR_LEASE: &str = "receipt=NULL, owner=NULL, connection_id=NULL,
-    lease_first_pos=NULL, lease_count=0, lease_acked=0, lease_bytes=0";
+    lease_first_pos=NULL, lease_count=0, lease_acked=0, lease_bytes=0,
+    lease_last_seq=X'0000000000000000'";
 
 pub(super) fn set_lane_ready(
     conn: &Connection,

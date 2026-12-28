@@ -399,7 +399,8 @@ fn retain_stream_lanes(
                 sql(
                     exec(
                         conn,
-                        "UPDATE key_lanes SET cursor_pos=?3 WHERE epoch_id=?1 AND key_id=?2",
+                        "UPDATE key_lanes SET cursor_pos=?3, cursor_seq=X'0000000000000000'
+                         WHERE epoch_id=?1 AND key_id=?2",
                         params![epoch_id.as_slice(), key_id, encode_u64(*dpos).as_slice()],
                     ),
                     "Cannot advance lane cursor",

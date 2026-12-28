@@ -10,6 +10,15 @@ use super::*;
 pub(super) struct Scan {
     pub dirty: bool,
     pub more: bool,
+    pub fresh: Vec<FreshLane>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FreshLane {
+    pub key_id: i64,
+    pub seq: u64,
+    pub pos: u64,
+    pub ticket: i64,
 }
 
 /// Hard row budget of one discovery slice: scans are cheap covering-index
@@ -41,11 +50,13 @@ pub(super) fn discover_keyed(
             return Ok(Scan {
                 dirty: true,
                 more: false,
+                fresh: Vec::new(),
             });
         }
         return Ok(Scan {
             dirty: false,
             more: false,
+            fresh: Vec::new(),
         });
     }
 
@@ -62,6 +73,7 @@ pub(super) fn discover_keyed(
         return Ok(Scan {
             dirty: false,
             more: false,
+            fresh: Vec::new(),
         });
     }
     let quota = if ready as usize == cap {
@@ -203,42 +215,34 @@ pub(super) fn discover_keyed(
 
     // Apply scan decisions inside the same transaction. Retired fences go
     // first; fresh heads upsert over any surviving state=0 fence row.
-    for key_id in &retire_fences {
+    for chunk in retire_fences.chunks(900) {
+        let mut text = String::from(
+            "DELETE FROM key_lanes WHERE epoch_id=?1 AND state=0 AND key_id IN (",
+        );
+        let mut values: Vec<rusqlite::types::Value> =
+            Vec::with_capacity(chunk.len() + 1);
+        values.push(rusqlite::types::Value::Blob(epoch.id.to_vec()));
+        for (i, key_id) in chunk.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(&format!("?{}", i + 2));
+            values.push(rusqlite::types::Value::Integer(*key_id));
+        }
+        text.push(')');
         sql(
-            exec(
-                conn,
-                "DELETE FROM key_lanes WHERE epoch_id=?1 AND key_id=?2 AND state=0",
-                params![epoch.id.as_slice(), key_id],
-            ),
+            exec(conn, &text, rusqlite::params_from_iter(values)),
             "Cannot retire lane fence",
         )?;
     }
+    let mut fresh_rows: Vec<FreshLane> = Vec::with_capacity(fresh.len());
     for (key_id, seq, pos) in fresh {
-        let ticket = take_ticket(epoch)?;
-        sql(
-            exec(
-                conn,
-                "INSERT INTO key_lanes(epoch_id, stream_id, key_id, cursor_pos, normal_seq,
-                    head_seq, head_pos, head_origin, state, attempts, ready_ticket)
-                 VALUES (?1,?2,?3,?4,?5,?5,?6,0,1,0,?7)
-                 ON CONFLICT(epoch_id, key_id) DO UPDATE SET
-                    cursor_pos=excluded.cursor_pos, normal_seq=excluded.normal_seq,
-                    head_seq=excluded.head_seq, head_pos=excluded.head_pos,
-                    head_origin=0, state=1, attempts=0,
-                    ready_ticket=excluded.ready_ticket
-                 WHERE key_lanes.state=0",
-                params![
-                    epoch.id.as_slice(),
-                    epoch.stream_id.as_slice(),
-                    key_id,
-                    encode_u64(pos.saturating_sub(1)).as_slice(),
-                    encode_u64(seq).as_slice(),
-                    encode_u64(pos).as_slice(),
-                    ticket,
-                ],
-            ),
-            "Cannot create discovered lane",
-        )?;
+        fresh_rows.push(FreshLane {
+            key_id,
+            seq,
+            pos,
+            ticket: take_ticket(epoch)?,
+        });
     }
     for (key_id, seq) in fill_normal {
         sql(
@@ -260,8 +264,61 @@ pub(super) fn discover_keyed(
     }
     // The epoch row needs persisting exactly when the watermark moved —
     // lane creation always moves it, and ticket consumption rides along.
-    let dirty = scanned != epoch.scanned_seq;
+    let dirty = scanned != epoch.scanned_seq || !fresh_rows.is_empty();
     epoch.scanned_seq = scanned;
     let more = sliced && scanned != watermark;
-    Ok(Scan { dirty, more })
+    Ok(Scan {
+        dirty,
+        more,
+        fresh: fresh_rows,
+    })
+}
+
+/// Insert fresh heads as READY rows. Used for candidates that discovery
+/// found but this fetch did not select (budget/caps); selected fresh heads
+/// are inserted directly as LEASED by the fetch.
+pub(super) fn insert_ready_lanes(
+    conn: &Connection,
+    epoch: &EpochRow,
+    fresh: &[FreshLane],
+) -> R<()> {
+    for chunk in fresh.chunks(100) {
+        let mut text = String::from(
+            "INSERT INTO key_lanes(epoch_id, stream_id, key_id, cursor_pos, normal_seq,
+                head_seq, head_pos, head_origin, state, attempts, ready_ticket)
+             VALUES ",
+        );
+        let mut values: Vec<rusqlite::types::Value> =
+            Vec::with_capacity(chunk.len() * 8);
+        for (i, lane) in chunk.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str("(?,?,?,?,?,?,?,0,1,0,?)");
+            values.extend([
+                rusqlite::types::Value::Blob(epoch.id.to_vec()),
+                rusqlite::types::Value::Blob(epoch.stream_id.to_vec()),
+                rusqlite::types::Value::Integer(lane.key_id),
+                rusqlite::types::Value::Blob(encode_u64(lane.pos.saturating_sub(1)).to_vec()),
+                rusqlite::types::Value::Blob(encode_u64(lane.seq).to_vec()),
+                rusqlite::types::Value::Blob(encode_u64(lane.seq).to_vec()),
+                rusqlite::types::Value::Blob(encode_u64(lane.pos).to_vec()),
+                rusqlite::types::Value::Integer(lane.ticket),
+            ]);
+        }
+        text.push_str(
+            " ON CONFLICT(epoch_id, key_id) DO UPDATE SET
+                cursor_pos=excluded.cursor_pos, cursor_seq=X'0000000000000000',
+                normal_seq=excluded.normal_seq,
+                head_seq=excluded.head_seq, head_pos=excluded.head_pos,
+                head_origin=0, state=1, attempts=0,
+                ready_ticket=excluded.ready_ticket
+             WHERE key_lanes.state=0",
+        );
+        sql(
+            exec(conn, &text, rusqlite::params_from_iter(values)),
+            "Cannot create discovered lanes",
+        )?;
+    }
+    Ok(())
 }

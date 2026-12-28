@@ -450,3 +450,32 @@ fn incompatible_schema_fails_closed() {
         .unwrap();
     assert_eq!(events, 0, "failed open must not create missing schema objects");
 }
+
+
+/// Existing databases missing one of the lane summary fields must be
+/// rejected without mutation; there is no implicit migration.
+#[test]
+fn missing_lane_summary_column_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("streams.sqlite3")).unwrap();
+        conn.execute_batch(crate::brokers::stream::domain::storage::SCHEMA)
+            .unwrap();
+        conn.execute("ALTER TABLE key_lanes DROP COLUMN cursor_seq", [])
+            .unwrap();
+    }
+    let result = crate::brokers::stream::durable::Store::open(
+        dir.path(),
+        crate::brokers::stream::domain::storage::SPEC,
+    );
+    assert!(result.is_err(), "schema missing cursor_seq must fail closed");
+    let conn = rusqlite::Connection::open(dir.path().join("streams.sqlite3")).unwrap();
+    let cols: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('key_lanes') WHERE name='cursor_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cols, 0, "failed open must not add schema columns");
+}
