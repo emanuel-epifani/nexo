@@ -60,8 +60,8 @@ export class NexoStreamGroup<T = any> {
     ) {
       throw new Error(`maxBufferedMessages must be an integer between 1 and ${2 * STREAM_MAX_FETCH_BATCH_SIZE}`);
     }
-    if (!Number.isInteger(maxBufferedBytes) || maxBufferedBytes < 54 || maxBufferedBytes > 0xffffffff) {
-      throw new Error('maxBufferedBytes must be an integer between 54 and 4294967295');
+    if (!Number.isInteger(maxBufferedBytes) || maxBufferedBytes < 60 || maxBufferedBytes > 0xffffffff) {
+      throw new Error('maxBufferedBytes must be an integer between 60 and 4294967295');
     }
 
     const sub = new StreamSubscription<T>(

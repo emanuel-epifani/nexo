@@ -4,7 +4,7 @@ export const STREAM_MAX_KEY_BATCH_SIZE = 1_024;
 export const STREAM_MAX_KEY_BYTES = 65_535;
 
 export const FETCH_MAX_BYTES = 10 * 1024 * 1024;
-export const FETCH_PAGE_MIN_BYTES = 54;
+export const FETCH_PAGE_MIN_BYTES = 60;
 export const ACTIVE_FETCH_WAIT_MS = 5;
 export const UPDATE_FRAME_MAX = STREAM_MAX_FETCH_BATCH_SIZE;
 

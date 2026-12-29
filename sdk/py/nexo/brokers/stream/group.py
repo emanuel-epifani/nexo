@@ -105,11 +105,11 @@ class NexoStreamGroup(Generic[T]):
         if (
             not isinstance(max_buffered_bytes, int)
             or isinstance(max_buffered_bytes, bool)
-            or max_buffered_bytes < 54
+            or max_buffered_bytes < 60
             or max_buffered_bytes > 0xFFFFFFFF
         ):
             raise ValueError(
-                "max_buffered_bytes must be an integer between 54 and 4294967295"
+                "max_buffered_bytes must be an integer between 60 and 4294967295"
             )
 
         consumer = StreamSubscription[T](

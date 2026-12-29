@@ -45,7 +45,7 @@ pub fn fetch_event_encoded_bytes(payload_len: usize) -> u64 {
 
 #[inline]
 pub fn fetch_batch_header_bytes(key_len: usize) -> u64 {
-    22 + key_len as u64
+    28 + key_len as u64
 }
 
 pub const FETCH_PAGE_HEADER_BYTES: u64 = 12;
