@@ -8,6 +8,7 @@ pub(super) fn expire_leases(
     conn: &Connection,
     now_ms: u64,
 ) -> Result<(StreamReply, Effects), CmdError> {
+    let more_pages = page::sweep(conn, now_ms as i64)?;
     let mut effects = Effects::default();
     let mut epoch_cache: std::collections::HashMap<[u8; 16], EpochRow> =
         std::collections::HashMap::new();
@@ -169,7 +170,7 @@ pub(super) fn expire_leases(
     for epoch in epoch_cache.values() {
         save_epoch(conn, epoch)?;
     }
-    if more_lanes || more_keyless {
+    if more_pages || more_lanes || more_keyless {
         effects.followups.push(Continuation::ExpireLeases);
     }
     Ok((StreamReply::Unit, effects))

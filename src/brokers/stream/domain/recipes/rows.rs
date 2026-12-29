@@ -66,8 +66,11 @@ pub(super) fn blob16(bytes: &[u8], what: &str) -> R<[u8; 16]> {
 }
 
 pub(super) fn blob8(row: &rusqlite::Row<'_>, idx: usize, what: &str) -> rusqlite::Result<u64> {
-    let bytes = row.get::<_, Vec<u8>>(idx)?;
-    decode_u64(&bytes).map_err(|_| {
+    let value = row.get_ref(idx)?;
+    let bytes = value.as_blob().map_err(|_| {
+        rusqlite::Error::InvalidColumnType(idx, what.to_string(), value.data_type())
+    })?;
+    decode_u64(bytes).map_err(|_| {
         rusqlite::Error::FromSqlConversionFailure(
             bytes.len(),
             rusqlite::types::Type::Blob,

@@ -792,6 +792,10 @@ class StreamSubscription(Generic[T]):
         task.add_done_callback(done)
 
     async def _flush_updates(self, session: _ConsumerSession) -> None:
+        # Give runnable workers one turn to queue their completed batches.
+        await asyncio.sleep(0)
+        if not session.valid or self._session is not session:
+            return
         items = [
             (receipt, update)
             for receipt, update in self._update_queue.items()

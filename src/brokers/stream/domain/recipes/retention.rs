@@ -129,6 +129,17 @@ fn retain_stream(
     let Some((boundary_seq, ..)) = deleted.last().copied() else {
         return Ok(false);
     };
+    // A compact lease is affected iff its head expires. If a large fanout
+    // needs another slice, leave the event prefix intact until all leases
+    // referencing it are visible to the ordinary retention transitions.
+    if page::retain(conn, stream, boundary_seq)? {
+        return Ok(true);
+    }
+    exec(
+        conn,
+        "DELETE FROM ack_blocks WHERE stream_id=? AND last_seq<=?",
+        params![stream.id, encode_u64(boundary_seq)],
+    )?;
     let mut key_deleted_pos: std::collections::HashMap<i64, u64> = std::collections::HashMap::new();
     let mut deleted_bytes: u64 = 0;
     for (_, key_id, key_pos, logical) in &deleted {

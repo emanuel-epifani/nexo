@@ -26,13 +26,15 @@ pub fn publish(
     }
 
     // Intern each distinct key once, in first-appearance order.
+    let mut pos_map: std::collections::HashMap<i64, u64> = std::collections::HashMap::new();
     let mut key_ids: std::collections::HashMap<&[u8], i64> = std::collections::HashMap::new();
     for item in items {
         if item.key.is_empty() || key_ids.contains_key(item.key.as_ref()) {
             continue;
         }
-        let key_id = intern_key(conn, &mut stream, &item.key)?;
+        let (key_id, pos) = intern_key(conn, &mut stream, &item.key)?;
         key_ids.insert(item.key.as_ref(), key_id);
+        pos_map.insert(key_id, pos);
     }
 
     // Assign seqs in input order and key positions in per-key order. Positions
@@ -44,7 +46,7 @@ pub fn publish(
         u64,
         &crate::brokers::stream::domain::message::PubItem,
     )> = Vec::with_capacity(items.len());
-    let mut pos_map: std::collections::HashMap<i64, u64> = std::collections::HashMap::new();
+
     let mut logical_added: u64 = 0;
     for item in items {
         let seq = stream
@@ -175,12 +177,12 @@ fn insert_events(
 }
 
 /// Read-or-insert the key row; the keyless row is never interned.
-fn intern_key(conn: &Connection, stream: &mut StreamRow, key: &Bytes) -> R<i64> {
+fn intern_key(conn: &Connection, stream: &mut StreamRow, key: &Bytes) -> R<(i64, u64)> {
     let found = query_one(
         conn,
-        "SELECT key_id FROM stream_keys WHERE stream_id=?1 AND key=?2",
+        "SELECT key_id,last_pos FROM stream_keys WHERE stream_id=?1 AND key=?2",
         params![stream.id.as_slice(), key.as_ref()],
-        |r| r.get::<_, i64>(0),
+        |r| Ok((r.get::<_, i64>(0)?, blob8(r, 1, "last_pos")?)),
     )
     .optional()
     .map_err(|e| fatal("Cannot intern key", e))?;
@@ -207,7 +209,7 @@ fn intern_key(conn: &Connection, stream: &mut StreamRow, key: &Bytes) -> R<i64> 
         ),
         "Cannot insert key",
     )?;
-    Ok(id)
+    Ok((id, 0))
 }
 
 pub(super) fn read(

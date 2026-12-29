@@ -28,8 +28,8 @@ const SCAN_ROWS: usize = 1024;
 /// Examine keyed events beyond the epoch's scan watermark in seq order and
 /// materialize lanes for keys with unresolved work, bounded by the ready
 /// quota derived from the fetch's keyed-batch cap. Absent lanes are only
-/// created for genuinely new work; sparse state=0 fences block resurrection
-/// of already resolved positions until the scan passes them. The watermark
+/// created for new work. Held keys, ACK bits and state=0 fences prevent
+/// duplicate grants until the scan passes the corresponding positions. The watermark
 /// advances over every examined row — including locked same-key repeats —
 /// so a blocked prefix is paid for once, not on every fetch. Fresh heads
 /// are collected in scan order (at most the ready quota of entries), so
@@ -40,8 +40,13 @@ pub(super) fn discover_keyed(
     stream: &StreamRow,
     cap: usize,
     demand: usize,
+    held: &std::collections::HashSet<i64>,
 ) -> R<Scan> {
-    let watermark = epoch.scanned_seq.max(stream.retained_after);
+    let watermark = if stream.last_key_id == 0 {
+        stream.last_seq
+    } else {
+        epoch.scanned_seq.max(stream.retained_after)
+    };
     if cap == 0 || watermark >= stream.last_seq {
         // Nothing to discover, but a lagging watermark still catches up to
         // the tail for free when no keyed events remain.
@@ -87,6 +92,7 @@ pub(super) fn discover_keyed(
     let mut retire_fences: Vec<i64> = Vec::new();
     let mut fill_normal: std::collections::HashMap<i64, u64> = std::collections::HashMap::new();
 
+    let mut marks = bits::Marks::default();
     let mut scanned = watermark;
     let mut rows_examined = 0usize;
     let mut stopped_on_cap = false;
@@ -141,7 +147,14 @@ pub(super) fn discover_keyed(
             let normal = opt_blob8(row, 5, "normal_seq")?;
 
             rows_examined += 1;
+            if marks.has(conn, epoch, seq)? {
+                scanned = seq;
+                previous_key = None;
+                continue;
+            }
             match state {
+                // First-attempt leases have no key_lanes row until a retry or partial ACK.
+                _ if held.contains(&key_id) => {}
                 // Active lane: never duplicate. Replay-only lanes learn
                 // their first unresolved original seq here (oldest wins).
                 Some(s) if s != LaneState::Empty as i64 => {
@@ -265,6 +278,7 @@ pub(super) fn discover_keyed(
     // The epoch row needs persisting exactly when the watermark moved —
     // lane creation always moves it, and ticket consumption rides along.
     let dirty = scanned != epoch.scanned_seq || !fresh_rows.is_empty();
+    bits::retire(conn, epoch, scanned, stream.last_seq)?;
     epoch.scanned_seq = scanned;
     let more = sliced && scanned != watermark;
     Ok(Scan {

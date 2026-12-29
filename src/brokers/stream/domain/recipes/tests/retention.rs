@@ -196,3 +196,63 @@ fn retention_pages_over_streams() {
         .unwrap();
     assert_eq!(remaining, 0, "followups finish the sweep");
 }
+
+#[test]
+fn retention_resumes_before_deleting_a_prefix_with_many_packed_leases() {
+    let mut conn = test_conn();
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let mut config = test_config();
+    config.retention.max_age_ms = Some(500);
+    create_stream_with_config(&conn, "s", &config).unwrap();
+    let events = [
+        keyed(b"a", b"1"),
+        keyed(b"b", b"1"),
+        keyed(b"c", b"1"),
+        keyed(b"a", b"2"),
+    ];
+    publish(&conn, "s", &events, &ctx).unwrap();
+    let mut members = Vec::new();
+    for i in 0..=page::MAX_PAGES {
+        let group = format!("g{i}");
+        let member = new_member(&mut conn, "s", &group, "c", &ctx);
+        let limits = FetchLimits {
+            max_messages: 4,
+            max_key_messages: 2,
+            max_key_batches: 2,
+            max_bytes: 1 << 20,
+        };
+        let (reply, _) = fetch(&conn, "s", &group, &member, limits, &ctx).unwrap();
+        let StreamReply::Fetch(fetched) = reply else {
+            panic!("expected a fetch reply");
+        };
+        assert_eq!(seqs(&fetched.batches[0]), vec![1, 4]);
+        let ack = BatchUpdate {
+            receipt: fetched.batches[0].receipt,
+            completed: 2,
+            disposition: BatchDisposition::Checkpoint,
+        };
+        let (results, _) = update_batches(&conn, "s", &group, &member, &[ack], &ctx).unwrap();
+        assert_eq!(results, vec![None]);
+        members.push(member);
+    }
+    let count = |table: &str| {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let old = ExecCtx { now_ms: 1000, ..ctx };
+    let (_, effects) = retention_tick(&conn, &old).unwrap();
+    assert_eq!(count("events"), 4);
+    assert_eq!(count("lease_pages"), 1);
+    assert_eq!(count("ack_blocks"), members.len() as i64);
+    assert!(matches!(effects.followups.as_slice(), [Continuation::Retention { after: None }]));
+    run_continuation(&conn, &effects.followups[0], &old).unwrap();
+    for table in ["events", "lease_pages", "ack_blocks"] {
+        assert_eq!(count(table), 0);
+    }
+    for member in members {
+        assert_eq!(pending(&conn, &member.epoch), (0, 0));
+    }
+}

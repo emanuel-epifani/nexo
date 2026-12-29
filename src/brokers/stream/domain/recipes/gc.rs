@@ -26,6 +26,8 @@ pub fn gc_slice(conn: &Connection) -> Result<(StreamReply, Effects), CmdError> {
         let mut budget = BATCH_LIMIT as i64;
         let mut children_done = true;
         for table in [
+            "lease_pages",
+            "ack_blocks",
             "key_lanes",
             "keyless_deliveries",
             "replay_intents",
@@ -123,6 +125,8 @@ pub fn gc_slice(conn: &Connection) -> Result<(StreamReply, Effects), CmdError> {
         let mut budget = BATCH_LIMIT as i64;
         let mut drained = true;
         for table in [
+            "lease_pages",
+            "ack_blocks",
             "key_lanes",
             "keyless_deliveries",
             "replay_intents",

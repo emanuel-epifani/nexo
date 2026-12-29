@@ -326,6 +326,44 @@ it('stream_continuous_refill', async () => {
     await nexo.stream.delete(name);
 });
 
+it('stream_interleaved_key_confirmations', async () => {
+    const name = `stream-interleaved-keys-${randomUUID()}`;
+    const keys = Array.from({ length: 8 }, (_, key) => key);
+    const items = (round: number) => keys.map(key => ({ data: { key, round }, key: `key-${key}` }));
+    await nexo.stream.create(name);
+    await publishBatch(name, [...items(0), ...items(1)]);
+
+    const received = keys.map(() => [] as number[]);
+    let releaseHeld!: () => void;
+    const held = new Promise<void>(resolve => { releaseHeld = resolve; });
+    const sub = await subscribe(clientA, name, 'interleaved-keys', async ({ key, round }: { key: number; round: number }) => {
+        received[key].push(round);
+        if (key === 0 && round === 0) await held;
+    }, { batchSize: 16, keyBatchSize: 1, concurrency: 8 });
+
+    try {
+        await waitFor(() => {
+            expect(received[0]).toEqual([0]);
+            for (const rounds of received.slice(1)) expect(rounds).toEqual([0, 1]);
+        });
+
+        await publishBatch(name, items(2));
+        await waitFor(() => {
+            expect(received[0]).toEqual([0]);
+            for (const rounds of received.slice(1)) expect(rounds).toEqual([0, 1, 2]);
+        });
+
+        releaseHeld();
+        await waitFor(() => {
+            for (const rounds of received) expect(rounds).toEqual([0, 1, 2]);
+        });
+    } finally {
+        releaseHeld();
+        await sub.stop();
+        await nexo.stream.delete(name);
+    }
+});
+
 it('stream_callback_timeout', async () => {
     const name = `stream-cb-timeout-${randomUUID()}`;
     const group = 'cb-timeout-group';

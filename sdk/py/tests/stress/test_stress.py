@@ -11,6 +11,10 @@ subscribe+ACK 66,169 -> 66,109; sequential publish 7,796 -> 8,192.
 Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, single run, ops/s):
 concurrent publish 47,418 -> 48,059; batch 400,889 -> 398,234;
 subscribe+ACK 61,742 -> 61,932; sequential publish 8,192 -> 8,239.
+Compact leases and deferred ACKs vs 716a5b5 (2026-12-29, single release run, ops/s).
+Concurrent publish went from 48,153 to 49,134 and batch from 396,758 to 405,115.
+Keyless subscribe+ACK went from 66,027 to 70,821 and sequential publish
+from 8,459 to 8,499. See STREAM_REFACTOR.md §12 for keyed live traffic.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms

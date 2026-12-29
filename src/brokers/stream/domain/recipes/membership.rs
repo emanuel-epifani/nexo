@@ -218,6 +218,12 @@ pub(super) fn create_group_and_epoch(
 /// min over per-key unresolved original frontiers, the keyless source and
 /// the first keyed event the lazy scan has not examined yet.
 pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow) -> R<u64> {
+    let min_page = query_one(
+        conn,
+        "SELECT MIN(min_head) FROM lease_pages WHERE epoch_id=?",
+        [epoch.id],
+        |r| opt_blob8(r, 0, "min_head"),
+    )?;
     let min_lane: Option<u64> = query_one(
         conn,
         "SELECT MIN(normal_seq) FROM key_lanes WHERE epoch_id=?1 AND normal_seq IS NOT NULL
@@ -252,7 +258,7 @@ pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow)
     .optional()
     .map_err(|e| fatal("Cannot compute ack floor", e))?;
 
-    let base = [min_lane, min_keyless_delivery, next_keyless_fresh]
+    let base = [min_page, min_lane, min_keyless_delivery, next_keyless_fresh]
         .into_iter()
         .flatten()
         .min();
@@ -261,22 +267,27 @@ pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow)
     // the tail, or when a cheaper unresolved candidate already exists.
     let mut unexamined: Option<u64> = None;
     if epoch.scanned_seq < stream.last_seq && base.is_none_or(|m| m > epoch.scanned_seq) {
-        unexamined = query_one(
-            conn,
+        let mut marks = bits::Marks::default();
+        crate::brokers::stream::durable::bump_sql();
+        let mut stmt = conn.prepare_cached(
             "SELECT e.seq FROM events e INDEXED BY events_keyed_scan
              LEFT JOIN key_lanes l ON l.epoch_id=?1 AND l.key_id=e.key_id
              WHERE e.stream_id=?2 AND e.seq>?3 AND e.key_id<>0
                AND (l.state IS NULL OR (l.state<>3 AND e.key_pos>l.cursor_pos))
-             ORDER BY e.seq LIMIT 1",
-            params![
-                epoch.id.as_slice(),
-                epoch.stream_id.as_slice(),
-                encode_u64(epoch.scanned_seq).as_slice()
-            ],
-            |r| blob8(r, 0, "seq"),
-        )
-        .optional()
-        .map_err(|e| fatal("Cannot compute ack floor", e))?;
+             ORDER BY e.seq",
+        )?;
+        let mut rows = stmt.query(params![
+            epoch.id,
+            epoch.stream_id,
+            encode_u64(epoch.scanned_seq.max(stream.retained_after))
+        ])?;
+        while let Some(row) = rows.next()? {
+            let seq = blob8(row, 0, "seq")?;
+            if !marks.has(conn, epoch, seq)? {
+                unexamined = Some(seq);
+                break;
+            }
+        }
     }
 
     let floor = [base, unexamined]
@@ -374,6 +385,7 @@ fn release_member_leases(
     stream_name: &str,
     group_name: &str,
 ) -> R<()> {
+    page::release_member(conn, epoch, consumer_id, connection_id)?;
     let lane_keys: Vec<i64> = query_vec(
         conn,
         "SELECT key_id FROM key_lanes

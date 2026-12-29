@@ -43,13 +43,13 @@ fn close_lane_lease(
         )?;
         return recompute_lane(conn, epoch, lane);
     }
-    // Fast path for a completed original key at its tail with no replay:
-    // cursor_seq is the last resolved event's seq, so the scan watermark
-    // alone decides between deleting the lane and leaving a sparse fence.
+    // If the scan has not passed this cursor, discovery will find the next
+    // original. A cursor ahead of the scan still needs a sparse fence.
     if lane.has_replay == 0
-        && lane
-            .key_last_pos
-            .is_some_and(|tail| lane.cursor_pos >= tail)
+        && (lane.cursor_seq >= epoch.scanned_seq
+            || lane
+                .key_last_pos
+                .is_some_and(|tail| lane.cursor_pos >= tail))
         && (lane.cursor_pos == 0 || lane.cursor_seq > 0)
     {
         if lane.cursor_seq <= epoch.scanned_seq {
@@ -477,6 +477,24 @@ pub fn update_batches(
         ))));
     }
 
+    let mut packed = if stream.last_key_id == 0 {
+        Default::default()
+    } else {
+        page::take_updates(conn, &epoch, identity, updates, ctx.now_ms as i64)?
+    };
+    let mut marks = bits::Marks::default();
+    if packed.len() == updates.len() {
+        for update in updates {
+            let entry = packed
+                .remove(&update.receipt)
+                .ok_or_else(|| fatal("Missing compact lease", "receipt"))?;
+            page::confirm(conn, &mut epoch, entry, &mut marks)?;
+        }
+        marks.flush(conn, &epoch)?;
+        save_epoch(conn, &epoch)?;
+        effects.wake(name, group_name);
+        return Ok((vec![None; updates.len()], effects));
+    }
     // Bulk-load the leased rows behind the presented receipts. The partial
     // unique receipt indexes guarantee at most one live lease per receipt.
     let mut lane_of: std::collections::HashMap<[u8; 16], LaneRow> =
@@ -488,35 +506,43 @@ pub fn update_batches(
             .iter()
             .map(|u| rusqlite::types::Value::Blob(u.receipt.to_vec()))
             .collect();
-        let (lane_text, lane_values) = in_list(
-            &format!(
-                "SELECT {LANE_COLS},
+        if stream.last_key_id != 0 {
+            let (lane_text, lane_values) = in_list(
+                &format!(
+                    "SELECT {LANE_COLS},
                     (SELECT last_pos FROM stream_keys k
                      WHERE k.stream_id=key_lanes.stream_id
                        AND k.key_id=key_lanes.key_id)
                  FROM key_lanes
                  WHERE epoch_id=?1 AND state=2 AND receipt IN ("
-            ),
-            &epoch.id,
-            receipts.clone(),
-        );
-        for lane in query_vec(
-            conn,
-            &lane_text,
-            rusqlite::params_from_iter(lane_values),
-            |r| {
-                let mut lane = lane_row(r, 0)?;
-                lane.key_last_pos = Some(blob8(r, 19, "key_last_pos")?);
-                Ok(lane)
-            },
-            "Cannot locate lane leases",
-        )? {
-            if let Some(key) = lane
-                .receipt
-                .as_deref()
-                .and_then(|r| <[u8; 16]>::try_from(r).ok())
+                ),
+                &epoch.id,
+                receipts.clone(),
+            );
+            for lane in query_vec(
+                conn,
+                &lane_text,
+                rusqlite::params_from_iter(lane_values),
+                |r| {
+                    let mut lane = lane_row(r, 0)?;
+                    lane.key_last_pos = Some(blob8(r, 19, "key_last_pos")?);
+                    Ok(lane)
+                },
+                "Cannot locate lane leases",
+            )? {
+                if let Some(key) = lane
+                    .receipt
+                    .as_deref()
+                    .and_then(|r| <[u8; 16]>::try_from(r).ok())
+                {
+                    lane_of.insert(key, lane);
+                }
+            }
+            if chunk
+                .iter()
+                .all(|u| lane_of.contains_key(&u.receipt) || packed.contains_key(&u.receipt))
             {
-                lane_of.insert(key, lane);
+                continue;
             }
         }
         let (kl_text, kl_values) = in_list(
@@ -563,7 +589,10 @@ pub fn update_batches(
             *n -= 1;
         }
         let again = remaining.get(&update.receipt).copied().unwrap_or(0) > 0;
-        let (item, post) = if let Some(lane) = lane_of.get(&update.receipt) {
+        let (item, post) = if let Some(entry) = packed.remove(&update.receipt) {
+            page::confirm(conn, &mut epoch, entry, &mut marks)?;
+            (None, Post::Remove)
+        } else if let Some(lane) = lane_of.get(&update.receipt) {
             let survives = update.disposition == BatchDisposition::Checkpoint
                 && (update.completed as u64) < lane.lease_count.max(0) as u64;
             match update_lane(conn, &mut epoch, &stream, identity, lane, update, ctx)? {
@@ -637,6 +666,7 @@ pub fn update_batches(
             "Cannot consume keyless deliveries",
         )?;
     }
+    marks.flush(conn, &epoch)?;
     if any_applied {
         save_epoch(conn, &epoch)?;
         // Freed credit / re-armed lanes let pending fetches make progress.

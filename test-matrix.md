@@ -153,6 +153,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `stream_same_key_exclusivity` - One key must never be leased to two consumers at once.
 - `stream_stop_mid_batch` - Stop mid-batch must confirm only the processed prefix and redeliver the tail on resubscribe.
 - `stream_continuous_refill` - Independent keys must keep refilling while one batch's callback is held.
+- `stream_interleaved_key_confirmations` - A held key must not block other interleaved keys. Confirmed events must stay resolved when more events arrive on those keys.
 - `stream_blocked_prefix_refill` - A second member must consume a new independent key behind a blocked prefix, then the group must resume that prefix in order.
 - `stream_callback_timeout` - A timed-out callback must be cancelled while other keys keep running.
 - `stream_key_gate_survives_seek` - A key execution gate must survive a seek so an old uncooperative callback still blocks the regranted key.
@@ -365,6 +366,7 @@ Each active row must have exactly one Rust integration test.
 - `stream_per_key_ordering_consumer_receives_same_key_in_publication_order` - A consumer must receive same-key messages in strict publication order.
 - `stream_blocked_prefix_restart` - Confirmed independent keys must not reappear after restart with a held prefix and a lagging group.
 - `stream_sparse_backlog_batches_per_key` - A key's backlog must be delivered as one batch even when thousands of other events separate its entries.
+- `stream_interleaved_key_confirmations` - A held key must not block other interleaved keys. Confirmed events must stay resolved when more events arrive on those keys.
 - `stream_sparse_backlog_restart` - Events confirmed far ahead of discovery must not reappear after a restart, and the rest must be delivered exactly once.
 - `stream_pages_favor_key_backlog` - When more keys are ready than a response can hold, each granted key must receive its waiting backlog and skipped keys must lead the next response.
 - `stream_dls_peek_after_park` - Parked messages must be visible in a DLS peek.

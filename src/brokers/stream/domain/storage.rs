@@ -78,7 +78,7 @@ CREATE TABLE group_epochs (
     stream_id          BLOB(16) NOT NULL,
     start_after_seq    BLOB(8) NOT NULL,
     -- Lazy keyed discovery watermark: every keyed event at or below this
-    -- seq has been examined — it either carries a lane row or is resolved.
+    -- seq is resolved or represented by a lane or compact lease.
     scanned_seq        BLOB(8) NOT NULL CHECK(length(scanned_seq)=8),
     -- Keyless source state lives on the epoch row: it is a computed
     -- admission watermark, not a deliverable row.
@@ -96,6 +96,31 @@ CREATE TABLE group_epochs (
 );
 CREATE INDEX epochs_of_stream ON group_epochs(stream_id);
 CREATE INDEX group_active_epoch ON groups(stream_id, active_epoch);
+
+CREATE TABLE ack_blocks (
+    epoch_id  BLOB(16) NOT NULL,
+    stream_id BLOB(16) NOT NULL,
+    block     INTEGER NOT NULL CHECK(block>=0),
+    bits      BLOB NOT NULL CHECK(length(bits)=2048),
+    last_seq  BLOB(8) NOT NULL CHECK(length(last_seq)=8),
+    PRIMARY KEY (epoch_id,block),
+    FOREIGN KEY (epoch_id,stream_id) REFERENCES group_epochs(id,stream_id)
+);
+CREATE INDEX ack_blocks_retention ON ack_blocks(stream_id,last_seq);
+
+CREATE TABLE lease_pages (
+    epoch_id      BLOB(16) NOT NULL,
+    stream_id     BLOB(16) NOT NULL,
+    owner         TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    deadline_ms   INTEGER NOT NULL,
+    min_head      BLOB(8) NOT NULL CHECK(length(min_head)=8),
+    entries       BLOB NOT NULL CHECK(length(entries) BETWEEN 56 AND 14336 AND length(entries)%8=0),
+    FOREIGN KEY (epoch_id,stream_id) REFERENCES group_epochs(id,stream_id)
+);
+CREATE INDEX pages_epoch ON lease_pages(epoch_id);
+CREATE INDEX pages_due ON lease_pages(deadline_ms);
+CREATE INDEX pages_stream ON lease_pages(stream_id,min_head);
 
 CREATE TABLE key_lanes (
     epoch_id        BLOB(16) NOT NULL,
@@ -244,6 +269,9 @@ pub fn recover(store: &mut Store) -> Result<Vec<Continuation>, BrokerError> {
     tx.execute("DELETE FROM members", [])
         .map_err(|e| BrokerError::storage(format!("Recovery failed to clear members: {e}")))?;
 
+    // Restore the ordinary lease representation before reclaiming attempts.
+    while super::recipes::page::sweep(&tx, i64::MAX).map_err(|e| e.into_error())? {}
+
     // Reclaim leased keyed lanes in slices until none remain. WAITING rows
     // keep their durable retry deadline across restart: the periodic expiry
     // sweep re-arms them when actually due.
@@ -343,6 +371,12 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
         "events",
         "groups",
         "group_epochs",
+        "ack_blocks",
+        "ack_blocks_retention",
+        "lease_pages",
+        "pages_epoch",
+        "pages_due",
+        "pages_stream",
         "key_lanes",
         "keyless_deliveries",
         "replay_intents",
@@ -385,6 +419,10 @@ fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
     }
     for (table, column) in [
         ("group_epochs", "scanned_seq"),
+        ("lease_pages", "min_head"),
+        ("lease_pages", "entries"),
+        ("ack_blocks", "bits"),
+        ("ack_blocks", "last_seq"),
         ("key_lanes", "cursor_seq"),
         ("key_lanes", "has_replay"),
         ("key_lanes", "lease_last_seq"),

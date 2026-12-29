@@ -90,6 +90,7 @@ export class StreamSubscription<T> {
   private joinPromise: Promise<void> | null = null;
 
   private readonly updateQueue = new Map<string, QueuedUpdate<T>>();
+  private updateScheduled = false;
   private updateInflight = false;
   private inflightFetch: Promise<void> | null = null;
 
@@ -299,7 +300,6 @@ export class StreamSubscription<T> {
       }
       this.maybeFetch();
     }
-    this.kickUpdates();
   }
 
   private async join(): Promise<void> {
@@ -595,16 +595,29 @@ export class StreamSubscription<T> {
       terminal,
       batch,
     });
-    this.kickUpdates();
+    this.scheduleUpdates();
   }
 
-  private kickUpdates(): void {
+  private scheduleUpdates(): void {
+    if (this.updateScheduled || this.updateInflight || this.updateQueue.size === 0) return;
+    this.updateScheduled = true;
+    // Let callback continuations for other keys enqueue before taking the next frame.
+    const flush = () => {
+      this.updateScheduled = false;
+      this.flushReadyUpdates();
+    };
+    if (typeof setImmediate === 'function') setImmediate(flush);
+    else setTimeout(flush, 0);
+  }
+
+  private flushReadyUpdates(): void {
     if (this.updateInflight || this.updateQueue.size === 0) return;
     const session = this.session;
     if (session === null || !session.valid) return;
     this.updateInflight = true;
     void this.flushUpdates(session).catch(error => this.fail(error)).finally(() => {
       this.updateInflight = false;
+      this.scheduleUpdates();
       this.poke();
     });
   }

@@ -362,6 +362,49 @@ async def test_stream_continuous_refill(nexo: NexoClient
         await sub.stop()
     await nexo.stream.delete(name)
 
+async def test_stream_interleaved_key_confirmations(nexo: NexoClient):
+    name = f"stream-interleaved-keys-{uuid.uuid4()}"
+    stream = await create_stream(nexo, name)
+    keys = range(8)
+
+    def items(round_index: int):
+        return [
+            {"data": {"key": key, "round": round_index}, "key": f"key-{key}"}
+            for key in keys
+        ]
+
+    await stream.publish_batch(items(0) + items(1))
+
+    received: list[list[int]] = [[] for _ in keys]
+    release_held = asyncio.Event()
+
+    async def callback(data):
+        key, round_index = data["key"], data["round"]
+        received[key].append(round_index)
+        if key == 0 and round_index == 0:
+            await release_held.wait()
+
+    sub = await stream.group("interleaved-keys").subscribe(
+        callback, batch_size=16, key_batch_size=1, concurrency=8
+    )
+    try:
+        await wait_for(lambda: received[0] == [0] and all(
+            rounds == [0, 1] for rounds in received[1:]
+        ))
+
+        await stream.publish_batch(items(2))
+        await wait_for(lambda: received[0] == [0] and all(
+            rounds == [0, 1, 2] for rounds in received[1:]
+        ))
+
+        release_held.set()
+        await wait_for(lambda: all(rounds == [0, 1, 2] for rounds in received))
+    finally:
+        release_held.set()
+        await sub.stop()
+        await nexo.stream.delete(name)
+
+
 async def test_stream_callback_timeout(nexo: NexoClient
 ):
     name = f"stream-cb-timeout-{uuid.uuid4()}"

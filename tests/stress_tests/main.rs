@@ -15,6 +15,10 @@
 //! Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, one run, source
 //! events/s): pipeline 64 keys, 4 groups 7,078 -> 7,974; keyless, 4 groups 10,773 -> 11,831;
 //! concurrent publish x16 172,157 -> 169,229.
+//! Compact leases vs 716a5b5 (2026-12-29, single release run, source events/s).
+//! Pipeline with four groups and 64 keys went from 10,996 to 11,893 and keyless
+//! from 12,639 to 15,435. Drain with 64 keys and 32 per batch went from 567,671
+//! to 932,172. Concurrent publish x16 went from 169,130 to 174,890.
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.

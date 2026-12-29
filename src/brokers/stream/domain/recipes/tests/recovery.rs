@@ -266,7 +266,10 @@ fn recovery_recovers_committed_prefix_progress() {
             );
             tx.rollback().unwrap();
         }
-        assert_eq!(lane_of(&store.conn, &epoch_id, b"a").lease_acked, 0);
+        assert!(lane_opt(&store.conn, &epoch_id, b"a").is_none());
+        let epoch = load_epoch(&store.conn, &epoch_id).unwrap().unwrap();
+        assert_eq!(epoch.pending, 5);
+        assert_eq!(page::held(&store.conn, &epoch).unwrap().1, 1);
 
         assert_eq!(
             upd(
@@ -478,4 +481,128 @@ fn missing_lane_summary_column_fails_closed() {
         )
         .unwrap();
     assert_eq!(cols, 0, "failed open must not add schema columns");
+}
+
+#[test]
+fn packed_pages_resume_across_restart_and_partial_progress() {
+    use crate::brokers::stream::domain::storage::{SPEC, recover};
+    use crate::brokers::stream::durable::Store;
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), SPEC).unwrap();
+    let c = &mut store.conn;
+    create_stream_with_config(c, "s", &test_config()).unwrap();
+    let data: Vec<_> = (0..4)
+        .flat_map(|_| (0..200u32).map(|k| keyed(&k.to_be_bytes(), b"x")))
+        .collect();
+    publish(c, "s", &data, &ctx).unwrap();
+    let m = new_member(c, "s", "g", "m", &ctx);
+    let mut seen = std::collections::BTreeSet::new();
+    let pg = fetch_page(c, "s", &m, 64, 4, 16, 1 << 20, &ctx);
+    assert_eq!(pg.batches.len(), 16);
+    for b in pg.batches.iter().take(15) {
+        assert_eq!(
+            upd(c, "s", &m, b.receipt, 4, BatchDisposition::Checkpoint, &ctx),
+            None
+        );
+        for n in seqs(b) {
+            assert!(seen.insert(n));
+        }
+    }
+    let p2 = fetch_page(c, "s", &m, 64, 4, 16, 1 << 20, &ctx);
+    assert_eq!(p2.batches.len(), 16);
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM lease_pages", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert!(
+        c.query_row("SELECT count(*) FROM ack_blocks", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap()
+            > 0
+    );
+    drop(store);
+    let mut store = Store::open(dir.path(), SPEC).unwrap();
+    recover(&mut store).unwrap();
+    let c = &mut store.conn;
+    let m = new_member(c, "s", "g", "m2", &ctx);
+    assert_eq!(
+        upd(
+            c,
+            "s",
+            &m,
+            p2.batches[0].receipt,
+            4,
+            BatchDisposition::Checkpoint,
+            &ctx
+        ),
+        Some(BrokerErrorKind::Fenced)
+    );
+    for _ in 0..100 {
+        let pg = fetch_page(c, "s", &m, 64, 4, 16, 1 << 20, &ctx);
+        if pg.batches.is_empty() {
+            break;
+        }
+        for b in &pg.batches {
+            assert_eq!(
+                upd(
+                    c,
+                    "s",
+                    &m,
+                    b.receipt,
+                    b.messages.len() as u32,
+                    BatchDisposition::Checkpoint,
+                    &ctx
+                ),
+                None
+            );
+            for n in seqs(b) {
+                assert!(seen.insert(n));
+            }
+        }
+    }
+    assert_eq!(seen, (1..=800).collect());
+    assert_eq!(pending(c, &m.epoch), (0, 0));
+}
+
+#[test]
+fn malformed_page_aborts_recovery_without_releasing_members() {
+    use crate::brokers::stream::domain::storage::{SPEC, recover};
+    use crate::brokers::stream::durable::Store;
+    let ctx = ExecCtx {
+        now_ms: 0,
+        fetch_response_bytes: 1 << 20,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), SPEC).unwrap();
+    let conn = &mut store.conn;
+    create_stream_with_config(conn, "s", &test_config()).unwrap();
+    publish(conn, "s", &[keyed(b"a", b"1")], &ctx).unwrap();
+    let member = new_member(conn, "s", "g", "m", &ctx);
+    let page = fetch_page(conn, "s", &member, 1, 1, 1, 1 << 20, &ctx);
+    assert_eq!(page.batches.len(), 1);
+    assert_eq!(
+        conn.execute("UPDATE lease_pages SET entries=zeroblob(56)", [])
+            .unwrap(),
+        1
+    );
+    assert!(recover(&mut store).is_err());
+    let conn = &store.conn;
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM members", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(pending(conn, &member.epoch).0, 1);
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM lease_pages", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
 }

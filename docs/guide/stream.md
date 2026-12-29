@@ -143,7 +143,7 @@ Ordering follows append order accepted by the server, not causal order between c
 
 A confirmation reports the completed prefix of one assigned batch. Completing A1 and A2 then failing on A3 saves that prefix and schedules retry from A3, without running A4 first. The retry gets a new assignment receipt. A crash before a confirmation commits can repeat already processed events; external effects must tolerate duplicates.
 
-Keyless confirmations resolve individual events. Both modes use aggregated batch updates and shared SQLite transactions. An acknowledgment is not a separate disk commit per event.
+Keyless confirmations resolve individual events. The TypeScript and Python SDKs give other ready callbacks one event loop turn to add their confirmations to the same request. Each assignment keeps its own receipt. A slow callback on another key can keep running while the broker commits these updates in a shared SQLite transaction.
 
 `maxAckPending` counts unconfirmed **events**, not batches. `maxAckPendingBytes` bounds their logical storage bytes. SDK message/byte buffers and callback concurrency add local limits. Isolation means no artificial dependency between keys; it does not promise progress when all execution slots or capacity are occupied.
 
@@ -548,6 +548,9 @@ Nexo stores every stream — messages, keys, consumer groups, leases, and the de
 - **Recovery**: On startup Nexo opens the database, wipes stale membership rows, and reconciles every outstanding lease — messages leased-but-unacked at shutdown are re-offered or parked by `maxDeliveries`. Consumer group progress, DLS entries, and parked keys are all durable.
 - **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. Foreign files and incompatible database schemas abort startup.
 
+> [!WARNING]
+> The compact lease format changes the stream database schema. Servers using this format reject older stream databases at startup. There is no automatic migration. Use a fresh stream persistence directory for testing and keep the previous database intact.
+
 Publishing appends each event once and updates stream-local key positions. It does not create delivery rows for consumer groups. Joining or seeking establishes a starting position, not a copy of the backlog. A waiting fetch wakes after a stream publish or a change to its group's deliveries.
 
 ### High-Cardinality: Treat Streams like Keys
@@ -558,7 +561,7 @@ Stream names are 1–255 ASCII bytes and may contain letters, digits, `.`, `_`, 
 
 - **One row per stream**: All streams share a single SQLite database, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same database.
 - **Reads**: A fetch scans keyed metadata in slices of up to 1,024 rows. A long run of the same key can be skipped when its stream sequence and key position advance by exactly the same amount. For interleaved keys a scan may take several transactions; other commands can run between them. Several queued fetches may share one commit; every response is still sent only after its leases are committed.
-- **Delivery state**: A group keeps a scan position, not a permanent row for every key it has seen. Keyed leases, retries, parked work and replays keep their own state. A batch may extend beyond the scan position, so a temporary per-key cursor prevents already confirmed events from reappearing. Once the scan catches up, the cursor is no longer needed. Keyless events use a separate cursor and individual outstanding deliveries.
+- **Delivery state**: A group keeps a scan position, not a permanent row for every key it has seen. The broker can store several first-attempt keyed leases together in one durable page. Partial confirmations, retries, parked work and replays use individual key records. When a batch extends beyond the scan position, a bitmap tracks confirmed events up to 65,536 positions ahead. More distant confirmations use a per-key cursor. This temporary state is reclaimed as the scan advances. Keyless events use a separate cursor and individual outstanding deliveries.
 - **Key metadata GC**: Retention removes expired log entries. Once no event or obligation needs a key, its stream-level metadata is reclaimed incrementally. Key IDs and stream sequence numbers are never reused.
 
 ---

@@ -1,7 +1,8 @@
+use super::discovery::{FreshLane, insert_ready_lanes};
 use super::*;
-use super::discovery::{insert_ready_lanes, FreshLane};
 
 struct EvMeta {
+    inline: Option<Vec<u8>>,
     seq: u64,
     key_pos: u64,
     timestamp_ms: i64,
@@ -9,8 +10,37 @@ struct EvMeta {
     logical: u64,
 }
 
+// SQL returns NULL for large values. Limit speculative copies across all
+// candidates, then use the bulk payload/key queries only for missing values.
+fn small(
+    budget: &mut u64,
+    row: &rusqlite::Row<'_>,
+    col: usize,
+) -> rusqlite::Result<Option<Vec<u8>>> {
+    let rusqlite::types::ValueRef::Blob(bytes) = row.get_ref(col)? else {
+        return Ok(None);
+    };
+    if bytes.len() as u64 > *budget {
+        return Ok(None);
+    }
+    *budget -= bytes.len() as u64;
+    Ok(Some(bytes.to_vec()))
+}
+
+fn keyed_meta(budget: &mut u64, row: &rusqlite::Row<'_>) -> rusqlite::Result<EvMeta> {
+    Ok(EvMeta {
+        seq: blob8(row, 0, "seq")?,
+        key_pos: blob8(row, 1, "key_pos")?,
+        timestamp_ms: row.get(2)?,
+        payload_bytes: row.get::<_, i64>(3)? as u64,
+        logical: row.get::<_, i64>(4)? as u64,
+        inline: small(budget, row, 5)?,
+    })
+}
+
 struct KeyedSel {
     key_id: i64,
+    key: Option<Bytes>,
     fresh: bool,
     receipt: [u8; 16],
     first_pos: u64,
@@ -75,17 +105,29 @@ pub(super) fn fetch(
         .min(crate::brokers::stream::domain::types::STREAM_MAX_KEY_BATCH_SIZE)
         .min((epoch.max_pending.max(0) as usize / 2).max(1));
     let key_byte_cap = epoch.max_pending_bytes.max(0) as u64 / 2;
-    let keyed_cap = limits.max_key_batches.min(events_left);
+    // Only the reserved keyless row exists until the first key is interned.
+    let keyed_cap = if stream.last_key_id == 0 {
+        0
+    } else {
+        limits.max_key_batches.min(events_left)
+    };
 
     // Lazy keyed discovery: examine the watermark slice before reading the
     // ready set, so freshly materialized lanes join the ticket order of
     // this very fetch. Runs after the credit check — a saturated group
     // never pays scan work it cannot use.
-    let scan = discover_keyed(conn, &mut epoch, &stream, keyed_cap, events_left)?;
+    let (held, n_pages) = if keyed_cap == 0 {
+        Default::default()
+    } else {
+        page::held(conn, &epoch)?
+    };
+    let scan = discover_keyed(conn, &mut epoch, &stream, keyed_cap, events_left, &held)?;
 
     struct LaneCand {
+        buf: std::collections::VecDeque<EvMeta>,
         ticket: i64,
         key_id: i64,
+        key: Option<Bytes>,
         key_len: usize,
         head_pos: u64,
         head_origin: i64,
@@ -98,6 +140,7 @@ pub(super) fn fetch(
         seq: u64,
         ev: EvMeta,
     }
+    let mut inline_budget = response_cap.min(2 << 20);
     let mut lanes: std::collections::VecDeque<LaneCand> = if keyed_cap == 0 {
         std::collections::VecDeque::new()
     } else {
@@ -105,7 +148,9 @@ pub(super) fn fetch(
             conn,
             "SELECT l.ready_ticket, l.key_id, l.head_pos, l.head_origin,
                     e.seq, e.key_pos, e.timestamp_ms, e.payload_bytes, e.logical_bytes,
-                    LENGTH(k.key), k.last_pos
+                    LENGTH(k.key), k.last_pos,
+                    CASE WHEN e.payload_bytes<=4096 THEN e.payload END,
+                    CASE WHEN length(k.key)<=4096 THEN k.key END
              FROM key_lanes l
              JOIN events e ON e.stream_id=l.stream_id AND e.key_id=l.key_id
                  AND e.key_pos=l.head_pos
@@ -116,11 +161,13 @@ pub(super) fn fetch(
             |r| {
                 Ok(LaneCand {
                     ticket: r.get(0)?,
+                    key: small(&mut inline_budget, r, 12)?.map(Bytes::from),
                     key_id: r.get(1)?,
                     head_pos: blob8(r, 2, "head_pos")?,
                     head_origin: r.get(3)?,
                     last_pos: blob8(r, 10, "last_pos")?,
                     ev: EvMeta {
+                        inline: small(&mut inline_budget, r, 11)?,
                         seq: blob8(r, 4, "seq")?,
                         key_pos: blob8(r, 5, "key_pos")?,
                         timestamp_ms: r.get(6)?,
@@ -129,72 +176,64 @@ pub(super) fn fetch(
                     },
                     key_len: r.get::<_, i64>(9)?.max(0) as usize,
                     fresh: false,
+                    buf: Default::default(),
                 })
             },
             "Cannot scan ready lanes",
         )?
         .into()
     };
-    let mut loaded_fresh: Vec<FreshLane> = Vec::with_capacity(scan.fresh.len());
+    // The first seek loads a short contiguous prefix. Only selection and
+    // round-robin growth may charge it to the response or pending budget.
     if !scan.fresh.is_empty() {
-        let mut text = String::from("WITH fresh(key_id, pos) AS (VALUES ");
-        let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(scan.fresh.len() * 2 + 2);
-        for (i, lane) in scan.fresh.iter().enumerate() {
-            if i > 0 {
-                text.push(',');
-            }
-            text.push_str("(?,?)");
-            values.push(rusqlite::types::Value::Integer(lane.key_id));
-            values.push(rusqlite::types::Value::Blob(encode_u64(lane.pos).to_vec()));
-        }
-        text.push_str(
-            ") SELECT f.key_id, e.seq, e.key_pos, e.timestamp_ms, e.payload_bytes,
-                    e.logical_bytes, LENGTH(k.key), k.last_pos
-             FROM fresh f
-             CROSS JOIN events e
-                 ON e.stream_id=? AND e.key_id=f.key_id AND e.key_pos=f.pos
-             JOIN stream_keys k ON k.stream_id=? AND k.key_id=f.key_id",
-        );
-        values.push(rusqlite::types::Value::Blob(epoch.stream_id.to_vec()));
-        values.push(rusqlite::types::Value::Blob(epoch.stream_id.to_vec()));
-        let mut meta: std::collections::HashMap<i64, (EvMeta, usize, u64)> = query_vec(
-            conn,
-            &text,
-            rusqlite::params_from_iter(values),
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    (
-                        EvMeta {
-                            seq: blob8(r, 1, "seq")?,
-                            key_pos: blob8(r, 2, "key_pos")?,
-                            timestamp_ms: r.get(3)?,
-                            payload_bytes: r.get::<_, i64>(4)?.max(0) as u64,
-                            logical: r.get::<_, i64>(5)?.max(0) as u64,
-                        },
-                        r.get::<_, i64>(6)?.max(0) as usize,
-                        blob8(r, 7, "last_pos")?,
-                    ),
-                ))
-            },
-            "Cannot load fresh keyed candidates",
-        )?
-        .into_iter()
-        .collect();
+        let lookahead = events_left
+            .div_ceil(scan.fresh.len())
+            .clamp(1, MIN_KEY_DEPTH)
+            .min(key_grant.max(1));
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.seq,e.key_pos,e.timestamp_ms,e.payload_bytes,e.logical_bytes,
+                    CASE WHEN e.payload_bytes<=4096 THEN e.payload END,
+                    CASE WHEN e.key_pos=?3 THEN length(k.key) END,
+                    CASE WHEN e.key_pos=?3 THEN k.last_pos END,
+                    CASE WHEN e.key_pos=?3 AND length(k.key)<=4096 THEN k.key END
+             FROM stream_keys k CROSS JOIN events e INDEXED BY events_key_pos
+             WHERE k.stream_id=?1 AND k.key_id=?2 AND e.stream_id=?1 AND e.key_id=?2
+                AND e.key_pos>=?3 ORDER BY e.key_pos LIMIT ?4",
+        )?;
         for lane in &scan.fresh {
-            if let Some((ev, key_len, last_pos)) = meta.remove(&lane.key_id) {
-                lanes.push_back(LaneCand {
-                    ticket: lane.ticket,
-                    key_id: lane.key_id,
-                    key_len,
-                    head_pos: lane.pos,
-                    head_origin: Origin::Original as i64,
-                    last_pos,
-                    ev,
-                    fresh: true,
-                });
-                loaded_fresh.push(*lane);
+            crate::brokers::stream::durable::bump_sql();
+            let mut rows = stmt.query(params![
+                epoch.stream_id,
+                lane.key_id,
+                encode_u64(lane.pos),
+                lookahead as i64
+            ])?;
+            let r = rows
+                .next()?
+                .ok_or_else(|| fatal("Missing head", lane.key_id))?;
+            let ev = keyed_meta(&mut inline_budget, r)?;
+            if ev.seq != lane.seq || ev.key_pos != lane.pos {
+                return Err(fatal("Corrupt fresh head", lane.key_id));
             }
+            let key_len = r.get::<_, i64>(6)? as usize;
+            let last_pos = blob8(r, 7, "last_pos")?;
+            let key = small(&mut inline_budget, r, 8)?.map(Bytes::from);
+            let mut buf = std::collections::VecDeque::new();
+            while let Some(r) = rows.next()? {
+                buf.push_back(keyed_meta(&mut inline_budget, r)?);
+            }
+            lanes.push_back(LaneCand {
+                ticket: lane.ticket,
+                key,
+                key_id: lane.key_id,
+                key_len,
+                head_pos: lane.pos,
+                head_origin: Origin::Original as i64,
+                last_pos,
+                ev,
+                fresh: true,
+                buf,
+            });
         }
     }
     let mut retries: std::collections::VecDeque<RetryCand> = query_vec(
@@ -211,6 +250,7 @@ pub(super) fn fetch(
                 ticket: r.get(0)?,
                 seq,
                 ev: EvMeta {
+                    inline: None,
                     seq,
                     key_pos: blob8(r, 2, "key_pos")?,
                     timestamp_ms: r.get(3)?,
@@ -259,6 +299,7 @@ pub(super) fn fetch(
                 ],
                 |r| {
                     Ok(EvMeta {
+                        inline: None,
                         key_pos: blob8(r, 0, "key_pos")?,
                         seq: blob8(r, 1, "seq")?,
                         timestamp_ms: r.get(2)?,
@@ -300,17 +341,21 @@ pub(super) fn fetch(
             if c.head_origin == Origin::Original as i64 && key_grant > 1 && c.head_pos < c.last_pos
             {
                 upper_pos = c.last_pos;
-                let bound: Option<u64> = query_one(
-                    conn,
-                    "SELECT MIN(key_pos) FROM replay_intents
+                let bound: Option<u64> = if c.fresh {
+                    None
+                } else {
+                    query_one(
+                        conn,
+                        "SELECT MIN(key_pos) FROM replay_intents
                      WHERE epoch_id=?1 AND key_id=?2",
-                    params![epoch.id.as_slice(), c.key_id],
-                    |r| r.get::<_, Option<Vec<u8>>>(0),
-                )
-                .map_err(|e| fatal("Cannot bound batch suffix", e))?
-                .map(|b| decode_u64(&b))
-                .transpose()
-                .map_err(CmdError::Fatal)?;
+                        params![epoch.id.as_slice(), c.key_id],
+                        |r| r.get::<_, Option<Vec<u8>>>(0),
+                    )
+                    .map_err(|e| fatal("Cannot bound batch suffix", e))?
+                    .map(|b| decode_u64(&b))
+                    .transpose()
+                    .map_err(CmdError::Fatal)?
+                };
                 if let Some(p) = bound {
                     upper_pos = upper_pos.min(p.saturating_sub(1));
                 }
@@ -325,13 +370,14 @@ pub(super) fn fetch(
             reserved += (upper_pos - c.head_pos + 1).min(depth as u64) as usize - 1;
             selected.push(Selected::Keyed(Box::new(KeyedSel {
                 key_id: c.key_id,
+                key: c.key,
                 fresh: c.fresh,
                 receipt: Uuid::now_v7().into_bytes(),
                 first_pos: c.head_pos,
                 upper_pos,
                 logical: c.ev.logical,
                 encoded,
-                buf: std::collections::VecDeque::new(),
+                buf: c.buf,
                 exhausted: c.head_origin == Origin::Replay as i64
                     || upper_pos <= c.head_pos
                     || key_grant <= 1,
@@ -404,7 +450,7 @@ pub(super) fn fetch(
                 let want = (key_grant - batch.metas.len()).min(share).max(1) as i64;
                 let found: Vec<EvMeta> = query_vec(
                     conn,
-                    "SELECT seq, key_pos, timestamp_ms, payload_bytes, logical_bytes
+                    "SELECT seq, key_pos, timestamp_ms, payload_bytes, logical_bytes, CASE WHEN payload_bytes<=4096 THEN payload END
                      FROM events
                      WHERE stream_id=?1 AND key_id=?2 AND key_pos>=?3 AND key_pos<=?4
                      ORDER BY key_pos LIMIT ?5",
@@ -415,15 +461,7 @@ pub(super) fn fetch(
                         encode_u64(batch.upper_pos).as_slice(),
                         want
                     ],
-                    |r| {
-                        Ok(EvMeta {
-                            seq: blob8(r, 0, "seq")?,
-                            key_pos: blob8(r, 1, "key_pos")?,
-                            timestamp_ms: r.get(2)?,
-                            payload_bytes: r.get::<_, i64>(3)?.max(0) as u64,
-                            logical: r.get::<_, i64>(4)?.max(0) as u64,
-                        })
-                    },
+                    |r| keyed_meta(&mut inline_budget, r),
                     "Cannot load batch suffix",
                 )?;
                 if found.is_empty() {
@@ -433,6 +471,11 @@ pub(super) fn fetch(
                 batch.buf = found.into();
             }
             let ev = batch.buf.front().expect("batch buffer non-empty");
+            if batch.first_pos.checked_add(batch.metas.len() as u64) != Some(ev.key_pos)
+                || ev.key_pos > batch.upper_pos
+            {
+                return Err(fatal("Corrupt keyed suffix", batch.key_id));
+            }
             let enc = fetch_event_encoded_bytes(ev.payload_bytes as usize);
             let fits = enc <= resp_left
                 && ev.logical <= pending_bytes_left
@@ -463,7 +506,8 @@ pub(super) fn fetch(
             _ => None,
         })
         .collect();
-    let unselected_fresh: Vec<FreshLane> = loaded_fresh
+    let unselected_fresh: Vec<FreshLane> = scan
+        .fresh
         .into_iter()
         .filter(|lane| !selected_fresh.contains(&lane.key_id))
         .collect();
@@ -481,8 +525,7 @@ pub(super) fn fetch(
         return Ok(out);
     }
 
-    // Commit pass: write the leases for the chosen batches in selection
-    // order, loading payloads and key bytes only for the claimed positions.
+    // The remaining bulk loads touch only claimed positions.
     let deadline = ctx.now_ms.saturating_add(lease_ms) as i64;
     let mut batches: Vec<DeliveryBatch> = Vec::with_capacity(selected.len());
     let mut fresh_claims: Vec<(u64, u64, [u8; 16], u64)> = Vec::new();
@@ -499,7 +542,13 @@ pub(super) fn fetch(
         let mut seqs = Vec::with_capacity(total_events);
         for item in &selected {
             match item {
-                Selected::Keyed(batch) => seqs.extend(batch.metas.iter().map(|m| m.seq)),
+                Selected::Keyed(batch) => seqs.extend(
+                    batch
+                        .metas
+                        .iter()
+                        .filter(|m| m.inline.is_none())
+                        .map(|m| m.seq),
+                ),
                 Selected::Keyless(batch) => seqs.push(batch.meta.seq),
             }
         }
@@ -525,7 +574,7 @@ pub(super) fn fetch(
         let ids: Vec<i64> = selected
             .iter()
             .filter_map(|s| match s {
-                Selected::Keyed(b) => Some(b.key_id),
+                Selected::Keyed(b) if b.key.is_none() => Some(b.key_id),
                 _ => None,
             })
             .collect();
@@ -554,7 +603,23 @@ pub(super) fn fetch(
             _ => None,
         })
         .collect();
-    let fresh_updated: std::collections::HashSet<i64> = if fresh_selected.is_empty() {
+    let packed = total_events <= page::MAX_EVENTS
+        && (1..=page::MAX_KEYS).contains(&fresh_selected.len())
+        && n_pages < page::MAX_PAGES;
+    if packed {
+        let entries: Vec<_> = fresh_selected
+            .iter()
+            .map(|batch| page::Entry {
+                key: batch.key_id,
+                first: batch.first_pos,
+                logical: batch.logical as i64,
+                receipt: batch.receipt,
+                seqs: batch.metas.iter().map(|m| m.seq).collect(),
+            })
+            .collect();
+        page::insert(conn, &epoch, identity, deadline, &entries)?;
+    }
+    let fresh_updated: std::collections::HashSet<i64> = if packed || fresh_selected.is_empty() {
         std::collections::HashSet::new()
     } else {
         let mut updated = std::collections::HashSet::with_capacity(fresh_selected.len());
@@ -624,7 +689,7 @@ pub(super) fn fetch(
         match sel {
             Selected::Keyed(batch) => {
                 if batch.fresh {
-                    if !fresh_updated.contains(&batch.key_id) {
+                    if !packed && !fresh_updated.contains(&batch.key_id) {
                         continue;
                     }
                 } else {
@@ -658,20 +723,26 @@ pub(super) fn fetch(
                 epoch.pending += batch.metas.len() as i64;
 
                 epoch.pending_bytes += batch.logical as i64;
-                let key = key_bytes.get(&batch.key_id).cloned().ok_or_else(|| {
-                    CmdError::Fatal(BrokerError::storage(
-                        "Corrupt storage: claimed lane has no key row",
-                    ))
-                })?;
+                let key = batch
+                    .key
+                    .or_else(|| key_bytes.remove(&batch.key_id))
+                    .ok_or_else(|| {
+                        CmdError::Fatal(BrokerError::storage(
+                            "Corrupt storage: claimed lane has no key row",
+                        ))
+                    })?;
                 let messages = batch
                     .metas
                     .into_iter()
                     .map(|m| {
-                        let payload = payloads.remove(&m.seq).ok_or_else(|| {
-                            CmdError::Fatal(BrokerError::storage(
-                                "Corrupt storage: claimed batch position has no event",
-                            ))
-                        })?;
+                        let payload =
+                            m.inline
+                                .or_else(|| payloads.remove(&m.seq))
+                                .ok_or_else(|| {
+                                    CmdError::Fatal(BrokerError::storage(
+                                        "Corrupt storage: claimed batch position has no event",
+                                    ))
+                                })?;
                         Ok(Message {
                             seq: m.seq,
                             timestamp: m.timestamp_ms as u64,

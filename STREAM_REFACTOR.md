@@ -1,4 +1,6 @@
 # Nexo Stream: dal fan-out V2 alla discovery lazy (modello D)
+> **Ripresa del 29 dicembre** — leggere il §12 per implementazione e misure integrate, il §11 per la scelta dei prototipi.
+
 
 > Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32`; l'implementazione del modello D vive nello stesso commit di questo file. Lo schema del database è unico e non versionato: database incompatibili vengono rifiutati dalla validazione. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
 >
@@ -406,3 +408,252 @@ limiti SDK usano `scratch/stream-lab/real/run.py` e `bin/client`, non versionati
 | stress SDK | [sdk/ts/tests/stress/test-stress.test.ts](sdk/ts/tests/stress/test-stress.test.ts), [sdk/py/tests/stress/test_stress.py](sdk/py/tests/stress/test_stress.py) |
 | documentazione utente | [docs/guide/stream.md](docs/guide/stream.md) |
 | matrix e regole | [test-matrix.md](test-matrix.md), [AGENTS.md](AGENTS.md) |
+
+## 11. Direzione approvata il 29 dicembre 2026
+
+Per riprendere da zero, leggere AGENTS.md, §1, §8–12 e controllare `git status`.
+Base `716a5b5`, che aggiunge i receipt UUIDv7 al lavoro del §10. L'utente ha
+approvato l'implementazione dei tre interventi seguenti. Rimangono SQLite
+WAL NORMAL, writer singolo, contratto wire, API e semantica del §1. Esclusi
+cambio di motore, partizioni, sharding, cache applicative tra comandi.
+Nessuna approvazione al commit. Le misure sotto riguardano **prototipi separati**.
+
+1. Raggruppare le lease fresche di un fetch in una riga durevole per pagina
+   con owner, connessione e deadline comuni, receipt indipendenti, key_id,
+   intervallo, byte logici e seq per chiave. Scegliere la variante `small`
+   che ammette anche una sola chiave. Limiti iniziali 8 pagine per epoch,
+   128 chiavi e 1.024 eventi per pagina. Le chiavi occupate sono escluse
+   dalla discovery. Un ACK completo può rimuovere un sottoinsieme della pagina.
+   Per gli originali confermati oltre scanned_seq, marcare le seq in bitmap
+   SQLite per epoch, blocchi di 2 KiB (16.384 seq), finestra 65.536 seq.
+   Esempio A1 B1 A2 C1 A3, scansione ferma a B1, ACK di A1 A2 A3 marca
+   3 e 5 lasciando disponibile C1. Oltre finestra usare la fence tradizionale.
+   Se un altro fetch ha già attraversato il successore, rimetterlo in READY.
+   Discovery e ack_floor devono saltare gli stessi bit. Conservare la macchina
+   a stati relazionale per parziali, retry, DLS, recovery, retention e overflow.
+   Espandere le lease interessate nella stessa transazione quando necessario.
+   Validare blob, scadenze, credito, identità, epoch e schema. Nuovo schema
+   incompatibile, senza migrazioni né ricreazione automatica dei dati.
+2. Leggere testa e primo tratto della stessa chiave in ordine di key_pos
+   da un cursore indicizzato, fino a 8 elementi nei limiti del budget.
+   Riutilizzare i dati piccoli già letti. Mantenere vincoli di byte,
+   equità a ticket, crescita round robin, limite replay e fallback per blob
+   grandi. Evitare letture speculative illimitate.
+3. Raggruppare internamente gli aggiornamenti pronti nello stesso turno
+   degli SDK TS e Python senza aspettare chiavi lente. Nel prototipo Node
+   setImmediate ha ridotto gli RPC da 8.686 a 6.074 per 60k eventi e tre
+   gruppi. Il 41% degli RPC iniziali aveva un solo receipt. Verificare anche
+   stop, rinnovi, fencing, reconnect e portabilità. Nessun parametro pubblico.
+
+### Misure prima dell'integrazione
+
+Apple M4 Pro, release, TCP loopback, DB fresco, 1 stream, ACK confermati da
+tutti i gruppi, eventi sorgente/s. Client Go con 512 B, 100 messaggi, 32 per
+chiave, 16 slot, 64 publisher singoli oppure 8 da 100. Orders con 5.000
+ordini aperti e 6 eventi per nuovo ordine. Mediane di tre prove per base
+e `bits` (pagine da 2 chiavi e bitmap). `range` aggiunge letture contigue
+a bits, una sola prova esplorativa separata.
+
+| carico | base | bits | range |
+|---|---:|---:|---:|
+| orders 1 gruppo | 31.701 | 40.762 | — |
+| orders 3 gruppi | 18.584 | 31.233 | 32.917 |
+| orders 10 gruppi | 7.450 | 16.326 | 19.899 |
+| orders 20 gruppi | 3.726 | 8.556 | — |
+| orders 3 gruppi × 4 membri | 15.697 | 26.527 | — |
+| users Zipf 3 gruppi | 14.482 | 18.375 | — |
+| 64 chiavi 3 gruppi | 35.424 | 38.249 | — |
+| publish batch 3 gruppi | 28.463 | 50.771 | 58.318 |
+| drain 3 gruppi | 37.830 | 82.772 | 98.774 |
+
+Profilo separato su 40k eventi e 10 gruppi, 3.263 → 3.266 transazioni,
+3.396 → 1.762 ms di esecuzione e 1.868 → 647 ms di commit.
+Con l'SDK Node originale live, 3 gruppi, il solo bits migliora appena
+del 3–4%. Il server small porta 16.045 → 25.297 eventi/s e con publish
+da 100 passa da 22.569 a 36.673. Con client Node a flush differito su
+entrambi i server, base → bits 16.606 → 26.610 e 26.843 → 49.091.
+Questi effetti non sono additivi. Nessun dato sul combinato prima del lavoro.
+Esiste un panic preesistente in connection.rs in teardown TCP per abort_all
+seguito da join_all, riprodotto anche sulla base.
+
+Archivio locale della ricerca in ~/Downloads/Nexo-Stream-716a5b5/
+(Analisi.md, Esperimenti.zip, RIPRODUZIONE.md dentro lo zip). Patch alternative
+rispetto alla base, raw JSONL e client Go e Node. Costruire copie separate con
+target Cargo distinti per evitare riuso di artefatti. Verificare il combinato
+con scripts/check.sh, stress Rust e dei due SDK, benchmark TCP e Node.
+
+## 12. Implementazione dei punti 1–3 e misure integrate
+
+Base `716a5b5`. Questo lavoro resta locale fino all'approvazione del commit.
+Il punto 4 resta escluso. SQLite WAL NORMAL, un writer e un solo stream per
+prova. Nessuna cache di stato tra comandi. Protocollo e API pubbliche invariati.
+**Schema incompatibile**. Aprire una directory di test vuota. Il server
+rifiuta i vecchi database stream senza migrarli né cancellarli.
+
+### Come seguire il codice
+
+I percorsi sotto sono in `src/brokers/stream/domain/`.
+
+1. `storage.rs` definisce le nuove tabelle. In `recipes/fetch.rs` le prime
+   assegnazioni di originali keyed entrano in `lease_pages` quando la pagina
+   rientra nei limiti del §11. Anche una singola chiave è ammessa. Le altre
+   assegnazioni usano le tabelle precedenti. `recipes/page.rs` codifica
+   per chiave quattro interi big-endian a 64 bit (id, prima posizione, byte
+   logici, conteggio), 16 byte di receipt e la lista delle seq a 64 bit.
+   Il blob più grande è di 14.336 byte. La scansione delle lease aperte è
+   limitata a otto pagine per epoch anche se lo stream ha milioni di chiavi.
+2. `recipes/updates.rs` verifica il membro e seleziona i receipt della
+   connessione con lease valida. Un ACK completo libera il credito e modifica
+   solo le pagine coinvolte. Un rinnovo, un checkpoint parziale, un rilascio
+   o un retry trasferisce la chiave nella macchina a stati di `key_lanes`
+   nella stessa transazione. Una pagina può quindi svuotarsi in più richieste.
+   Se un altro membro ha già superato il successore durante la lease,
+   l'ACK lo rende READY. Nessun vincolo di completamento a livello di pagina.
+3. `recipes/bits.rs` registra le conferme anticipate in `ack_blocks`. I blocchi
+   toccati vivono in memoria per un singolo comando. Ogni blocco modificato
+   viene scritto una volta. Se l'ultima seq è oltre la finestra, l'intera
+   chiave usa il cursore tradizionale. `discovery.rs` e `membership.rs`
+   consultano gli stessi bit. I blocchi superati vengono eliminati al cambio
+   di blocco, a fine scansione o in retention. Il GC pulisce entrambi i tipi
+   di riga su cancellazione dello stream e cambio di epoch.
+4. Disconnessione, expiry e recovery espandono le pagine interessate prima
+   di riusare le transizioni normali. La retention espande fino a otto pagine
+   per passaggio e rinvia l'eliminazione del prefisso se la quota è esaurita.
+   Retry, replay e DLS mantengono lo stato relazionale.
+5. Il cursore `events_key_pos` legge testa e fino a sette successori per
+   chiave nuova. La selezione applica ancora ticket, round robin e limiti di
+   byte. Per chiavi e payload fino a 4 KiB si riusano i byte già letti,
+   con al massimo 2 MiB di copie speculative per fetch e il limite della
+   risposta. I valori rimanenti vengono caricati in blocco dopo la selezione.
+   `publish.rs` recupera id e posizione della chiave nella stessa query.
+   Finché `last_key_id = 0` non servono query sulle assegnazioni keyed.
+6. Gli SDK raggruppano aggiornamenti pronti nel turno successivo del ciclo
+   eventi. In TypeScript si usa `setImmediate` con fallback a `setTimeout`,
+   in Python `asyncio.sleep(0)` con nuova verifica della sessione. Restano
+   validi il limite del frame, il receipt per assegnazione e il drenaggio
+   alla chiusura. I test unitari trattengono un callback e controllano
+   esplicitamente quali conferme sono già partite in un singolo RPC.
+
+### Misure TCP su un singolo stream
+
+Apple M4 Pro a batteria, release, loopback, database e processo nuovi a ogni
+prova. Mediane di tre esecuzioni per configurazione, alternando le versioni.
+Le cifre contano eventi **sorgente** al secondo fino all'ultimo ACK di tutti
+i gruppi. Un evento consegnato a dieci gruppi vale uno. Il client Go controlla
+dimensioni, chiave, ordine per chiave, unicità, totale ed esito degli ACK.
+Ogni prova verifica nel DB che la somma dei pending sia zero. Carichi del
+§11, nessun lavoro simulato nel callback. Il drain esclude il publish.
+
+| Client Go | Eventi | Base | Integrato | Variazione |
+|---|---:|---:|---:|---:|
+| Ordini, 1 gruppo | 60.000 | 32.069 | 42.308 | +32% |
+| Ordini, 3 gruppi | 60.000 | 18.515 | 34.159 | +84% |
+| Ordini, 3 gruppi × 4 membri | 60.000 | 15.843 | 29.286 | +85% |
+| Ordini, 10 gruppi | 40.000 | 7.487 | 19.880 | +166% |
+| Utenti Zipf, 3 gruppi | 60.000 | 14.337 | 17.783 | +24% |
+| 64 chiavi, 3 gruppi | 60.000 | 35.240 | 44.837 | +27% |
+| Keyless, 3 gruppi | 60.000 | 37.953 | 39.675 | +5% |
+| Ordini, 3 gruppi, publish da 100 | 120.000 | 27.520 | 57.961 | +111% |
+| Ordini, 3 gruppi, solo drain | 120.000 | 36.513 | 102.258 | +180% |
+
+A saturazione su ordini con 3 gruppi e publish singoli, la mediana dei p99
+da invio a ricezione passa da 1.539 a 1.041 ms. Include la coda accumulata.
+Il p99 esclude il primo 10% degli id. Non è il tempo di risposta di un RPC.
+
+### SDK ufficiali con callback asincrono, 3 gruppi
+
+Stessa distribuzione degli ordini, oggetto JSON con id e stringa di 480
+caratteri, un subscriber per gruppo. Si misura fino al completamento di
+`stop()` dopo tutti i callback. La colonna intermedia usa il client di
+`716a5b5` con il nuovo server. Il confronto TypeScript con il solo server
+è una serie separata da tre prove. Le prove Go sugli stream con chiavi e le prove
+TypeScript live precedono l'ultima esclusione delle query keyed sugli stream
+interamente keyless. Il test TCP keyless e le misure Python la includono.
+
+| SDK e publish | Eventi | Base | Solo server | Server + SDK |
+|---|---:|---:|---:|---:|
+| TS singoli | 60.000 | 16.241 | 25.859 | 28.041 |
+| TS da 100 | 120.000 | 23.002 | 39.234 | 55.326 |
+| Python singoli | 20.000 | 12.440 | 14.735 | 14.261 |
+| Python da 100 | 40.000 | 21.037 | 27.060 | 26.641 |
+
+Con TypeScript il rinvio degli ACK aggiunge circa l'8% sui singoli e il 41%
+sui batch a parità di server. In Python il guadagno complessivo è del 15%
+e del 27%. Viene dal server. Con callback immediati il solo rinvio Python
+ha mediane inferiori del 3,2% e dell'1,5%, con variabilità tra le prove
+superiore alla differenza. Le mediane delle richieste UpdateBatches sono
+3.050 → 3.033 sui singoli e 2.067 → 2.065 sui batch a parità di server.
+In Python la creazione di un task di invio raggruppava già i callback pronti.
+
+Una seconda prova Python alterna callback immediati e callback che cedono
+un turno con `await asyncio.sleep(0)`. Stesso server nuovo, 30.000 eventi
+sorgente sul carico ordini, 3 gruppi, publish da 100, tre prove alternate.
+La mediana passa da 18.860 a 20.447 eventi/s (+8,4%). Gli RPC UpdateBatches
+scendono da 5.041 a 3.814 (−24%) e quelli con un solo receipt da 189 a 13.
+Terrei il rinvio anche in Python per callback con durate diverse. Questa
+prova simula una sospensione brevissima, senza I/O esterno.
+
+### Stress del repository
+
+Una prova release per revisione, in ordine base → integrato. Le righe SDK
+misurano stream keyless. Il test manager Rust salta il TCP. Per il drain la
+pubblicazione è già terminata prima di avviare il cronometro.
+
+| Carico | Base | Integrato |
+|---|---:|---:|
+| Rust pipeline, 4 gruppi, 64 chiavi | 10.996 | 11.893 |
+| Rust pipeline, 4 gruppi, keyless | 12.639 | 15.435 |
+| Rust pipeline, 1 gruppo, 1 chiave | 8.892 | 9.873 |
+| Rust drain, 1 chiave, 1 evento per batch | 8.145 | 8.029 |
+| Rust drain, 64 chiavi, fino a 32 eventi per batch | 567.671 | 932.172 |
+| Rust drain keyless, conferme aggregate | 187.640 | 181.213 |
+| Rust publish da 100, 20.000 chiavi, 4 gruppi | 189.265 | 213.823 |
+| TypeScript subscribe + ACK | 110.560 | 110.612 |
+| Python subscribe + ACK | 66.027 | 70.821 |
+| TypeScript publish concorrente / batch / sequenziale | 161.737 / 798.719 / 15.778 | 158.564 / 753.750 / 14.635 |
+| Python publish concorrente / batch / sequenziale | 48.153 / 396.758 / 8.459 | 49.134 / 405.115 / 8.499 |
+
+Il costo per singola query conta. Sul drain Rust a 64 chiavi si passa da
+0,187 a 0,094 istruzioni SQL per evento. Nella pipeline a 64 chiavi e 4
+gruppi il numero sale da 15,95 a 18,15 mentre il throughput cresce dell'8%.
+Il percorso nuovo sostituisce anche scritture indicizzate con letture brevi.
+Sul keyless una prima prova aveva perso il 5% nella pipeline a 4 gruppi.
+Evitare il lavoro keyed finché nessuna chiave è mai stata pubblicata ha
+ridotto le istruzioni da 11,64 a 8,24 per evento contro 9,81 della base.
+Il drain keyless resta sotto del 3,4% in questa singola prova. Anche il
+publish isolato TS è sceso. Servono ripetizioni per attribuire queste
+differenze, specialmente per il publish che non invia ACK di consumo.
+
+### Verifiche e riproduzione
+
+- Nuovo scenario `stream_interleaved_key_confirmations` nella matrice e nei
+  tre linguaggi. Una chiave resta ferma, le altre completano tre giri e
+  la prima riparte in ordine. Parità 188/188 Rust e 143/143 per ciascun SDK.
+  Codegen allineato, controlli dei tipi TS e Python superati.
+- Rust completo superato, incluso Stream con 79 test d'integrazione.
+  Dopo aver aggiunto anche la prova di saturazione delle otto pagine,
+  `cargo test --lib brokers::stream` supera 65 test. Inclusi rollback,
+  confini dei blocchi e della finestra, lease corrotta, restart con ACK
+  anticipati, retention su nove gruppi, passaggio da keyless a keyed con
+  payload sopra e sotto la soglia. Clippy termina con warning preesistenti.
+- Rettifica della ricerca iniziale. Il conteggio di 60 test superati
+  attribuito al prototipo `small` non è affidabile per il riuso della
+  directory target tra prototipi. Alla prima esecuzione integrata tre test
+  presupponevano una riga di `key_lanes` anche per le lease singole. Ora
+  controllano esplicitamente bitmap, percorso relazionale dopo un checkpoint
+  parziale e rollback della pagina con i crediti. I numeri del §12 usano
+  eseguibili distinti e prevalgono su quelli esplorativi.
+- `scripts/check.sh` si ferma su cinque test Pub/Sub TypeScript (298
+  passati). La suite Python eseguita separatamente riporta tre errori
+  Pub/Sub e 195 test passati. Tutti gli errori sono riprodotti su
+  `716a5b5`. Riguardano replay retained con pattern sovrapposti, stop dal
+  proprio callback e chiusura alla disconnessione, più due test unitari TS
+  per timeout di SUB e fallimento della reiscrizione. Rimangono anche i
+  panic di teardown TCP menzionati al §11. Nessuna modifica a Pub/Sub o
+  al trasporto. Nessun errore nelle suite Stream.
+- In `~/Downloads/Nexo-Stream-716a5b5/Risultati-integrati.zip` si trovano
+  `INTEGRATO.md`, la patch completa rispetto a `716a5b5`, i tre client,
+  i runner e le serie grezze. L'archivio è esterno al repository.
+  Per i test di regressione all'interno del repo, usare i comandi di
+  AGENTS.md filtrando `stream::bench_stream_` in Rust, `STREAM -` in
+  Vitest e `-k stream` in pytest.

@@ -7,6 +7,35 @@ from tests.utils.wait_for import wait_for
 
 from tests.unit.stream.executor.helpers import _DISP_CHECKPOINT, _DISP_RELEASE, _FakeStreamConnection, _mock_group, _mock_page, EPOCH_2, RECEIPT_A, RECEIPT_B, RECEIPT_C, RECEIPT_D
 
+async def test_coalesces_ready_acks_while_another_key_is_blocked():
+    fake = _FakeStreamConnection()
+    fake.fetch_queue.append(
+        _mock_page(
+            [(b"a", [1], RECEIPT_A), (b"b", [2], RECEIPT_B), (b"c", [3], RECEIPT_C)]
+        )
+    )
+    held_c = asyncio.Event()
+
+    async def callback(_d, meta):
+        if meta["key"] == b"b":
+            await asyncio.sleep(0)
+        if meta["key"] == b"c":
+            await held_c.wait()
+
+    sub = await _mock_group(fake).subscribe(callback, concurrency=3)
+    try:
+        await wait_for(lambda: bool(fake.updates), timeout=3.0)
+        assert [update["items"] for update in fake.updates] == [
+            [
+                {"receipt": RECEIPT_A, "completed": 1, "flags": _DISP_CHECKPOINT},
+                {"receipt": RECEIPT_B, "completed": 1, "flags": _DISP_CHECKPOINT},
+            ]
+        ]
+    finally:
+        held_c.set()
+        await sub.stop()
+
+
 async def test_stale_batch_fenced_without_rejoin():
     fake = _FakeStreamConnection()
     fake.fetch_queue.append(

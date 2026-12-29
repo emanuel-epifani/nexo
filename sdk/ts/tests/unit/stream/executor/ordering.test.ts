@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { afterEach, it, expect, vi } from 'vitest';
 
 import { waitFor } from '../../../utils/wait-for';
 
@@ -9,6 +9,39 @@ import { BatchDisposition } from '../../../../src/wire/wire_codec';
 import { ErrorCode } from '../../../../src/errors';
 
 import { FakeStreamConnection, page, group, RECEIPT_A, RECEIPT_B, RECEIPT_C, RECEIPT_D, EPOCH_2 } from './helpers';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each(['setImmediate', 'timer fallback'])('coalesces ready checkpoints while an unrelated key is still running with %s', async scheduler => {
+    if (scheduler === 'timer fallback') vi.stubGlobal('setImmediate', undefined);
+    const fake = new FakeStreamConnection();
+    fake.fetchQueue.push(page([
+        { key: Buffer.from('a'), seqs: [1], receipt: RECEIPT_A },
+        { key: Buffer.from('b'), seqs: [2], receipt: RECEIPT_B },
+        { seqs: [3], receipt: RECEIPT_C },
+        { key: Buffer.from('d'), seqs: [4], receipt: RECEIPT_D },
+    ]));
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>(resolve => { releaseSlow = resolve; });
+    const sub = await group(fake).subscribe(async (_data, { seq }) => {
+        if (seq === 4n) await slow;
+    }, { concurrency: 4, callbackTimeoutMs: 5000 });
+
+    try {
+        await waitFor(() => expect(fake.updates.map(u => u.items)).toEqual([[
+            { receipt: RECEIPT_A, completed: 1, flags: BatchDisposition.CHECKPOINT },
+            { receipt: RECEIPT_B, completed: 1, flags: BatchDisposition.CHECKPOINT },
+            { receipt: RECEIPT_C, completed: 1, flags: BatchDisposition.CHECKPOINT },
+        ]]));
+        releaseSlow();
+        await waitFor(() => expect(fake.updates[1]?.items).toEqual([
+            { receipt: RECEIPT_D, completed: 1, flags: BatchDisposition.CHECKPOINT },
+        ]));
+    } finally {
+        releaseSlow();
+        await sub.stop();
+    }
+});
 
 it('keeps other keys running when one batch is fenced', async () => {
     const fake = new FakeStreamConnection();

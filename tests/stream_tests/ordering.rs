@@ -107,6 +107,78 @@ async fn stream_per_key_ordering_different_keys_parallel() {
 }
 
 #[tokio::test]
+async fn stream_interleaved_key_confirmations() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
+    config.ack_wait_ms = 30_000;
+    let manager = build_manager(config).await;
+    let name = "interleaved-keys";
+    let group = "g-interleaved-keys";
+    let key_count = 8;
+
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    let items = || (0..key_count).map(|key| item(Bytes::from(format!("key-{key}")), Bytes::new()));
+    manager
+        .publish_batch(name, items().chain(items()).collect())
+        .await
+        .unwrap();
+
+    let consumer = join_session(&manager, group, name, "client-A").await;
+    let mut first = fetch_deliveries(&manager, group, name, &consumer, 16, 0).await;
+    first.sort_unstable_by_key(|delivery| delivery.message.seq);
+    assert_eq!(
+        first
+            .iter()
+            .map(|delivery| delivery.message.seq)
+            .collect::<Vec<_>>(),
+        (1..=key_count).collect::<Vec<_>>()
+    );
+    for delivery in &first[1..] {
+        ack_delivery(&manager, group, name, &consumer, delivery).await;
+    }
+
+    for round in 1..=2 {
+        if round == 2 {
+            manager
+                .publish_batch(name, items().collect())
+                .await
+                .unwrap();
+        }
+        let batch = fetch_deliveries(&manager, group, name, &consumer, 16, 0).await;
+        let mut seqs: Vec<_> = batch.iter().map(|delivery| delivery.message.seq).collect();
+        seqs.sort_unstable();
+        assert_eq!(
+            seqs,
+            (round * key_count + 2..=(round + 1) * key_count).collect::<Vec<_>>()
+        );
+        for delivery in &batch {
+            ack_delivery(&manager, group, name, &consumer, delivery).await;
+        }
+    }
+    assert!(
+        fetch_messages(&manager, group, name, &consumer, 16, 0)
+            .await
+            .is_empty()
+    );
+
+    ack_delivery(&manager, group, name, &consumer, &first[0]).await;
+    for seq in [key_count + 1, 2 * key_count + 1] {
+        let batch = fetch_deliveries(&manager, group, name, &consumer, 16, 0).await;
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].message.seq, seq);
+        ack_delivery(&manager, group, name, &consumer, &batch[0]).await;
+    }
+    assert!(
+        fetch_messages(&manager, group, name, &consumer, 16, 0)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn stream_per_key_ordering_ack_unblocks_blocked() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config = get_test_config(Some(temp_dir.path().to_str().unwrap()));

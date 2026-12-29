@@ -48,6 +48,7 @@ pub struct ExecCtx {
 
 // ---------------------------------------------------------------------------
 
+mod bits;
 mod discovery;
 mod dls;
 mod expiry;
@@ -55,6 +56,7 @@ mod fetch;
 mod gc;
 mod lanes;
 mod membership;
+pub(crate) mod page;
 mod provisioning;
 mod publish;
 mod recovery;
