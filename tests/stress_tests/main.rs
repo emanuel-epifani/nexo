@@ -17,7 +17,7 @@
 //! in memory: concurrent publish x16 211,094 -> 531,783; batch 100, 20,000 keys, 4 groups
 //! 238,973 -> 2,046,306; pipeline 64 keys, 4 groups 13,971 -> 98,728; keyless, 4 groups
 //! 17,384 -> 96,554; drain 64 keys, 32 per batch 997,828 -> 13,988,052 (nothing is copied
-//! in process). TCP and SDK numbers: STREAM_REFACTOR.md §13.
+//! in process).
 //! This file measures operations and timings. Only API-error, progress and expected
 //! total-count guards remain; payload/order/identity/DLS/recovery assertions belong
 //! in the broker's functional test file.

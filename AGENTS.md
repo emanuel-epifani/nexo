@@ -27,7 +27,6 @@ sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts
 sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py (stream/ package mirrors TS) · data.py · errors.py
 sdk/{ts,py}/tests/        # e2e/ (vs real server spawned on :7654 by global-setup.ts / conftest.py) · unit/ (fakes, no server) · stress/
 sdk/codec-fixtures.json   # GENERATED canonical wire bytes — never edit
-benches/                  # nexo vs NATS vs Queen (docker-compose) — see benches/README.md
 docs/                     # VitePress user docs (guide/, reference/)
 ```
 
@@ -79,7 +78,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 
 - **Alignment**: any feature/behavior change is verified across `src/`, `sdk/ts/`, `sdk/py/`, `docs/` — state explicitly if one is not impacted.
 - **Test parity**: matrix-first — declare the scenario row in `test-matrix.md` before implementing; the test's name IS the scenario ID (TS `it('<id>')`, Python `def test_<id>`, Rust `fn <id>`), no tags or annotations. `node scripts/check-test-parity.mjs` enforces exactly one implementation per language per active row and rejects any runnable test that is not a matrix scenario; unit tests (fakes/mocks) are untracked. Unit tests only for algorithmically complex logic.
-- **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests/main.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
+- **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests/main.rs` (keep docstring benchmarks aligned).
 - **Complexity**: no accidental O(n)+ scans on hot paths — pick better data structures (domain-inherent O(n) like fan-out/drain is fine).
 - **Lint**: only checks that catch likely bugs (clippy `style`/`complexity` are off; `unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` are denied — Cargo.toml) — `cargo clippy --all-targets -- -D warnings` must be clean.
 - **Refactors**: prefer clean breaks over compat layers while pre-production. Removed features leave no residual references.
