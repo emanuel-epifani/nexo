@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::brokers::pub_sub::config::PubSubConfig;
-use crate::brokers::pub_sub::domain::persistence;
+use crate::brokers::pub_sub::domain::persistence::{self, RetainedStore};
 use crate::brokers::pub_sub::domain::radix_tree::Node;
 use crate::brokers::pub_sub::domain::retained::RetainedMessage;
 use crate::brokers::pub_sub::domain::types::{ClientInfo, ClientRegistry, PubSubMessage};
@@ -19,7 +19,7 @@ const RETAINED_FILE: &str = "retained.redb";
 pub struct PubSubManager {
     tree: Arc<RwLock<Node>>,
     clients: ClientRegistry,
-    retained_dirty: Arc<Mutex<HashSet<String>>>,
+    retained_store: Arc<RetainedStore>,
     config: Arc<PubSubConfig>,
     flush_task: Mutex<Option<JoinHandle<()>>>,
     cleanup_task: Mutex<Option<JoinHandle<()>>>,
@@ -31,7 +31,6 @@ impl PubSubManager {
     /// `StreamManager` already enforces on its store.
     pub fn new(config: Arc<PubSubConfig>) -> Result<Self, BrokerError> {
         let tree = Arc::new(RwLock::new(Node::new()));
-        let retained_dirty = Arc::new(Mutex::new(HashSet::new()));
         let clients = Arc::new(DashMap::new());
         let persistence_path = format!("{}/{RETAINED_FILE}", config.persistence_path);
 
@@ -55,57 +54,30 @@ impl PubSubManager {
             }
         }
 
-        // Background Flush Task: writes only the keys touched since the last
-        // tick. The store is opened lazily and failed keys are re-marked, so a
-        // locked/corrupt store is retried instead of silently dropping writes.
-        // Commits fsync synchronously, so they run on the blocking pool.
-        let flush_tree = tree.clone();
-        let flush_dirty = retained_dirty.clone();
+        let retained_store = Arc::new(RetainedStore::new(persistence_path, tree.clone()));
+
+        // Background Flush Task
+        let flush_store = retained_store.clone();
         let flush_ms = config.retained_flush_ms;
 
         let flush_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(flush_ms));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut db = None;
             loop {
                 interval.tick().await;
-                let keys = std::mem::take(&mut *flush_dirty.lock());
-                if keys.is_empty() {
+                if !flush_store.is_dirty() {
                     continue;
                 }
-                let updates = Self::collect_updates(&flush_tree, &keys);
-                let prev = db.take();
-                let path = persistence_path.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    let db = match prev {
-                        Some(d) => d,
-                        None => match persistence::init_db(&path) {
-                            Ok(d) => d,
-                            Err(e) => return (None, Err(e)),
-                        },
-                    };
-                    let res = persistence::flush(&db, &updates);
-                    (res.is_ok().then_some(db), res)
-                })
-                .await;
-
-                match result {
-                    Ok((handle, Ok(()))) => db = handle,
-                    Ok((_, Err(e))) => {
-                        tracing::error!("Failed to flush retained messages: {}", e);
-                        flush_dirty.lock().extend(keys);
-                    }
-                    Err(e) => {
-                        tracing::error!("Retained flush worker failed: {}", e);
-                        flush_dirty.lock().extend(keys);
-                    }
+                let store = flush_store.clone();
+                if let Err(e) = tokio::task::spawn_blocking(move || store.save()).await {
+                    tracing::error!("Retained flush worker failed: {}", e);
                 }
             }
         });
 
         // Background Cleanup Task
         let cleanup_tree = tree.clone();
-        let cleanup_dirty = retained_dirty.clone();
+        let cleanup_store = retained_store.clone();
         let cleanup_secs = config.cleanup_interval_seconds;
 
         let cleanup_task = tokio::spawn(async move {
@@ -118,14 +90,14 @@ impl PubSubManager {
                     let mut root = cleanup_tree.write();
                     root.cleanup_expired_retained()
                 };
-                cleanup_dirty.lock().extend(removed);
+                cleanup_store.mark_dirty(removed);
             }
         });
 
         Ok(Self {
             tree,
             clients,
-            retained_dirty,
+            retained_store,
             config,
             flush_task: Mutex::new(Some(flush_task)),
             cleanup_task: Mutex::new(Some(cleanup_task)),
@@ -142,37 +114,7 @@ impl PubSubManager {
             task.abort();
         }
 
-        let keys = std::mem::take(&mut *self.retained_dirty.lock());
-        if keys.is_empty() {
-            return;
-        }
-        let persistence_path = format!("{}/{RETAINED_FILE}", self.config.persistence_path);
-        match persistence::init_db(&persistence_path) {
-            Ok(db) => {
-                let updates = Self::collect_updates(&self.tree, &keys);
-                if let Err(e) = persistence::flush(&db, &updates) {
-                    tracing::error!("Failed to flush retained messages during shutdown: {}", e);
-                }
-            }
-            Err(e) => {
-                tracing::error!("Failed to open retained store during shutdown: {}", e);
-            }
-        }
-    }
-
-    /// Resolves the current retained value for each dirty path; `None` means
-    /// cleared or expired and becomes a delete in the store.
-    fn collect_updates(
-        tree: &RwLock<Node>,
-        keys: &HashSet<String>,
-    ) -> Vec<persistence::FlushUpdate> {
-        let root = tree.read();
-        keys.iter()
-            .map(|k| {
-                let parts: Vec<&str> = k.split('/').collect();
-                (k.clone(), root.get_retained(&parts))
-            })
-            .collect()
+        self.retained_store.close();
     }
 
     pub fn connect(&self, client_id: &str, sender: mpsc::Sender<Arc<PubSubMessage>>) {
@@ -340,7 +282,7 @@ impl PubSubManager {
             };
             let mut root = self.tree.write();
             root.set_retained(&parts, retained);
-            self.retained_dirty.lock().insert(topic.to_string());
+            self.retained_store.mark_dirty([topic.to_string()]);
         }
 
         // `clear` is a retained-metadata operation, not a message: it must not

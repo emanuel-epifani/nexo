@@ -239,6 +239,7 @@ Each active row must have exactly one Rust integration test.
 - `pubsub_expired_retained_not_loaded_after_restart` - Expired retained messages must not be loaded after a restart.
 - `pubsub_cleanup_expired_retained_background` - The background sweeper must remove expired retained messages.
 - `pubsub_shutdown_flushes_retained_messages` - Shutdown must flush pending retained messages to disk.
+- `pubsub_shutdown_saves_what_a_running_flush_has_not_written` - A shutdown during a periodic flush must not lose what that flush had yet to write.
 - `pubsub_shutdown_must_stop_old_tasks_from_overwriting_a_new_manager` - A shutdown manager's tasks must never overwrite the state of a restarted one.
 - `pubsub_failed_flush_must_be_retried_without_another_publish` - A failed retained flush must be retried without requiring another publish.
 - `pubsub_malformed_retained_store_must_fail_startup_not_start_empty` - A corrupted retained store must fail startup loudly instead of starting empty.

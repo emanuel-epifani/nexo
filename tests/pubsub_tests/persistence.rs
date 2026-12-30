@@ -1,152 +1,63 @@
 use super::*;
 
+/// Payloads a new subscriber finds waiting: they are queued by `subscribe`.
+fn retained(manager: &PubSubManager, pattern: &str) -> Vec<Bytes> {
+    let (sender, mut receiver) = mpsc::channel(8);
+    manager.connect("reader", sender);
+    manager.subscribe("reader", pattern).unwrap();
+    std::iter::from_fn(|| receiver.try_recv().ok())
+        .map(|message| message.payload.clone())
+        .collect()
+}
+
 #[tokio::test]
 async fn pubsub_retained_persistence_across_restart() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let path = temp_dir.path().to_str().unwrap().to_string();
+    let temp = tempfile::tempdir().unwrap();
+    let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    manager
+        .publish("persistent/data", Bytes::from("kept"), true, false, None)
+        .unwrap();
+    drop(manager);
 
-    let topic = "persistent/data";
-    let payload = Bytes::from("important_value");
-
-    // Create manager and publish retained
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        manager
-            .publish(topic, payload.clone(), true, false, None)
-            .unwrap();
-
-        // Wait for async save to disk
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
-        // Drop manager (simulates restart)
-        drop(manager);
-    }
-
-    // Wait for cleanup
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
-    // Create new manager (simulates restart) with SAME path - should load from disk
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager2 = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        // Subscribe - should receive retained from disk
-        let client_id = "after_restart".to_string();
-        let (tx, mut rx) = mpsc::channel(8192);
-        manager2.connect(&client_id, tx);
-        manager2.subscribe(&client_id, topic).unwrap();
-
-        let msg = rx
-            .recv()
-            .await
-            .expect("Should receive retained after restart");
-        assert_eq!(msg.payload, payload);
-    }
-
-    // temp_dir gets dropped here at end of test
+    let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    assert_eq!(retained(&recovered, "persistent/data"), ["kept"]);
 }
 
 #[tokio::test]
 async fn pubsub_retained_update_and_clear_persist_across_restart() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let path = temp_dir.path().to_str().unwrap().to_string();
-
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        config.retained_flush_ms = 50;
-        let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
+    let temp = tempfile::tempdir().unwrap();
+    let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    for (topic, value) in [("persist/keep", "v1"), ("persist/drop", "gone")] {
         manager
-            .publish("persist/keep", Bytes::from("v1"), true, false, Some(60))
+            .publish(topic, Bytes::from(value), true, false, Some(60))
             .unwrap();
-        manager
-            .publish("persist/drop", Bytes::from("gone"), true, false, Some(60))
-            .unwrap();
-        // First flush commits both keys to the store.
-        tokio::time::sleep(Duration::from_millis(150)).await;
-
-        // Upsert an already-persisted key and clear another one: the
-        // incremental flush must turn them into insert + remove.
-        manager
-            .publish("persist/keep", Bytes::from("v2"), true, false, Some(60))
-            .unwrap();
-        manager
-            .publish("persist/drop", Bytes::new(), false, true, None)
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(150)).await;
-
-        manager.shutdown();
-        drop(manager);
-        tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // Let a first flush store both, so what follows is an update and a delete.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    manager
+        .publish("persist/keep", Bytes::from("v2"), true, false, Some(60))
+        .unwrap();
+    manager
+        .publish("persist/drop", Bytes::new(), false, true, None)
+        .unwrap();
+    manager.shutdown();
 
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let recovered = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        let (tx, mut rx) = mpsc::channel(8);
-        recovered.connect("reader", tx);
-        recovered.subscribe("reader", "persist/#").unwrap();
-
-        let msg = rx.recv().await.expect("updated retained must reload");
-        assert_eq!(msg.topic, "persist/keep");
-        assert_eq!(msg.payload, Bytes::from("v2"));
-
-        let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
-        assert!(
-            result.is_err(),
-            "cleared retained must be deleted from the store"
-        );
-    }
+    let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    assert_eq!(retained(&recovered, "persist/#"), ["v2"]);
 }
 
 #[tokio::test]
 async fn pubsub_expired_retained_not_loaded_after_restart() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let path = temp_dir.path().to_str().unwrap().to_string();
-
-    let topic = "persistent/expired";
-    let payload = Bytes::from("old_value");
-
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        // Publish retained with 1 second TTL
-        manager
-            .publish(topic, payload.clone(), true, false, Some(1))
-            .unwrap();
-
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        drop(manager);
-    }
-
-    // Wait for retained to expire
+    let temp = tempfile::tempdir().unwrap();
+    let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    manager
+        .publish("persistent/expired", Bytes::from("old"), true, false, Some(1))
+        .unwrap();
+    drop(manager);
     tokio::time::sleep(Duration::from_secs(2)).await;
 
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager2 = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        let client_id = "after_restart".to_string();
-        let (tx, mut rx) = mpsc::channel(8192);
-        manager2.connect(&client_id, tx);
-        manager2.subscribe(&client_id, topic).unwrap();
-
-        let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
-        assert!(
-            result.is_err(),
-            "Expired retained should not be loaded after restart"
-        );
-    }
+    let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    assert!(retained(&recovered, "persistent/expired").is_empty());
 }
 
 #[tokio::test]
@@ -184,42 +95,42 @@ async fn pubsub_cleanup_expired_retained_background() {
 
 #[tokio::test]
 async fn pubsub_shutdown_flushes_retained_messages() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let path = temp_dir.path().to_str().unwrap().to_string();
+    let temp = tempfile::tempdir().unwrap();
+    let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    manager
+        .publish("shutdown/retained", Bytes::from("kept"), true, false, None)
+        .unwrap();
+    manager.shutdown();
 
-    let topic = "shutdown/retained";
-    let payload = Bytes::from("survivor");
+    let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+    assert_eq!(retained(&recovered, "shutdown/retained"), ["kept"]);
+}
 
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
+/// One blocking thread, kept busy: the periodic flush has started but cannot
+/// write until the test ends.
+#[test]
+fn pubsub_shutdown_saves_what_a_running_flush_has_not_written() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (release, busy) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || busy.recv());
 
+        let temp = tempfile::tempdir().unwrap();
+        let manager = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
         manager
-            .publish(topic, payload.clone(), true, false, None)
+            .publish("flush/topic", Bytes::from("kept"), true, false, None)
             .unwrap();
-
-        // Shutdown immediately — no sleep, no waiting for flush timer
+        tokio::time::sleep(Duration::from_millis(200)).await;
         manager.shutdown();
-    }
 
-    // Recover with a new manager
-    {
-        let mut config = nexo::config::Config::global().pubsub.clone();
-        config.persistence_path = path.clone();
-        let manager2 = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
-
-        let client_id = "after_shutdown".to_string();
-        let (tx, mut rx) = mpsc::channel(8192);
-        manager2.connect(&client_id, tx);
-        manager2.subscribe(&client_id, topic).unwrap();
-
-        let msg = rx
-            .recv()
-            .await
-            .expect("Should receive retained after shutdown flush");
-        assert_eq!(msg.payload, payload);
-    }
+        let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
+        assert_eq!(retained(&recovered, "flush/topic"), ["kept"]);
+        drop(release);
+    });
 }
 
 #[tokio::test]
@@ -260,18 +171,9 @@ async fn pubsub_shutdown_must_stop_old_tasks_from_overwriting_a_new_manager() {
     // lifetime: the current manager must be shut down before a new one
     // can open the same file.
     current.shutdown();
-    drop(current);
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
-    let (sender, mut receiver) = mpsc::channel(8);
-    recovered.connect("reader", sender);
-    recovered.subscribe("reader", "current/topic").unwrap();
-    let message = timeout(Duration::from_millis(250), receiver.recv())
-        .await
-        .expect("current retained value must still be persisted")
-        .expect("channel must stay open");
-    assert_eq!(message.payload, Bytes::from_static(b"current"));
+    assert_eq!(retained(&recovered, "current/topic"), ["current"]);
 }
 
 #[tokio::test]
@@ -299,18 +201,18 @@ async fn pubsub_failed_flush_must_be_retried_without_another_publish() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     drop(blocker);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
+    // The file is locked again once the manager has retried, before shutdown.
+    timeout(Duration::from_secs(10), async {
+        while redb::Database::open(&database_path).is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the failed flush must be retried");
     manager.shutdown();
-    drop(manager);
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     let recovered = PubSubManager::new(Arc::new(manager_config(&temp))).unwrap();
-    let (sender, mut receiver) = mpsc::channel(8);
-    recovered.connect("reader", sender);
-    recovered.subscribe("reader", "retry/topic").unwrap();
-    let message = receiver.recv().await.unwrap();
-    assert_eq!(message.payload, Bytes::from_static(b"new"));
+    assert_eq!(retained(&recovered, "retry/topic"), ["new"]);
 }
 
 #[tokio::test]
