@@ -3,7 +3,8 @@
 //!
 //! Layout:
 //! - `storage`: `Store` + `Spec` — one WAL database per domain, process
-//!   lock file, fail-closed layout/schema validation, checkpoints.
+//!   lock file, fail-closed layout/schema validation, checkpoints, and an
+//!   optional read-only connection next to the writer's.
 //! - `engine`: `Domain` trait + the writer thread — bounded drain, one
 //!   transaction per batch, per-command savepoints, run merging, staged
 //!   effects applied only after commit, continuations, shutdown.
@@ -26,4 +27,3 @@ pub use engine::{spawn, Command, Domain, Item};
 pub use handle::{EngineHandle, PendingReply};
 pub use storage::{Spec, Store};
 pub use types::{exec, expected, fatal, now_millis, query_one, query_vec, sql, CmdError, ReplyTx, R};
-pub(crate) use types::bump_sql;

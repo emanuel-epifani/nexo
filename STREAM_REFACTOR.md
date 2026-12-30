@@ -1,5 +1,5 @@
 # Nexo Stream: dal fan-out V2 alla discovery lazy (modello D)
-> **Ripresa del 29 dicembre** — leggere il §12 per implementazione e misure integrate, il §11 per la scelta dei prototipi.
+> **Stato attuale (30 dicembre)** — leggere il §13: log a blocchi e stato dei gruppi in memoria. I paragrafi 1–12 raccontano come ci si è arrivati e descrivono codice e tabelle che **non esistono più**.
 
 
 > Punto di ripartenza: questo documento è committato **insieme** al codice che descrive. La base V2 è il commit `8638f32`; l'implementazione del modello D vive nello stesso commit di questo file. Lo schema del database è unico e non versionato: database incompatibili vengono rifiutati dalla validazione. Per recuperare l'SHA esatto: `git log -1 --diff-filter=A --format=%H -- STREAM_REFACTOR.md`. Nessuna affermazione qui implica una release pubblicata.
@@ -657,3 +657,121 @@ differenze, specialmente per il publish che non invia ACK di consumo.
   Per i test di regressione all'interno del repo, usare i comandi di
   AGENTS.md filtrando `stream::bench_stream_` in Rust, `STREAM -` in
   Vitest e `-k stream` in pytest.
+
+## 13. Log a blocchi e stato dei gruppi in memoria
+
+Sostituisce il modello D. SQLite, WAL NORMAL e un solo writer restano. Protocollo
+e API pubbliche invariati. **Schema incompatibile**: il database porta un numero
+di versione e il broker si rifiuta di partire se non corrisponde.
+
+### L'idea
+
+Prima ogni evento e ogni passo di consegna erano righe: con 3 gruppi si
+arrivava a circa 18 istruzioni SQL per evento. Ora su disco resta solo ciò che
+serve dopo un crash.
+
+```
+            RAM                                  SQLITE
+ publish ─────────────────────────────►  blocks   una riga per commit e stream
+                                                  [ A1 B1 A2 – C1 ]
+            ┌─ stato del gruppo ─┐
+ fetch  ◄───┤ chiavi pronte      │
+            │ lease, membri      │
+ ack    ───►│ eventi irrisolti   ├───►  groups   una riga per gruppo
+            └────────────────────┘                watermark 7, teste: B1 C1
+                                         faults   una riga per chiave con
+                                                  fallimenti o DLS
+```
+
+- **Blocco**: tutti gli eventi di un commit, chiavi mescolate. Non è una
+  partizione: è solo il modo in cui il disco li impacchetta.
+- **Corsia** (`Lane`): gli eventi irrisolti di una chiave in un gruppo. È
+  assegnata a un consumer per volta, da qui l'ordine per chiave. Un evento senza
+  chiave è una corsia da solo.
+- **Watermark e teste**: fin dove il gruppo ha letto, e il primo evento
+  irrisolto di ogni corsia. Un evento già letto è irrisolto se e solo se la sua
+  chiave ha una testa che non lo segue. Per questo basta una riga piccola.
+
+### Regole che tengono in piedi il disegno
+
+1. Un blocco diventa visibile solo dopo il suo commit.
+2. Un ack agisce subito in RAM (la chiave si libera), ma la risposta parte dopo
+   il commit della riga del gruppo.
+3. Se quel commit fallisce, la RAM del gruppo si butta e si ricarica dal disco.
+   I consumer ricevono FENCED e rientrano; gli eventi tornano.
+4. Solo il writer modifica il catalogo e scarica i gruppi dalla memoria.
+5. Un gruppo legge in anticipo al massimo 8 MB: la finestra deve stare nella
+   cache, altrimenti ogni pagina rilegge dal disco gli stessi blocchi. La
+   scansione legge 1 MB per volta, una pagina solo i blocchi che le servono.
+6. La retention è esatta al singolo evento. Prima sposta in avanti le teste di
+   tutti i gruppi, poi cancella i blocchi interamente scaduti a piccole fette.
+
+### Cosa è cambiato per chi usa il broker
+
+- Un riavvio del broker non consuma più un tentativo di consegna.
+- Un evento scaduto mentre è in lavorazione si può ancora confermare.
+- Gli eventi irrisolti occupano 16–32 byte di RAM per gruppo, anche quelli in
+  coda dietro una chiave ferma o in DLS. Il limite è la retention dello stream.
+
+### Mappa del codice
+
+In `src/brokers/stream/`:
+
+| file | responsabilità |
+|---|---|
+| `manager.rs` | API pubblica; fetch e ack lavorano in RAM sul task del chiamante |
+| `worker.rs` | tutto ciò che scrive: fonde un batch in un blocco per stream e una riga per gruppo |
+| `domain/block.rs` | formato di un blocco |
+| `domain/log.rs` | cache dei blocchi recenti e letture a freddo su connessione dedicata |
+| `domain/delivery/` | stato di un gruppo: nessun SQL, nessun I/O; `snapshot.rs` lo salva e lo ricostruisce |
+| `domain/group.rs` | lock sullo stato, caricamento, percorso di fetch |
+| `domain/progress.rs` | righe `groups` e `faults` |
+| `domain/storage.rs` | schema, blocchi, retention |
+
+### Misure
+
+Prima = `b81095f`. MacBook M4 Pro, 30 dicembre 2026, stesse condizioni per i due
+binari. Ogni evento è contato una volta sola, non una per gruppo.
+
+**Broker via TCP** (mediana di 3; payload 512 B, 5.000 chiavi, 8 publisher con
+batch da 100, limiti di fetch degli SDK, ordine per chiave verificato):
+
+| carico | prima ev/s | dopo ev/s | |
+|---|---:|---:|---:|
+| solo publish | 112.560 | 909.742 | 8,1× |
+| 1 gruppo | 68.761 | 364.291 | 5,3× |
+| 1 gruppo, senza chiave | 108.036 | 362.802 | 3,4× |
+| 3 gruppi | 63.581 | 227.308 | 3,6× |
+| 10 gruppi | 31.730 | 88.223 | 2,8× |
+| 3 gruppi × 4 consumer | 66.105 | 258.264 | 3,9× |
+| arretrato già scritto, 1 gruppo | 171.110 | 496.836 | 2,9× |
+| arretrato, 5 gruppi, chiavi casuali | 56.952 | 223.796 | 3,9× |
+| arretrato, 16 gruppi in punti diversi | 14.494 | 38.053 | 2,6× |
+| arretrato 10 KB, 1 gruppo, chiavi casuali | 38.062 | 61.487 | 1,6× |
+| arretrato 10 KB, 5 gruppi, chiavi casuali | 19.554 | 23.855 | 1,2× |
+| un evento per richiesta, 64 in volo | 35.817 | 41.526 | 1,2× |
+
+Con 10 KB il tetto è la banda: 5 gruppi × 24.000 × 10 KB sono circa 1,2 GB/s.
+Un evento per richiesta è limitato dai viaggi di rete, non dal broker: chiamando
+il manager direttamente si passa da 211.094 a 531.783 ev/s.
+
+**SDK ufficiali** (mediana di 3 prove alternate, 50.000 eventi senza chiave):
+
+| carico | TS prima | TS dopo | Python prima | Python dopo |
+|---|---:|---:|---:|---:|
+| subscribe + ack | 119.824 | 320.704 | 72.862 | 101.289 |
+| publish batch 100 | 1.095.363 | 1.940.746 | 419.616 | 430.836 |
+| publish sequenziale | 9.316 | 10.866 | 6.023 | 6.871 |
+| publish, 50 in volo | 37.715 | 37.787 | 29.805 | 29.495 |
+
+**Chiave bloccata**: 1 milione di eventi, 300.000 su una chiave il cui callback
+non termina mai. Le altre chiavi scorrono a 213.000 ev/s, la RAM del server
+cresce di 15 MB. Dopo un `kill -9` il primo evento arriva 12 ms dopo il
+subscribe.
+
+**Spegnimento brutale**: 120 `kill -9` sotto carico (3 semi) con retry, release e
+lease scadute. Nessun evento confermato perso, nessun ack confermato riconsegnato,
+nessun sorpasso dentro una chiave.
+
+Resta da fare, su una macchina con Docker: il confronto con NATS e Queen in
+`benches/`.

@@ -1,9 +1,9 @@
 //! The durable writer pipeline shared by the durable brokers.
 //!
-//! A dedicated thread owns `Store` — the only task touching SQLite.
+//! A dedicated thread owns `Store` — the only task writing to SQLite.
 //! Commands arrive on a bounded channel, are drained into one transaction
 //! (bounded in count), each guarded by a savepoint so a domain error rolls
-//! back only its own work. Replies, wakeups and follow-up continuations are
+//! back only its own work. Wakeups, follow-up continuations and replies are
 //! staged and applied only after the commit lands — a crash or commit
 //! failure never leaks a staged notification.
 //!
@@ -37,11 +37,6 @@ use crate::brokers::durable::types::{
 /// Max commands coalesced into one commit. Bounded so a barrier command's
 /// effects never wait behind an arbitrarily large write batch.
 const MAX_BATCH_COMMANDS: usize = 256;
-
-/// Max fetch commands sharing one commit: bounds the response payloads held
-/// in memory until commit and the extra latency of the first fetch, while
-/// sharing one commit across groups.
-const MAX_BATCH_FETCHES: usize = 16;
 
 /// One durable command executed inside the writer transaction.
 pub struct Command<D: Domain> {
@@ -77,7 +72,8 @@ pub trait Domain: Send + Sized + 'static {
     /// `execute_run` impls.
     type Run: Send;
     /// Side effects staged inside a transaction, merged across batch items
-    /// and applied only after commit.
+    /// and applied only after commit. If the commit fails they are dropped
+    /// before anyone gets the error.
     type Effects: Default;
     /// Batch execution context handed to every recipe (wall clock plus any
     /// domain config the domain impl captures).
@@ -93,11 +89,6 @@ pub trait Domain: Send + Sized + 'static {
     /// Requests whose effects must not wait behind a bulk batch stop the
     /// drain (e.g. lease-granting reads).
     fn is_barrier(req: &Self::Request) -> bool;
-
-    /// Fetch replies carry payloads held in memory until commit.
-    fn is_fetch(_req: &Self::Request) -> bool {
-        false
-    }
 
     /// Terminal request: the writer drains admitted work and exits.
     fn is_shutdown(req: &Self::Request) -> bool;
@@ -238,13 +229,11 @@ impl<D: Domain> Worker<D> {
             // still drain whatever queued up meanwhile: otherwise every
             // low-rate command commits alone.
             let mut drain = true;
-            let mut fetches = 0usize;
             if batch.is_empty() && !self.channel_closed {
                 match self.rx.blocking_recv() {
                     Some(cmd) => {
                         self.admission.release(cmd.bytes);
                         drain = !D::is_barrier(&cmd.op);
-                        fetches += usize::from(D::is_fetch(&cmd.op));
                         batch.push(Item::Cmd(cmd));
                     }
                     None => self.channel_closed = true,
@@ -256,12 +245,8 @@ impl<D: Domain> Worker<D> {
                         Ok(cmd) => {
                             self.admission.release(cmd.bytes);
                             let barrier = D::is_barrier(&cmd.op);
-                            fetches += usize::from(D::is_fetch(&cmd.op));
                             batch.push(Item::Cmd(cmd));
-                            if barrier
-                                || batch.len() >= MAX_BATCH_COMMANDS
-                                || fetches >= MAX_BATCH_FETCHES
-                            {
+                            if barrier || batch.len() >= MAX_BATCH_COMMANDS {
                                 break;
                             }
                         }
@@ -446,15 +431,18 @@ impl<D: Domain> Worker<D> {
                         self.stats
                             .commit_ns
                             .fetch_add(commit_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        // Effects first: a caller that sees its reply must
+                        // also see the state it committed.
+                        self.domain
+                            .apply_effects(&self.watches, effects, &mut self.conts);
                         for outcome in outcomes {
                             if let Some(reply) = outcome.reply {
                                 let _ = reply.send(outcome.result);
                             }
                         }
-                        self.domain
-                            .apply_effects(&self.watches, effects, &mut self.conts);
                     }
                     Err(e) => {
+                        drop(effects);
                         let err = BrokerError::storage(format!("Transaction commit failed: {e}"));
                         error!("{} writer commit failed: {}", self.label, err);
                         for outcome in outcomes {
@@ -468,6 +456,7 @@ impl<D: Domain> Worker<D> {
             Some(e) => {
                 // Whole transaction rolls back; every command gets the error.
                 drop(tx);
+                drop(effects);
                 error!("{} writer aborted batch: {}", self.label, e);
                 for outcome in outcomes {
                     if let Some(reply) = outcome.reply {

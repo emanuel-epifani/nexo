@@ -5,16 +5,10 @@ rusqlite 0.44, redb 5, parking_lot 0.13), median of 3 runs.
 MacBook Pro M4 Pro | Battery High Performance
 Queue and stream batch latency samples are amortized per event, not atomic-call
 or end-to-end latency. Stream consumption uses batch_size=100 and concurrency=10.
-Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
-Python: concurrent publish 48,410 -> 49,854; batch 394,382 -> 405,090;
-subscribe+ACK 66,169 -> 66,109; sequential publish 7,796 -> 8,192.
-Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, single run, ops/s):
-concurrent publish 47,418 -> 48,059; batch 400,889 -> 398,234;
-subscribe+ACK 61,742 -> 61,932; sequential publish 8,192 -> 8,239.
-Compact leases and deferred ACKs vs 716a5b5 (2026-12-29, single release run, ops/s).
-Concurrent publish went from 48,153 to 49,134 and batch from 396,758 to 405,115.
-Keyless subscribe+ACK went from 66,027 to 70,821 and sequential publish
-from 8,459 to 8,499. See STREAM_REFACTOR.md §12 for keyed live traffic.
+Stream, 2026-12-30, median of 3 alternated runs, ops/s, b81095f -> block log with group
+state in memory: subscribe+ACK 72,862 -> 101,289; batch 419,616 -> 430,836; sequential
+publish 6,023 -> 6,871; concurrent publish 29,805 -> 29,495. Small round trips were
+slower on that day, on both builds: compare the pairs, not the rows below.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms

@@ -82,7 +82,7 @@ seqs = await stream.publish_batch([
 
 :::
 
-Each item can have its own key. A publish batch is appended atomically in a SQLite transaction; its boundaries do not determine consumer delivery batches.
+Each item can have its own key. A publish batch is appended atomically; its boundaries do not determine consumer delivery batches.
 
 ---
 
@@ -143,11 +143,11 @@ Ordering follows append order accepted by the server, not causal order between c
 
 A confirmation reports the completed prefix of one assigned batch. Completing A1 and A2 then failing on A3 saves that prefix and schedules retry from A3, without running A4 first. The retry gets a new assignment receipt. A crash before a confirmation commits can repeat already processed events; external effects must tolerate duplicates.
 
-Keyless confirmations resolve individual events. The TypeScript and Python SDKs give other ready callbacks one event loop turn to add their confirmations to the same request. Each assignment keeps its own receipt. A slow callback on another key can keep running while the broker commits these updates in a shared SQLite transaction.
+Keyless confirmations resolve individual events. The TypeScript and Python SDKs give other ready callbacks one event loop turn to add their confirmations to the same request. Each assignment keeps its own receipt. A slow callback on another key can keep running while the broker commits these updates together.
 
 `maxAckPending` counts unconfirmed **events**, not batches. `maxAckPendingBytes` bounds their logical storage bytes. SDK message/byte buffers and callback concurrency add local limits. Isolation means no artificial dependency between keys; it does not promise progress when all execution slots or capacity are occupied.
 
-`ack_floor` is the group's contiguous **resolved frontier** for original events, derived from durable consumption state. Parking/DLS operations, retention and seek can also move that frontier. It is not proof that every earlier callback succeeded; inspect DLS separately.
+`ack_floor` is the group's contiguous **resolved frontier** for original events, derived from what the group has resolved. Parking/DLS operations, retention and seek can also move that frontier. It is not proof that every earlier callback succeeded; inspect DLS separately.
 
 ## Per-Key Ordering: How It Works
 
@@ -473,7 +473,7 @@ msg-3 (key=A) → auto-parked in DLS (same key is poisoned)
 msg-4 (key=B) → delivered normally (different key, unaffected)
 ```
 
-Moving a message to the DLS resolves its normal delivery obligation — the group's resolved frontier advances past it — but it does not claim business success. The event payload remains in the log under retention; the DLS stores ranges referencing it, not duplicate payloads.
+Moving a message to the DLS resolves its normal delivery obligation — the group's resolved frontier advances past it — but it does not claim business success. The event payload remains in the log under retention; the DLS only refers to it. When retention removes a parked event, it leaves the DLS too, and its key resumes once nothing else is parked.
 
 #### DLS API
 
@@ -530,7 +530,7 @@ DLS contains: msg-1 (key=A), msg-2 (key=A), msg-3 (key=A)
 
 #### Persistence
 
-DLS ranges, replay intents, parked keys, durable cursors, and leases are persisted in `streams.sqlite3`. They survive broker restarts, ensuring that poisoned keys remain blocked and `dls.replay()` redrives remain deliverable after a crash or planned downtime.
+Parked events, their failure counts and pending replays are saved with the group's progress in `streams.sqlite3`. After a crash or planned downtime poisoned keys are still blocked and `dls.replay()` redrives are still deliverable.
 
 > [!NOTE]
 > `seek` clears all DLS entries and parked keys for the group, in addition to resetting the consumer position. It is a full reset.
@@ -539,19 +539,30 @@ DLS ranges, replay intents, parked keys, durable cursors, and leases are persist
 
 ## Persistence
 
-Nexo stores every stream — messages, keys, consumer groups, leases, and the dead-letter store — in a **single embedded SQLite database** (`streams.sqlite3` under the persistence directory, WAL mode). A dedicated writer thread owns the database; all commands execute inside SQLite transactions, so message data and consumer-group state are committed atomically.
+Nexo stores every stream in a **single embedded SQLite database** (`streams.sqlite3` under the persistence directory, WAL mode). It holds two things:
 
-- **Publish acknowledgment**: `publish` and `publishBatch` return only after their transaction commits. With `synchronous = NORMAL` the WAL is checkpointed periodically; a process crash never loses acknowledged writes, while an OS crash or power loss may lose the last unsynced commit.
+```
+ publish ──► LOG        one block per commit, all keys together
+                        [ A1 B1 A2 – C1 ] [ B2 A3 ] ...
+
+ confirm ──► PROGRESS   one row per consumer group
+                        read up to 7, still unresolved: B from 2, C from 5
+```
+
+Who is working on what — leases, members, ready keys — lives in memory, so a fetch never waits for the database. A publish costs the same with zero or fifty consumer groups.
+
+- **Acknowledgments**: `publish`, `publishBatch` and confirmations return only after their transaction commits. With `synchronous = NORMAL` the WAL is checkpointed periodically; a process crash never loses acknowledged writes, while an OS crash or power loss may lose the last unsynced commit.
 - **Automatic backpressure**: Storage commands use a bounded queue (count and bytes). When it fills, publish requests wait for capacity; no message is dropped and no overload retry policy is exposed to the SDK.
-- **Batching**: `publishBatch` commits multiple messages as one transaction and is the preferred API for high-throughput ingestion.
+- **Batching**: Requests that arrive together share one commit. `publishBatch` is still the preferred API for high-throughput ingestion.
 - **Limits**: A publish batch may contain at most 65,536 messages and each encoded record may be at most 64 MiB. A record that can never fit inside a FETCH response is rejected at publish time. Limits are checked before allocation.
-- **Recovery**: On startup Nexo opens the database, wipes stale membership rows, and reconciles every outstanding lease — messages leased-but-unacked at shutdown are re-offered or parked by `maxDeliveries`. Consumer group progress, DLS entries, and parked keys are all durable.
-- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. Foreign files and incompatible database schemas abort startup.
+- **Recovery**: After a restart every group resumes from its saved progress. Events that were delivered but not confirmed are delivered again; the interruption does not count as a failed attempt. Failures already counted, DLS entries and parked keys are kept.
+- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. The database carries a schema version: a server built for a different version refuses to start instead of migrating it.
 
-> [!WARNING]
-> The compact lease format changes the stream database schema. Servers using this format reject older stream databases at startup. There is no automatic migration. Use a fresh stream persistence directory for testing and keep the previous database intact.
+### Memory
 
-Publishing appends each event once and updates stream-local key positions. It does not create delivery rows for consumer groups. Joining or seeking establishes a starting position, not a copy of the backlog. A waiting fetch wakes after a stream publish or a change to its group's deliveries.
+- **Recent events** are served from a cache shared by all streams (`STREAM_BLOCK_CACHE_BYTES`). A group that falls further behind reads from disk through a separate read-only connection, without slowing down publishers. Each group reads ahead by about 8 MB, so when many groups lag at different points of large streams, a bigger cache saves repeated disk reads.
+- **Unresolved events** take 16–32 bytes each in every group that has read past them: events being processed, plus those queued behind a key that is busy, waiting for a retry or parked in the DLS. A key left parked under heavy traffic therefore keeps growing until its events are replayed, deleted or removed by retention.
+- A group stops reading ahead at 65,536 keys with unresolved events and resumes as they are confirmed. Parked keys do not count.
 
 ### High-Cardinality: Treat Streams like Keys
 
@@ -560,9 +571,7 @@ In Nexo, creating a stream is as cheap and safe as writing a key in a database. 
 Stream names are 1–255 ASCII bytes and may contain letters, digits, `.`, `_`, and `-`. Path separators, whitespace, `.` and `..` are rejected.
 
 - **One row per stream**: All streams share a single SQLite database, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same database.
-- **Reads**: A fetch scans keyed metadata in slices of up to 1,024 rows. A long run of the same key can be skipped when its stream sequence and key position advance by exactly the same amount. For interleaved keys a scan may take several transactions; other commands can run between them. Several queued fetches may share one commit; every response is still sent only after its leases are committed.
-- **Delivery state**: A group keeps a scan position, not a permanent row for every key it has seen. The broker can store several first-attempt keyed leases together in one durable page. Partial confirmations, retries, parked work and replays use individual key records. When a batch extends beyond the scan position, a bitmap tracks confirmed events up to 65,536 positions ahead. More distant confirmations use a per-key cursor. This temporary state is reclaimed as the scan advances. Keyless events use a separate cursor and individual outstanding deliveries.
-- **Key metadata GC**: Retention removes expired log entries. Once no event or obligation needs a key, its stream-level metadata is reclaimed incrementally. Key IDs and stream sequence numbers are never reused.
+- **No cost per key**: A key exists only as part of its events. Millions of distinct keys leave nothing behind once their events are confirmed.
 
 ---
 
@@ -587,13 +596,14 @@ Global, set at server startup.
 | `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands before publishers wait for capacity |
 | `STREAM_STORAGE_QUEUE_MAX_BYTES` | `268435456` (256MB) | Byte bound on queued command payloads |
 | `STREAM_FETCH_RESPONSE_BYTES` | `10485760` (10MB) | Max encoded size of one FETCH response |
+| `STREAM_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Memory for recent events, shared by all streams |
 | `STREAM_RETENTION_CHECK_MS` | `600000` (10min) | Retention task interval |
 | `STREAM_DEFAULT_RETENTION_BYTES` | `1073741824` (1GB) | Default `maxBytes` if SDK omits it |
 | `STREAM_DEFAULT_RETENTION_AGE_MS` | `604800000` (7 days) | Default `maxAgeMs` if SDK omits it |
 | `STREAM_MAX_ACK_PENDING` | `10000` | Max unconfirmed events per consumer group |
 | `STREAM_MAX_ACK_PENDING_BYTES` | `67108864` (64 MiB) | Logical bytes of unconfirmed events per consumer group |
 | `STREAM_ACK_WAIT_MS` | `30000` (30s) | Batch lease validity and the known-failure retry delay — distinct from the SDK callback timeout (also 30s by default) |
-| `STREAM_MAX_DELIVERIES` | `5` | Max delivery attempts before DLS |
+| `STREAM_MAX_DELIVERIES` | `5` | Failed deliveries of an event before its key moves to the DLS |
 
 ### SDK Overrides
 
@@ -628,4 +638,4 @@ print(result.definition.config)
 | `maxAgeMs` | 7 days | Delete data older than this |
 | `maxBytes` | 1 GB | Delete oldest data when logical event bytes exceed this: payload, key and fixed per-event accounting overhead. This is not a quota on physical database/WAL size, other metadata or process RSS. |
 
-Retention is not a success signal and does not guarantee forever history: it can remove unprocessed or currently leased events, invalidating their old receipts.
+Limits are exact to the event, while disk space is freed one whole block at a time. Retention is not a success signal and does not guarantee forever history: it can remove events nobody has processed. An event that expires while a consumer is working on it can still be confirmed, but it is not delivered again if that attempt fails.

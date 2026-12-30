@@ -346,14 +346,24 @@ Each active row must have exactly one Rust integration test.
 - `stream_ack_floor_persistence` - The group ack floor must survive a restart.
 - `stream_corrupt_db_fails_closed` - A corrupted database must fail startup closed instead of starting empty.
 - `stream_legacy_layout_fails_closed` - An unrecognized legacy storage layout must fail closed instead of being silently adopted.
+- `stream_schema_version_mismatch_fails_closed` - A database stamped with another schema version must stop startup.
+- `stream_failed_publish_commit_exposes_nothing` - A publish whose commit fails must return an error, stay invisible and not consume sequences.
+- `stream_failed_ack_commit_redelivers` - An ack whose commit fails must return an error and leave its events deliverable in order.
 - `stream_restart_preserves_events_and_group_progress` - Restart must preserve both the event log and group progress.
+- `stream_restart_does_not_consume_attempts` - A broker restart with leased messages must not count as a failed delivery.
+- `stream_failed_attempts_survive_restart` - Failed deliveries must keep counting towards max deliveries after a restart.
 - `stream_warm_start_auto_restore` - A warm start must restore existing streams without manual re-creation.
 - `stream_large_volume_read_back` - A large volume of events must read back complete and in order.
+- `stream_lagging_group_reads_beyond_cache` - Groups lagging behind the in-memory blocks must receive every event in order without evicting correctness.
 - `stream_fetch_after_restart` - Groups must keep fetching from their position after a restart.
 - `stream_persistent_state_after_mass_ack` - Mass ack state must persist exactly across a restart.
 - `stream_log_retention` - Retention must clamp the log and still serve consistent reads.
 - `stream_clamp_head_with_high_pending` - Clamping the log head under high pending must not lose or duplicate deliveries.
 - `stream_retention_override_via_create_options_enforces_max_bytes` - A max-bytes retention override must actually be enforced.
+- `stream_retention_skips_expired_blocked_events` - Retention expiring the head of a blocked key must keep the rest of that key deliverable in order, also after a restart.
+- `stream_retention_expires_parked_events` - Retention expiring every parked event of a key must empty its DLS and unblock the key.
+- `stream_partial_block_retention_survives_restart` - Retention stopping inside a stored block must stay exact to the event, also after a restart.
+- `stream_expired_blocks_are_reclaimed` - Expired events and deleted streams must free their disk space, resuming after a crash.
 - `stream_seek_beginning_end` - Seeking to beginning and end must reposition group consumption.
 - `stream_seek_cancels_inflight_fetch` - A seek must cancel any in-flight fetch.
 - `stream_seek_to_beginning_then_refetch_returns_all_messages` - Seeking to the beginning then refetching must return every message.
@@ -365,6 +375,7 @@ Each active row must have exactly one Rust integration test.
 - `stream_per_key_ordering_park_all_same_key` - Parking all messages of a key must not stall other keys.
 - `stream_per_key_ordering_timeout_does_not_break_ordering` - A delivery timeout must not break per-key ordering.
 - `stream_per_key_ordering_mixed_key_and_no_key` - Keyed and keyless traffic must interleave correctly.
+- `stream_keyless_flows_when_key_slots_are_full` - Keyless events must be delivered even when the fetch has no key slot left.
 - `stream_per_key_ordering_stress` - Per-key ordering must hold under sustained load.
 - `stream_per_key_ordering_consumer_receives_same_key_in_publication_order` - A consumer must receive same-key messages in strict publication order.
 - `stream_blocked_prefix_restart` - Confirmed independent keys must not reappear after restart with a held prefix and a lagging group.

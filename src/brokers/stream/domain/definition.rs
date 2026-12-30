@@ -22,6 +22,17 @@ pub struct StreamDefinition {
 }
 
 impl StreamConfig {
+    /// Wire shape, for reporting configuration conflicts.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "retention": self.retention,
+            "maxAckPending": self.max_ack_pending,
+            "maxAckPendingBytes": self.max_ack_pending_bytes,
+            "ackWaitMs": self.ack_wait_ms,
+            "maxDeliveries": self.max_deliveries,
+        })
+    }
+
     pub fn from_options(opts: StreamCreateOptions, sys: &SystemStreamConfig) -> Self {
         let retention = match opts.retention {
             Some(r) => RetentionOptions {

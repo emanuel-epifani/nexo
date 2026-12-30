@@ -1,448 +1,436 @@
-//! Stream domain storage: schema, spec and crash recovery for the shared
-//! `streams.sqlite3` (lifecycle machinery lives in `crate::brokers::durable::storage`).
+//! Schema of the shared `streams.sqlite3` and the statements over its event
+//! log. Consumer progress lives in `progress`.
 //!
 //! `synchronous = NORMAL` is deliberate: a successful commit promises
 //! crash-consistency of the database file, not survival of a power loss, and
 //! producer retries may duplicate events — exactly-once external effects are
 //! not claimed.
 
-use rusqlite::Connection;
+use std::sync::Arc;
 
-use crate::brokers::stream::domain::ops::Continuation;
-use crate::brokers::stream::domain::types::{DB_FILE_NAME, LOCK_FILE_NAME};
+use rusqlite::{Connection, OptionalExtension, params};
+
 use crate::brokers::BrokerError;
-use crate::brokers::durable::{Spec, Store};
+use crate::brokers::durable::{CmdError, R, Spec, exec, query_one, query_vec};
+use crate::brokers::stream::domain::block::{Block, BlockBuilder, decode_events};
+use crate::brokers::stream::domain::definition::StreamConfig;
+use crate::brokers::stream::domain::log::LogPosition;
 
-/// Bound on a single recovery slice so startup stays responsive on stores
-/// with many in-flight leases; the sweep loops until clean.
-const RECOVERY_SLICE: usize = 1024;
+const SCHEMA_VERSION: i64 = 1;
 
-pub(crate) const SCHEMA: &str = r#"
+const SCHEMA: &str = r#"
+CREATE TABLE schema_meta (schema_version INTEGER NOT NULL);
+
 CREATE TABLE streams (
-    id                 BLOB(16) PRIMARY KEY,
-    name               TEXT NOT NULL,
-    deleted            INTEGER NOT NULL DEFAULT 0,
-    config_json        TEXT NOT NULL,
-    last_seq           BLOB(8) NOT NULL,
-    retained_after_seq BLOB(8) NOT NULL,
-    last_key_id        INTEGER NOT NULL,
-    logical_bytes      INTEGER NOT NULL CHECK (logical_bytes >= 0)
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT UNIQUE,  -- NULL once deleted, until its blocks are gone
+    config_json    TEXT NOT NULL,
+    retained_after INTEGER NOT NULL
 );
--- Deleted streams keep their row until GC finishes, but must not block reuse
--- of the name, so uniqueness applies only to live rows.
-CREATE UNIQUE INDEX streams_name_live ON streams(name) WHERE deleted = 0;
 
-CREATE TABLE stream_keys (
-    stream_id           BLOB(16) NOT NULL REFERENCES streams(id),
-    key_id              INTEGER NOT NULL CHECK (key_id >= 0),
-    key                 BLOB NOT NULL,
-    last_pos            BLOB(8) NOT NULL,
-    retained_after_pos  BLOB(8) NOT NULL,
-    PRIMARY KEY (stream_id, key_id),
-    CHECK (key_id > 0 OR length(key) = 0)
+CREATE TABLE blocks (
+    stream       INTEGER NOT NULL,
+    first_seq    INTEGER NOT NULL,
+    last_seq     INTEGER NOT NULL,
+    committed_ms INTEGER NOT NULL,
+    bytes        INTEGER NOT NULL,
+    events       BLOB NOT NULL,
+    payloads     BLOB NOT NULL
 );
-CREATE UNIQUE INDEX stream_keys_key ON stream_keys(stream_id, key);
-
-CREATE TABLE events (
-    stream_id     BLOB(16) NOT NULL,
-    seq           BLOB(8) NOT NULL,
-    key_id        INTEGER NOT NULL,
-    key_pos       BLOB(8) NOT NULL,
-    timestamp_ms  INTEGER NOT NULL,
-    payload       BLOB NOT NULL,
-    payload_bytes INTEGER NOT NULL CHECK (payload_bytes >= 0),
-    logical_bytes INTEGER NOT NULL CHECK (logical_bytes > 0),
-    PRIMARY KEY (stream_id, seq),
-    FOREIGN KEY (stream_id, key_id) REFERENCES stream_keys(stream_id, key_id)
-);
-CREATE UNIQUE INDEX events_key_pos ON events(stream_id, key_id, key_pos);
--- Covering keyed scan in seq order for lazy lane discovery and the
--- ack-floor probe; the partial index skips keyless payloads entirely.
-CREATE INDEX events_keyed_scan ON events(stream_id, seq, key_id, key_pos) WHERE key_id<>0;
+-- Covering: startup and retention never read the blocks themselves.
+CREATE UNIQUE INDEX blocks_by_seq
+    ON blocks(stream, first_seq, last_seq, committed_ms, bytes);
 
 CREATE TABLE groups (
-    id           BLOB(16) PRIMARY KEY,
-    stream_id    BLOB(16) NOT NULL REFERENCES streams(id),
-    name         TEXT NOT NULL,
-    active_epoch BLOB(16),
-    UNIQUE (stream_id, name),
-    UNIQUE (id, stream_id),
-    -- Group and epoch are inserted inside one transaction in either order.
-    FOREIGN KEY (active_epoch, stream_id)
-        REFERENCES group_epochs(id, stream_id) DEFERRABLE INITIALLY DEFERRED
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    stream    INTEGER NOT NULL,
+    name      TEXT NOT NULL,
+    watermark INTEGER NOT NULL,
+    heads     BLOB NOT NULL,
+    UNIQUE (stream, name)
 );
 
-CREATE TABLE group_epochs (
-    id                 BLOB(16) NOT NULL,
-    group_id           BLOB(16) NOT NULL,
-    stream_id          BLOB(16) NOT NULL,
-    start_after_seq    BLOB(8) NOT NULL,
-    -- Lazy keyed discovery watermark: every keyed event at or below this
-    -- seq is resolved or represented by a lane or compact lease.
-    scanned_seq        BLOB(8) NOT NULL CHECK(length(scanned_seq)=8),
-    -- Keyless source state lives on the epoch row: it is a computed
-    -- admission watermark, not a deliverable row.
-    keyless_cursor_pos BLOB(8) NOT NULL,
-    keyless_ticket     INTEGER NOT NULL,
-    next_ready_ticket  INTEGER NOT NULL,
-    pending_count      INTEGER NOT NULL CHECK (pending_count >= 0),
-    pending_bytes      INTEGER NOT NULL DEFAULT 0 CHECK (pending_bytes >= 0),
-    max_pending        INTEGER NOT NULL CHECK (max_pending > 0),
-    max_pending_bytes  INTEGER NOT NULL DEFAULT 67108864
-        CHECK (max_pending_bytes > 0),
-    PRIMARY KEY (id),
-    UNIQUE (id, stream_id),
-    FOREIGN KEY (group_id, stream_id) REFERENCES groups(id, stream_id)
-);
-CREATE INDEX epochs_of_stream ON group_epochs(stream_id);
-CREATE INDEX group_active_epoch ON groups(stream_id, active_epoch);
-
-CREATE TABLE ack_blocks (
-    epoch_id  BLOB(16) NOT NULL,
-    stream_id BLOB(16) NOT NULL,
-    block     INTEGER NOT NULL CHECK(block>=0),
-    bits      BLOB NOT NULL CHECK(length(bits)=2048),
-    last_seq  BLOB(8) NOT NULL CHECK(length(last_seq)=8),
-    PRIMARY KEY (epoch_id,block),
-    FOREIGN KEY (epoch_id,stream_id) REFERENCES group_epochs(id,stream_id)
-);
-CREATE INDEX ack_blocks_retention ON ack_blocks(stream_id,last_seq);
-
-CREATE TABLE lease_pages (
-    epoch_id      BLOB(16) NOT NULL,
-    stream_id     BLOB(16) NOT NULL,
-    owner         TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    deadline_ms   INTEGER NOT NULL,
-    min_head      BLOB(8) NOT NULL CHECK(length(min_head)=8),
-    entries       BLOB NOT NULL CHECK(length(entries) BETWEEN 56 AND 14336 AND length(entries)%8=0),
-    FOREIGN KEY (epoch_id,stream_id) REFERENCES group_epochs(id,stream_id)
-);
-CREATE INDEX pages_epoch ON lease_pages(epoch_id);
-CREATE INDEX pages_due ON lease_pages(deadline_ms);
-CREATE INDEX pages_stream ON lease_pages(stream_id,min_head);
-
-CREATE TABLE key_lanes (
-    epoch_id        BLOB(16) NOT NULL,
-    stream_id       BLOB(16) NOT NULL,
-    key_id          INTEGER NOT NULL CHECK (key_id > 0),
-    cursor_pos      BLOB(8) NOT NULL,
-    normal_seq      BLOB(8),
-    head_seq        BLOB(8),
-    head_pos        BLOB(8),
-    head_origin     INTEGER,
-    state           INTEGER NOT NULL CHECK (state BETWEEN 0 AND 4),
-    attempts        INTEGER NOT NULL CHECK (attempts >= 0),
-    ready_ticket    INTEGER NOT NULL,
-    receipt         BLOB(16),
-    owner           TEXT,
-    connection_id   TEXT,
-    deadline_ms     INTEGER,
-    lease_first_pos BLOB(8),
-    lease_count     INTEGER NOT NULL DEFAULT 0 CHECK (lease_count >= 0),
-    lease_acked     INTEGER NOT NULL DEFAULT 0 CHECK (lease_acked >= 0
-                                                    AND lease_acked <= lease_count),
-    lease_bytes     INTEGER NOT NULL DEFAULT 0 CHECK (lease_bytes >= 0),
-    cursor_seq      BLOB(8) NOT NULL DEFAULT X'0000000000000000'
-                        CHECK(length(cursor_seq)=8),
-    has_replay      INTEGER NOT NULL DEFAULT 0 CHECK (has_replay IN (0, 1)),
-    lease_last_seq  BLOB(8) NOT NULL DEFAULT X'0000000000000000'
-                        CHECK(length(lease_last_seq)=8),
-    PRIMARY KEY (epoch_id, key_id),
-    -- LEASED iff the lease owner triple is set.
-    CHECK ((state = 2) = (receipt IS NOT NULL AND owner IS NOT NULL
-                          AND connection_id IS NOT NULL)),
-    -- LEASED/WAITING iff a deadline is armed (lease or retry wait).
-    CHECK ((state IN (2, 4)) = (deadline_ms IS NOT NULL)),
-    -- READY/LEASED/WAITING iff a head exists.
-    CHECK ((state IN (1, 2, 4)) =
-           (head_seq IS NOT NULL AND head_pos IS NOT NULL AND head_origin IS NOT NULL)),
-    -- PARKED lanes carry no frontier or head: every original is resolved or parked.
-    CHECK (state != 3 OR (normal_seq IS NULL AND head_seq IS NULL AND receipt IS NULL)),
-    -- Only LEASED carries an in-flight batch range.
-    CHECK ((state = 2) = (lease_first_pos IS NOT NULL AND lease_count > 0)),
-    CHECK (state = 2 OR (lease_first_pos IS NULL AND lease_count = 0
-                         AND lease_acked = 0 AND lease_bytes = 0)),
-    FOREIGN KEY (epoch_id, stream_id) REFERENCES group_epochs(id, stream_id),
-    FOREIGN KEY (stream_id, key_id) REFERENCES stream_keys(stream_id, key_id)
-);
-CREATE INDEX ready_lanes ON key_lanes(epoch_id, ready_ticket, key_id) WHERE state = 1;
-CREATE INDEX lane_deadlines ON key_lanes(deadline_ms, epoch_id, key_id) WHERE state IN (2, 4);
-CREATE UNIQUE INDEX lane_receipts ON key_lanes(epoch_id, receipt) WHERE state = 2;
--- Per-key sweep used by retention (any state) and lane lookups by key.
-CREATE INDEX lanes_by_key ON key_lanes(stream_id, key_id, epoch_id);
-
-CREATE TABLE keyless_deliveries (
-    epoch_id      BLOB(16) NOT NULL,
-    stream_id     BLOB(16) NOT NULL,
-    seq           BLOB(8) NOT NULL,
-    key_pos       BLOB(8) NOT NULL,
-    origin        INTEGER NOT NULL CHECK (origin IN (0, 1)),
-    state         INTEGER NOT NULL CHECK (state IN (1, 2, 4)),
-    attempts      INTEGER NOT NULL CHECK (attempts >= 0),
-    ready_ticket  INTEGER NOT NULL,
-    receipt       BLOB(16),
-    owner         TEXT,
-    connection_id TEXT,
-    deadline_ms   INTEGER,
-    lease_bytes   INTEGER NOT NULL DEFAULT 0 CHECK (lease_bytes >= 0),
-    PRIMARY KEY (epoch_id, seq),
-    CHECK ((state = 2) = (receipt IS NOT NULL AND owner IS NOT NULL
-                          AND connection_id IS NOT NULL)),
-    CHECK ((state IN (2, 4)) = (deadline_ms IS NOT NULL)),
-    FOREIGN KEY (epoch_id, stream_id) REFERENCES group_epochs(id, stream_id),
-    FOREIGN KEY (stream_id, seq) REFERENCES events(stream_id, seq)
-);
-CREATE INDEX keyless_ready ON keyless_deliveries(epoch_id, ready_ticket, seq) WHERE state = 1;
-CREATE INDEX keyless_deadlines ON keyless_deliveries(deadline_ms, epoch_id, seq)
-    WHERE state IN (2, 4);
-CREATE INDEX keyless_owners ON keyless_deliveries(connection_id, owner, epoch_id) WHERE state = 2;
-CREATE UNIQUE INDEX keyless_receipts ON keyless_deliveries(epoch_id, receipt) WHERE state = 2;
-CREATE INDEX keyless_original_frontier ON keyless_deliveries(epoch_id, seq) WHERE origin = 0;
-CREATE INDEX keyless_expiry ON keyless_deliveries(stream_id, seq);
-
-CREATE TABLE replay_intents (
-    epoch_id  BLOB(16) NOT NULL,
-    stream_id BLOB(16) NOT NULL,
-    key_id    INTEGER NOT NULL,
-    key_pos   BLOB(8) NOT NULL,
-    seq       BLOB(8) NOT NULL,
-    PRIMARY KEY (epoch_id, key_id, key_pos),
-    UNIQUE (epoch_id, seq),
-    FOREIGN KEY (epoch_id, stream_id) REFERENCES group_epochs(id, stream_id),
-    FOREIGN KEY (stream_id, seq) REFERENCES events(stream_id, seq)
-);
-CREATE INDEX replay_expiry ON replay_intents(stream_id, seq);
-
-CREATE TABLE members (
-    epoch_id      BLOB(16) NOT NULL,
-    stream_id     BLOB(16) NOT NULL,
-    group_id      BLOB(16) NOT NULL,
-    consumer_id   TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    PRIMARY KEY (epoch_id, consumer_id),
-    FOREIGN KEY (epoch_id, stream_id) REFERENCES group_epochs(id, stream_id),
-    FOREIGN KEY (group_id, stream_id) REFERENCES groups(id, stream_id)
-);
-CREATE INDEX members_connection ON members(connection_id);
-CREATE INDEX members_stream ON members(stream_id);
-
-CREATE TABLE dls_ranges (
-    epoch_id   BLOB(16) NOT NULL,
-    stream_id  BLOB(16) NOT NULL,
-    key_id     INTEGER NOT NULL CHECK (key_id >= 0),
-    first_pos  BLOB(8) NOT NULL,
-    last_pos   BLOB(8),
-    first_seq  BLOB(8),
-    reason     INTEGER NOT NULL CHECK (reason IN (0, 1)),
-    attempts   INTEGER NOT NULL CHECK (attempts >= 0),
-    PRIMARY KEY (epoch_id, key_id, first_pos),
-    CHECK (last_pos IS NULL OR last_pos >= first_pos),
-    FOREIGN KEY (epoch_id, stream_id) REFERENCES group_epochs(id, stream_id),
-    FOREIGN KEY (stream_id, key_id) REFERENCES stream_keys(stream_id, key_id)
-);
-CREATE INDEX dls_order ON dls_ranges(epoch_id, first_seq, key_id, first_pos)
-    WHERE first_seq IS NOT NULL;
-CREATE INDEX dls_by_key ON dls_ranges(stream_id, key_id, epoch_id, first_pos);
-CREATE INDEX retired_stream_keys ON stream_keys(stream_id, key_id)
-    WHERE key_id > 0 AND last_pos = retained_after_pos;
-CREATE INDEX replay_by_key ON replay_intents(stream_id, key_id);
+CREATE TABLE faults (
+    group_id       INTEGER NOT NULL,
+    id             INTEGER NOT NULL,
+    failures       INTEGER NOT NULL,
+    listed_through INTEGER NOT NULL,
+    parked         BLOB NOT NULL,
+    pending        BLOB NOT NULL,
+    PRIMARY KEY (group_id, id)
+) WITHOUT ROWID;
 "#;
 
 pub const SPEC: Spec = Spec {
     kind: "stream",
-    db_file: DB_FILE_NAME,
-    lock_file: LOCK_FILE_NAME,
+    db_file: "streams.sqlite3",
+    lock_file: "streams.lock",
     schema: SCHEMA,
-    schema_version: None,
+    schema_version: SCHEMA_VERSION,
     synchronous: "NORMAL",
+    concurrent_reader: true,
     validate: validate_schema,
 };
 
-/// Crash recovery: rebuild the durable-obligation set without touching
-/// payloads. Membership rows are runtime state and are wiped; every
-/// leased delivery is either returned to READY or parked by
-/// `max_deliveries`, then pending counters are reconciled.
-pub fn recover(store: &mut Store) -> Result<Vec<Continuation>, BrokerError> {
-    let tx = store.conn.transaction().map_err(|e| {
-        BrokerError::storage(format!("Recovery transaction failed to start: {e}"))
-    })?;
-    tx.execute("DELETE FROM members", [])
-        .map_err(|e| BrokerError::storage(format!("Recovery failed to clear members: {e}")))?;
-
-    // Restore the ordinary lease representation before reclaiming attempts.
-    while super::recipes::page::sweep(&tx, i64::MAX).map_err(|e| e.into_error())? {}
-
-    // Reclaim leased keyed lanes in slices until none remain. WAITING rows
-    // keep their durable retry deadline across restart: the periodic expiry
-    // sweep re-arms them when actually due.
-    loop {
-        let leased: Vec<(Vec<u8>, i64, i64)> = tx
-            .prepare_cached(
-                "SELECT epoch_id, key_id, attempts FROM key_lanes
-                 WHERE state = 2 LIMIT ?1",
-            )
-            .and_then(|mut s| {
-                s.query_map([RECOVERY_SLICE as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect()
-            })
-            .map_err(|e| BrokerError::storage(format!("Recovery lane scan failed: {e}")))?;
-        if leased.is_empty() {
-            break;
-        }
-        for (epoch_id, key_id, attempts) in leased {
-            super::recipes::recover_lane_lease(&tx, &epoch_id, key_id, attempts)?;
-        }
-    }
-
-    // Reclaim leased keyless deliveries; WAITING rows keep their deadline.
-    loop {
-        let leased: Vec<(Vec<u8>, Vec<u8>, i64)> = tx
-            .prepare_cached(
-                "SELECT epoch_id, seq, attempts FROM keyless_deliveries
-                 WHERE state = 2 LIMIT ?1",
-            )
-            .and_then(|mut s| {
-                s.query_map([RECOVERY_SLICE as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect()
-            })
-            .map_err(|e| {
-                BrokerError::storage(format!("Recovery keyless scan failed: {e}"))
-            })?;
-        if leased.is_empty() {
-            break;
-        }
-        for (epoch_id, seq, attempts) in leased {
-            super::recipes::recover_keyless_lease(&tx, &epoch_id, &seq, attempts)?;
-        }
-    }
-
-    // All leases are gone by construction: reconcile counters wholesale.
-    tx.execute("UPDATE group_epochs SET pending_count = 0, pending_bytes = 0", [])
-        .map_err(|e| {
-            BrokerError::storage(format!("Recovery failed to reconcile counters: {e}"))
-        })?;
-
-    tx.commit()
-        .map_err(|e| BrokerError::storage(format!("Recovery commit failed: {e}")))?;
-
-    let mut continuations = Vec::new();
-    let needs_gc: bool = store
-        .conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM streams WHERE deleted = 1)
-                OR EXISTS(SELECT 1 FROM group_epochs e
-                   WHERE NOT EXISTS(SELECT 1 FROM groups g
-                      WHERE g.stream_id = e.stream_id AND g.active_epoch = e.id))",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| BrokerError::storage(format!("Recovery GC scan failed: {e}")))?;
-    if needs_gc {
-        continuations.push(Continuation::Gc);
-    }
-    let needs_key_prune: bool = store
-        .conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM stream_keys
-                WHERE key_id > 0 AND last_pos = retained_after_pos)",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| {
-            BrokerError::storage(format!("Recovery key-prune scan failed: {e}"))
-        })?;
-    if needs_key_prune {
-        continuations.push(Continuation::PruneKeys { after: None });
-    }
-    Ok(continuations)
-}
-
-
-/// Fail closed when an existing database is missing required tables or
-/// indexes (partial schema creation, manual tampering).
+/// Fail closed when an existing database is missing tables or indexes.
 fn validate_schema(conn: &Connection) -> Result<(), BrokerError> {
-    const OBJECTS: &[&str] = &[
-        "streams",
-        "stream_keys",
-        "events",
-        "groups",
-        "group_epochs",
-        "ack_blocks",
-        "ack_blocks_retention",
-        "lease_pages",
-        "pages_epoch",
-        "pages_due",
-        "pages_stream",
-        "key_lanes",
-        "keyless_deliveries",
-        "replay_intents",
-        "members",
-        "dls_ranges",
-        "ready_lanes",
-        "lane_deadlines",
-        "lane_receipts",
-        "lanes_by_key",
-        "keyless_ready",
-        "keyless_deadlines",
-        "keyless_owners",
-        "keyless_receipts",
-        "keyless_original_frontier",
-        "keyless_expiry",
-        "replay_expiry",
-        "members_connection",
-        "members_stream",
-        "dls_order",
-        "dls_by_key",
-        "retired_stream_keys",
-        "replay_by_key",
-        "events_key_pos",
-        "events_keyed_scan",
-    ];
-    for name in OBJECTS {
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1",
-                [name],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|count| count > 0)
-            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
-        if !exists {
-            return Err(BrokerError::storage(format!(
-                "Stream database schema is missing '{name}'"
-            )));
-        }
-    }
-    for (table, column) in [
-        ("group_epochs", "scanned_seq"),
-        ("lease_pages", "min_head"),
-        ("lease_pages", "entries"),
-        ("ack_blocks", "bits"),
-        ("ack_blocks", "last_seq"),
-        ("key_lanes", "cursor_seq"),
-        ("key_lanes", "has_replay"),
-        ("key_lanes", "lease_last_seq"),
-    ] {
-        let exists: bool = conn
-            .query_row(
-                &format!(
-                    "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"
-                ),
-                [column],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|count| count > 0)
-            .map_err(|e| BrokerError::storage(format!("Cannot inspect stream schema: {e}")))?;
-        if !exists {
-            return Err(BrokerError::storage(format!(
-                "Stream database schema is missing '{table}.{column}'"
-            )));
-        }
+    for name in ["streams", "blocks", "blocks_by_seq", "groups", "faults"] {
+        conn.query_row(
+            "SELECT 1 FROM sqlite_master WHERE name = ?1",
+            [name],
+            |_| Ok(()),
+        )
+        .map_err(|e| {
+            BrokerError::storage(format!("Stream database schema is missing '{name}': {e}"))
+        })?;
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Streams
+// ---------------------------------------------------------------------------
+
+pub struct StoredStream {
+    pub id: i64,
+    pub name: String,
+    pub config: StreamConfig,
+    pub position: LogPosition,
+    /// `(id, name)`
+    pub groups: Vec<(i64, String)>,
+}
+
+pub fn load_streams(conn: &Connection) -> R<Vec<StoredStream>> {
+    let rows = query_vec(
+        conn,
+        "SELECT id, name, config_json, retained_after FROM streams WHERE name IS NOT NULL",
+        [],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        },
+        "Cannot load streams",
+    )?;
+    rows.into_iter()
+        .map(|(id, name, config_json, retained_after)| {
+            let config = serde_json::from_str(&config_json).map_err(|e| {
+                CmdError::Fatal(BrokerError::storage(format!("Corrupt stream config: {e}")))
+            })?;
+            Ok(StoredStream {
+                id,
+                name,
+                config,
+                position: load_position(conn, id, retained_after as u64)?,
+                groups: query_vec(
+                    conn,
+                    "SELECT id, name FROM groups WHERE stream = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    "Cannot load groups",
+                )?,
+            })
+        })
+        .collect()
+}
+
+fn load_position(conn: &Connection, stream: i64, retained_after: u64) -> R<LogPosition> {
+    let last_seq: Option<i64> = query_one(
+        conn,
+        "SELECT last_seq FROM blocks WHERE stream = ?1 ORDER BY first_seq DESC LIMIT 1",
+        [stream],
+        |r| r.get(0),
+    )
+    .optional()?;
+    let stored_bytes: i64 = query_one(
+        conn,
+        "SELECT COALESCE(SUM(bytes), 0) FROM blocks WHERE stream = ?1 AND last_seq > ?2",
+        params![stream, retained_after as i64],
+        |r| r.get(0),
+    )?;
+    let mut logical_bytes = stored_bytes as u64;
+    if let Some(oldest) = blocks_after(conn, stream, retained_after, 1)?.first() {
+        logical_bytes -= oldest.bytes - retained_bytes(conn, stream, oldest, retained_after)?;
+    }
+    Ok(LogPosition {
+        last_seq: last_seq.map_or(retained_after, |seq| retained_after.max(seq as u64)),
+        retained_after,
+        logical_bytes,
+    })
+}
+
+pub fn insert_stream(conn: &Connection, name: &str, config: &StreamConfig) -> R<i64> {
+    let config_json = serde_json::to_string(config).map_err(|e| {
+        CmdError::Fatal(BrokerError::storage(format!(
+            "Cannot serialize stream config: {e}"
+        )))
+    })?;
+    exec(
+        conn,
+        "INSERT INTO streams(name, config_json, retained_after) VALUES (?1, ?2, 0)",
+        params![name, config_json],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Frees the name and the groups at once; the blocks go in later slices.
+pub fn delete_stream(conn: &Connection, stream: i64) -> R<()> {
+    exec(
+        conn,
+        "DELETE FROM faults WHERE group_id IN (SELECT id FROM groups WHERE stream = ?1)",
+        [stream],
+    )?;
+    exec(conn, "DELETE FROM groups WHERE stream = ?1", [stream])?;
+    exec(
+        conn,
+        "UPDATE streams SET name = NULL WHERE id = ?1",
+        [stream],
+    )?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+pub fn insert_block(
+    conn: &Connection,
+    stream: i64,
+    first_seq: u64,
+    committed_ms: u64,
+    block: &BlockBuilder,
+) -> R<()> {
+    exec(
+        conn,
+        "INSERT INTO blocks(stream, first_seq, last_seq, committed_ms, bytes, events, payloads)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            stream,
+            first_seq as i64,
+            (first_seq + block.events - 1) as i64,
+            committed_ms as i64,
+            block.logical_bytes as i64,
+            block.keys,
+            block.payloads,
+        ],
+    )?;
+    Ok(())
+}
+
+/// The block holding `seq` and those that follow it, up to about `max_bytes`.
+pub fn read_blocks(
+    conn: &Connection,
+    stream: i64,
+    seq: u64,
+    max_bytes: usize,
+) -> R<Vec<Arc<Block>>> {
+    const MAX_BLOCKS: usize = 1024;
+
+    let mut statement = conn.prepare_cached(
+        "SELECT first_seq, committed_ms, events, payloads FROM blocks
+         WHERE stream = ?1 AND first_seq >=
+             (SELECT MAX(first_seq) FROM blocks WHERE stream = ?1 AND first_seq <= ?2)
+         ORDER BY first_seq",
+    )?;
+    let mut rows = statement.query(params![stream, seq as i64])?;
+    let (mut blocks, mut bytes) = (Vec::new(), 0);
+    while blocks.is_empty() || (bytes < max_bytes && blocks.len() < MAX_BLOCKS) {
+        let Some(row) = rows.next()? else { break };
+        let (events, payloads): (Vec<u8>, Vec<u8>) = (row.get(2)?, row.get(3)?);
+        bytes += events.len() + payloads.len();
+        let first_seq = row.get::<_, i64>(0)? as u64;
+        let committed_ms = row.get::<_, i64>(1)? as u64;
+        let block = Block::decode(first_seq, committed_ms, events.into(), payloads.into());
+        blocks.push(Arc::new(block.map_err(CmdError::Fatal)?));
+    }
+    Ok(blocks)
+}
+
+struct BlockRow {
+    first_seq: u64,
+    last_seq: u64,
+    committed_ms: u64,
+    bytes: u64,
+}
+
+fn blocks_after(conn: &Connection, stream: i64, seq: u64, limit: usize) -> R<Vec<BlockRow>> {
+    query_vec(
+        conn,
+        "SELECT first_seq, last_seq, committed_ms, bytes FROM blocks
+         WHERE stream = ?1 AND last_seq > ?2 AND first_seq >= COALESCE(
+             (SELECT MAX(first_seq) FROM blocks WHERE stream = ?1 AND first_seq <= ?2), 0)
+         ORDER BY first_seq LIMIT ?3",
+        params![stream, seq as i64, limit as i64],
+        |r| {
+            Ok(BlockRow {
+                first_seq: r.get::<_, i64>(0)? as u64,
+                last_seq: r.get::<_, i64>(1)? as u64,
+                committed_ms: r.get::<_, i64>(2)? as u64,
+                bytes: r.get::<_, i64>(3)? as u64,
+            })
+        },
+        "Cannot list blocks",
+    )
+}
+
+/// `(seq, logical bytes)` of the events of one block after `retained_after`.
+fn retained_events(
+    conn: &Connection,
+    stream: i64,
+    block: &BlockRow,
+    retained_after: u64,
+) -> R<Vec<(u64, u64)>> {
+    let events: Vec<u8> = query_one(
+        conn,
+        "SELECT events FROM blocks WHERE stream = ?1 AND first_seq = ?2",
+        params![stream, block.first_seq as i64],
+        |r| r.get(0),
+    )?;
+    let events = decode_events(block.first_seq, &events).map_err(CmdError::Fatal)?;
+    let retained = events.iter().filter(|event| event.seq > retained_after);
+    Ok(retained
+        .map(|event| (event.seq, event.logical_bytes()))
+        .collect())
+}
+
+fn retained_bytes(conn: &Connection, stream: i64, block: &BlockRow, retained_after: u64) -> R<u64> {
+    if block.first_seq > retained_after {
+        return Ok(block.bytes);
+    }
+    let events = retained_events(conn, stream, block, retained_after)?;
+    Ok(events.iter().map(|(_, bytes)| bytes).sum())
+}
+
+// ---------------------------------------------------------------------------
+// Retention
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expired {
+    /// Last expired event.
+    pub through: u64,
+    pub bytes: u64,
+}
+
+/// The oldest events that exceed the stream's limits. Exact to the event,
+/// even though disk space is only reclaimed by whole blocks.
+pub fn find_expired(
+    conn: &Connection,
+    stream: i64,
+    config: &StreamConfig,
+    position: LogPosition,
+    now_ms: u64,
+) -> R<Option<Expired>> {
+    const PAGE: usize = 256;
+
+    let retention = &config.retention;
+    let oldest_kept_ms = retention
+        .max_age_ms
+        .map_or(0, |age| now_ms.saturating_sub(age));
+    let max_bytes = retention.max_bytes.unwrap_or(u64::MAX);
+    let excess = position.logical_bytes.saturating_sub(max_bytes);
+
+    let mut expired = Expired {
+        through: position.retained_after,
+        bytes: 0,
+    };
+    'pages: loop {
+        let page = blocks_after(conn, stream, expired.through, PAGE)?;
+        for block in &page {
+            let too_old = block.committed_ms < oldest_kept_ms;
+            if !too_old && expired.bytes >= excess {
+                break 'pages;
+            }
+            let bytes = retained_bytes(conn, stream, block, expired.through)?;
+            if too_old || expired.bytes + bytes <= excess {
+                expired = Expired {
+                    through: block.last_seq,
+                    bytes: expired.bytes + bytes,
+                };
+                continue;
+            }
+            for (seq, bytes) in retained_events(conn, stream, block, expired.through)? {
+                if expired.bytes >= excess {
+                    break;
+                }
+                expired = Expired {
+                    through: seq,
+                    bytes: expired.bytes + bytes,
+                };
+            }
+            break 'pages;
+        }
+        if page.len() < PAGE {
+            break;
+        }
+    }
+    Ok((expired.through > position.retained_after).then_some(expired))
+}
+
+pub fn set_retained_after(conn: &Connection, stream: i64, seq: u64) -> R<()> {
+    exec(
+        conn,
+        "UPDATE streams SET retained_after = ?2 WHERE id = ?1",
+        params![stream, seq as i64],
+    )?;
+    Ok(())
+}
+
+pub fn reclaimable_streams(conn: &Connection) -> R<Vec<i64>> {
+    query_vec(
+        conn,
+        "SELECT id FROM streams s WHERE name IS NULL OR EXISTS
+             (SELECT 1 FROM blocks WHERE stream = s.id AND last_seq <= s.retained_after)",
+        [],
+        |r| r.get(0),
+        "Cannot list reclaimable streams",
+    )
+}
+
+/// Delete one bounded slice of expired blocks, and the stream itself once a
+/// deleted one is empty. Returns whether more remains.
+pub fn reclaim(conn: &Connection, stream: i64) -> R<bool> {
+    const MAX_BLOCKS: usize = 256;
+    const MAX_BYTES: i64 = 4 << 20;
+
+    let row = query_one(
+        conn,
+        "SELECT name IS NULL, retained_after FROM streams WHERE id = ?1",
+        [stream],
+        |r| Ok((r.get::<_, bool>(0)?, r.get::<_, i64>(1)?)),
+    )
+    .optional()?;
+    let Some((deleted, retained_after)) = row else {
+        return Ok(false);
+    };
+    let expired: Vec<(i64, i64)> = query_vec(
+        conn,
+        "SELECT rowid, bytes FROM blocks WHERE stream = ?1 AND first_seq <= ?2 AND last_seq <= ?2
+         ORDER BY first_seq LIMIT ?3",
+        params![
+            stream,
+            if deleted { i64::MAX } else { retained_after },
+            MAX_BLOCKS as i64
+        ],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+        "Cannot list expired blocks",
+    )?;
+    let mut bytes = 0;
+    for (index, (rowid, block_bytes)) in expired.iter().enumerate() {
+        if index > 0 && bytes + block_bytes > MAX_BYTES {
+            return Ok(true);
+        }
+        bytes += block_bytes;
+        exec(conn, "DELETE FROM blocks WHERE rowid = ?1", [rowid])?;
+    }
+    if expired.len() == MAX_BLOCKS {
+        return Ok(true);
+    }
+    if deleted {
+        exec(conn, "DELETE FROM streams WHERE id = ?1", [stream])?;
+    }
+    Ok(false)
 }

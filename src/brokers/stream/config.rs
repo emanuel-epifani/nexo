@@ -13,6 +13,9 @@ pub struct SystemStreamConfig {
     /// the 4-byte count header). Clamped to the server `max_payload_size` when
     /// the engine is assembled.
     pub fetch_response_bytes: usize,
+    /// Memory for recent blocks, shared by all streams. Groups that fall
+    /// further behind read from disk.
+    pub block_cache_bytes: usize,
     /// Periodic retention pass interval.
     pub retention_check_interval_ms: u64,
     pub default_retention_bytes: u64,
@@ -33,6 +36,7 @@ impl Default for SystemStreamConfig {
             storage_queue_capacity: 16384,
             storage_queue_max_bytes: 268435456, // 256MB
             fetch_response_bytes: 10485760,     // 10MB
+            block_cache_bytes: 67108864,        // 64MB
             retention_check_interval_ms: 600000, // 10 minutes
             default_retention_bytes: 1073741824, // 1GB
             default_retention_age_ms: 604800000, // 7 days
@@ -63,6 +67,10 @@ impl SystemStreamConfig {
             fetch_response_bytes: crate::config::get_env(
                 "STREAM_FETCH_RESPONSE_BYTES",
                 default.fetch_response_bytes,
+            ),
+            block_cache_bytes: crate::config::get_env(
+                "STREAM_BLOCK_CACHE_BYTES",
+                default.block_cache_bytes,
             ),
             retention_check_interval_ms: crate::config::get_env(
                 "STREAM_RETENTION_CHECK_MS",

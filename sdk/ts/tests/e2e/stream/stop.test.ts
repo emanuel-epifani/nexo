@@ -89,10 +89,11 @@ it('stream_stop_ack_failure', async () => {
     let releaseCallback!: () => void;
     const started = new Promise<void>(resolve => { signalStarted = resolve; });
     const released = new Promise<void>(resolve => { releaseCallback = resolve; });
+    // One buffered message: no fetch is in flight to notice the seek first.
     const sub = await subscribe(clientA, name, group, async () => {
         signalStarted();
         await released;
-    });
+    }, { maxBufferedMessages: 1 });
 
     await stream.publish({ id: 1 });
     await started;

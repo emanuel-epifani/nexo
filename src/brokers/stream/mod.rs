@@ -9,9 +9,8 @@ pub use domain::message::{
     BatchDisposition, BatchUpdate, ConsumerIdentity, DeliveryBatch, DlsEntry, FetchLimits,
     FetchPage, Message, PubItem,
 };
-pub use domain::ops::{StreamReply, StreamRequest};
 pub use domain::types::{
     FETCH_PAGE_HEADER_BYTES, STREAM_MAX_FETCH_BATCH_SIZE, STREAM_MAX_KEY_BATCH_SIZE,
     STREAM_MAX_KEY_BYTES, STREAM_MAX_PUBLISH_BATCH,
 };
-pub use manager::{JoinGroupResult, PendingReply, StreamManager};
+pub use manager::{JoinGroupResult, StreamManager};

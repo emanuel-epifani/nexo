@@ -396,6 +396,30 @@ async fn stream_per_key_ordering_mixed_key_and_no_key() {
 }
 
 #[tokio::test]
+async fn stream_keyless_flows_when_key_slots_are_full() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = build_manager(get_test_config(temp_dir.path().to_str())).await;
+    let (name, group) = ("key-slots-full", "g");
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    let keys = ["A", "B", "C", "", ""];
+    let items = keys.map(|key| item(Bytes::from(key), Bytes::new())).to_vec();
+    manager.publish_batch(name, items).await.unwrap();
+
+    let consumer = join_session(&manager, group, name, "client").await;
+    let limits = FetchLimits { max_key_batches: 1, ..test_limits(10) };
+    let page = manager
+        .fetch(name, group, &consumer.identity(), limits, 0)
+        .await
+        .unwrap();
+    let mut seqs: Vec<u64> = page.batches.iter().map(|batch| batch.messages[0].seq).collect();
+    seqs.sort_unstable();
+    assert_eq!(seqs, vec![1, 4, 5]);
+}
+
+#[tokio::test]
 async fn stream_per_key_ordering_stress() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut config = get_test_config(Some(temp_dir.path().to_str().unwrap()));
@@ -577,29 +601,14 @@ async fn stream_blocked_prefix_restart() {
     )
     .await
     .unwrap();
-    // A after B: the locked span is no longer contiguous, so the scan
-    // cannot jump it and must cross the prefix by bounded chaining.
     m.publish(name, Bytes::from_static(b"A"), Bytes::from_static(b"last"))
         .await
         .unwrap();
-    // Raw public submit+wait: the scan must cross >1024 blocked A events in
-    // multiple slices, so this exercises the internal resubmission chain a
-    // plain `submit` caller relies on.
+    // The scan must cross more blocked A events than one slice examines.
     let page = m
-        .submit(nexo::brokers::stream::StreamRequest::Fetch {
-            name: name.to_string(),
-            group: "g".to_string(),
-            identity: fast.identity(),
-            limits: test_limits(1),
-        })
-        .await
-        .unwrap()
-        .wait()
+        .fetch(name, "g", &fast.identity(), test_limits(1), 0)
         .await
         .unwrap();
-    let nexo::brokers::stream::StreamReply::Fetch(page) = page else {
-        panic!("expected a fetch page")
-    };
     assert_eq!(page.batches.len(), 1);
     let b = &page.batches[0];
     assert_eq!(b.messages.len(), 1);

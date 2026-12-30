@@ -153,6 +153,10 @@ fn item(key: Bytes, payload: Bytes) -> PubItem {
     PubItem { key, payload }
 }
 
+fn database(dir: &tempfile::TempDir) -> rusqlite::Connection {
+    rusqlite::Connection::open(dir.path().join("streams.sqlite3")).unwrap()
+}
+
 use nexo::brokers::stream::options::SeekTarget;
 
 mod delivery;

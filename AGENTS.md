@@ -38,7 +38,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 | store | in-memory map | — |
 | pub-sub | in-memory radix tree | retained msgs only (redb via domain/persistence.rs) |
 | queue | manager.rs + worker.rs (Domain impl) | shared `brokers/durable/` + domain/: schema+recovery in storage.rs, tx in recipes.rs |
-| stream | same as queue | shared `brokers/durable/` + domain/recipes/ package (rows, lanes, recovery, membership, provisioning, publish, fetch, updates, dls, expiry, retention, gc + tests/) |
+| stream | manager.rs (fetch/ack on the caller's task) + worker.rs (Domain impl, commits) | shared `brokers/durable/` + domain/: event log in block.rs · log.rs (cache, reader connection) · storage.rs; consumer state in delivery/ (in memory, no I/O) · group.rs · progress.rs (its rows) |
 
 **Dependency rule**: `manager.rs` never imports from `transport/` or any adapter — managers return `Result<_, BrokerError>` and neutral types; adapters depend on managers, never the reverse.
 
@@ -69,7 +69,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 | task | start here |
 |---|---|
 | understand an op's flow | `protocol.json` op → `dispatch.rs` arm → `manager.rs` → `domain/` |
-| durability, recovery, transactions | `brokers/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` (stream: `domain/recipes/` package) |
+| durability, recovery, transactions | `brokers/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` (stream: `domain/delivery/snapshot.rs` + `progress.rs`) |
 | sessions, push fanout, pipelining | `transport/tcp/session.rs`, `connection.rs` |
 | SDK call path | `sdk/*/session.{ts,py}` invoke → `brokers/<broker>.*` stub |
 | which tests exist / are required | `test-matrix.md` (checked by `scripts/check-test-parity.mjs`) |

@@ -84,8 +84,9 @@ pub const SPEC: Spec = Spec {
     db_file: DB_FILE_NAME,
     lock_file: LOCK_FILE_NAME,
     schema: SCHEMA,
-    schema_version: Some(SCHEMA_VERSION),
+    schema_version: SCHEMA_VERSION,
     synchronous: "NORMAL",
+    concurrent_reader: false,
     validate: validate_schema,
 };
 

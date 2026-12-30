@@ -7,16 +7,10 @@
  * Historical codec-comparison rows retained below. Queue and stream batch latency samples
  * are amortized per event, not atomic-call or end-to-end latency.
  * Stream consumption uses batchSize=100 and concurrency=10.
- * Stream V2 -> lazy (local release, single run, ops/s; separate from historical medians):
- * TS: concurrent publish 155,614 -> 160,962; batch 496,821 -> 771,168;
- * subscribe+ACK 110,471 -> 99,511; sequential publish 14,383 -> 15,567.
- * Stream lazy -> depth-first pages + shared fetch commits (2026-12-27, single run, ops/s):
- * concurrent publish 151,281 -> 148,289; batch 550,019 -> 726,181;
- * subscribe+ACK 99,537 -> 99,468; sequential publish 15,557 -> 15,520.
- * Compact leases and deferred ACKs vs 716a5b5 (2026-12-29, single release run, ops/s).
- * Concurrent publish went from 161,737 to 158,564 and batch from 798,719 to 753,750.
- * Keyless subscribe+ACK went from 110,560 to 110,612 and sequential publish
- * from 15,778 to 14,635. See STREAM_REFACTOR.md §12 for keyed live traffic.
+ * Stream, 2026-12-30, median of 3 alternated runs, ops/s, b81095f -> block log with group
+ * state in memory: subscribe+ACK 119,824 -> 320,704; batch 1,095,363 -> 1,940,746;
+ * sequential publish 9,316 -> 10,866; concurrent publish 37,715 -> 37,787. Small round
+ * trips were slower on that day, on both builds: compare the pairs, not the rows below.
  *
  * THROUGHPUT (50k ops, 50 concurrent workers):
  *   STORE SET            221,608 ops/sec | p50: 0.20ms | p99: 0.88ms | MAX: 2.59ms

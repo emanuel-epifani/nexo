@@ -92,7 +92,8 @@ async def test_stream_stop_ack_failure(nexo: NexoClient):
         started.set()
         await release.wait()
 
-    sub = await stream.group(group).subscribe(callback)
+    # One buffered message: no fetch is in flight to notice the seek first.
+    sub = await stream.group(group).subscribe(callback, max_buffered_messages=1)
     await stream.publish({"id": 1})
     await asyncio.wait_for(started.wait(), timeout=2.0)
     await stream.group(group).seek("beginning")

@@ -371,3 +371,217 @@ async fn stream_persistent_state_after_mass_ack() {
         "Should not re-deliver acked messages after restart"
     );
 }
+
+#[tokio::test]
+async fn stream_schema_version_mismatch_fails_closed() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config = get_test_config(temp_dir.path().to_str());
+    build_manager(config.clone()).await.shutdown().await;
+
+    let changed = database(&temp_dir)
+        .execute("UPDATE schema_meta SET schema_version = schema_version + 1", [])
+        .unwrap();
+    assert_eq!(changed, 1);
+
+    let error = StreamManager::new(Arc::new(config)).await.err().unwrap();
+    assert!(error.message.contains("schema version"), "{error}");
+}
+
+#[tokio::test]
+async fn stream_failed_publish_commit_exposes_nothing() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = build_manager(get_test_config(temp_dir.path().to_str())).await;
+    let name = "failed-publish";
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    manager
+        .publish(name, Bytes::new(), Bytes::from("first"))
+        .await
+        .unwrap();
+
+    let db = database(&temp_dir);
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON blocks BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    )
+    .unwrap();
+    let error = manager
+        .publish(name, Bytes::new(), Bytes::from("lost"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, BrokerErrorKind::Storage);
+    assert_eq!(manager.read(name, 1, 10).await.unwrap().len(), 1);
+
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let seq = manager
+        .publish(name, Bytes::new(), Bytes::from("second"))
+        .await
+        .unwrap();
+    assert_eq!(seq, 2);
+    let stored = manager.read(name, 1, 10).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[1].payload, Bytes::from("second"));
+}
+
+#[tokio::test]
+async fn stream_failed_ack_commit_redelivers() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = build_manager(get_test_config(temp_dir.path().to_str())).await;
+    let (name, group) = ("failed-ack", "g");
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    for payload in ["a1", "a2"] {
+        manager
+            .publish(name, Bytes::from("A"), Bytes::from(payload))
+            .await
+            .unwrap();
+    }
+    let consumer = join_session(&manager, group, name, "client").await;
+    let first = fetch_deliveries(&manager, group, name, &consumer, 1, 0).await;
+
+    let db = database(&temp_dir);
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE UPDATE ON groups BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    )
+    .unwrap();
+    let update = BatchUpdate {
+        receipt: first[0].receipt,
+        completed: 1,
+        disposition: BatchDisposition::Checkpoint,
+    };
+    let error = manager
+        .update_batch(name, group, &consumer.identity(), update)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, BrokerErrorKind::Storage);
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+
+    let stale = manager
+        .fetch(name, group, &consumer.identity(), test_limits(10), 0)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, BrokerErrorKind::Fenced);
+    let consumer = join_session(&manager, group, name, "client").await;
+    assert_eq!(consumer.ack_floor, 0);
+    for seq in 1..=2 {
+        let next = fetch_deliveries(&manager, group, name, &consumer, 10, 0).await;
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].message.seq, seq);
+        ack_delivery(&manager, group, name, &consumer, &next[0]).await;
+    }
+}
+
+#[tokio::test]
+async fn stream_restart_does_not_consume_attempts() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let mut config = get_test_config(temp_dir.path().to_str());
+    config.max_deliveries = 1;
+    let (name, group) = ("restart-attempts", "g");
+
+    let manager = build_manager(config.clone()).await;
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    manager
+        .publish(name, Bytes::from("A"), Bytes::from("a1"))
+        .await
+        .unwrap();
+    let consumer = join_session(&manager, group, name, "client").await;
+    assert_eq!(fetch_messages(&manager, group, name, &consumer, 1, 0).await.len(), 1);
+    manager.shutdown().await;
+    drop(manager);
+
+    let manager = build_manager(config).await;
+    let consumer = join_session(&manager, group, name, "client").await;
+    let again = fetch_messages(&manager, group, name, &consumer, 1, 0).await;
+    assert_eq!(again.len(), 1, "the broker stopped, the consumer never failed");
+    assert!(manager.peek_dls(name, group, 10, 0).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stream_failed_attempts_survive_restart() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let mut config = get_test_config(temp_dir.path().to_str());
+    config.max_deliveries = 2;
+    let (name, group) = ("failed-attempts", "g");
+
+    let manager = build_manager(config.clone()).await;
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    manager
+        .publish(name, Bytes::from("A"), Bytes::from("a1"))
+        .await
+        .unwrap();
+    let consumer = join_session(&manager, group, name, "client").await;
+    fetch_messages(&manager, group, name, &consumer, 1, 0).await;
+    manager.disconnect("client").await;
+    manager.shutdown().await;
+    drop(manager);
+
+    let manager = build_manager(config).await;
+    let consumer = join_session(&manager, group, name, "client").await;
+    assert_eq!(fetch_messages(&manager, group, name, &consumer, 1, 0).await.len(), 1);
+    manager.disconnect("client").await;
+    let parked = manager.peek_dls(name, group, 10, 0).await.unwrap();
+    assert_eq!(parked.len(), 1);
+    assert_eq!(parked[0].attempts, 2);
+}
+
+/// Two groups at different positions share a cache far smaller than the log.
+#[tokio::test]
+async fn stream_lagging_group_reads_beyond_cache() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let mut config = get_test_config(temp_dir.path().to_str());
+    config.block_cache_bytes = 64 * 1024;
+    let manager = build_manager(config).await;
+    let name = "beyond-cache";
+    manager
+        .create_stream(name.to_string(), StreamCreateOptions::default())
+        .await
+        .unwrap();
+    for batch in 0..40u64 {
+        let items = (0..50)
+            .map(|i| item(Bytes::from(format!("k{}", i % 7)), Bytes::from(vec![batch as u8; 512])))
+            .collect();
+        manager.publish_batch(name, items).await.unwrap();
+    }
+
+    for group in ["one", "two"] {
+        let consumer = join_session(&manager, group, name, group).await;
+        let mut last_by_key = std::collections::HashMap::new();
+        let mut received = 0;
+        while received < 2000 {
+            let limits = FetchLimits { max_key_messages: 32, ..test_limits(100) };
+            let page = manager
+                .fetch(name, group, &consumer.identity(), limits, 0)
+                .await
+                .unwrap();
+            assert!(!page.batches.is_empty(), "stalled at {received}");
+            let mut updates = Vec::new();
+            for batch in page.batches {
+                for message in &batch.messages {
+                    let previous = last_by_key.insert(message.key.clone(), message.seq);
+                    assert!(previous < Some(message.seq), "per-key order regressed");
+                    assert_eq!(message.payload[0] as u64, (message.seq - 1) / 50);
+                }
+                received += batch.messages.len();
+                updates.push(BatchUpdate {
+                    receipt: batch.receipt,
+                    completed: batch.messages.len() as u32,
+                    disposition: BatchDisposition::Checkpoint,
+                });
+            }
+            manager
+                .update_batches(name, group, &consumer.identity(), updates)
+                .await
+                .unwrap();
+        }
+        assert_eq!(received, 2000);
+    }
+}
