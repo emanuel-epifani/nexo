@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { DEFAULT_CONFIG } from '../config';
-import { SlowConsumerError } from '../errors';
 import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { Subscription } from '../subscription';
@@ -44,10 +43,6 @@ const PubSubCommands = {
 export interface PublishOptions {
   retain?: boolean;
   ttl?: number;
-}
-
-export interface PubSubSubscribeOptions {
-  queueCapacity?: number;
 }
 
 export interface PubSubMessageMeta {
@@ -145,20 +140,24 @@ class PatternTrie {
 
 const callbackOwner = new AsyncLocalStorage<LocalListener<any>>();
 
+/** Runs one callback at a time. When messages wait faster than it handles them, the oldest are dropped. */
 class LocalListener<T> {
   active = true;
   failure: Error | null = null;
   private readonly queue: Array<{ data: T; meta: PubSubMessageMeta } | undefined> = [];
+  private readonly capacity = DEFAULT_CONFIG.pubsub.listenerQueueCapacity;
   private head = 0;
   private tail = 0;
   private size = 0;
+  /** Since the queue was last empty: one log when it starts, one when it ends. */
+  private dropped = 0;
   private running = false;
   private resolveClosed!: () => void;
   readonly closed: Promise<void>;
 
   constructor(
+    private readonly pattern: string,
     private readonly handler: PubSubHandler<T>,
-    private readonly capacity: number,
     private readonly logger: Logger,
     private readonly onFailure: (error: Error) => void,
   ) {
@@ -170,8 +169,8 @@ class LocalListener<T> {
   enqueue(data: T, meta: PubSubMessageMeta): void {
     if (!this.active) return;
     if (this.size === this.capacity) {
-      this.fail(new SlowConsumerError(`PubSub listener queue exceeded capacity ${this.capacity}`));
-      return;
+      this.takeOldest();
+      if (this.dropped++ === 0) this.logger.error(`[PubSub:${this.pattern}] Callback too slow: dropping its oldest messages`);
     }
 
     this.queue[this.tail] = { data, meta };
@@ -205,18 +204,27 @@ class LocalListener<T> {
 
   private async consume(): Promise<void> {
     while (this.active && this.size > 0) {
-      const message = this.queue[this.head]!;
-      this.queue[this.head] = undefined;
-      this.head = (this.head + 1) % this.capacity;
-      this.size--;
+      const message = this.takeOldest();
       try {
         await this.handler(message.data, message.meta);
       } catch (error) {
         this.logger.error('[PubSub] handler error', error);
       }
     }
+    if (this.dropped > 0) {
+      this.logger.error(`[PubSub:${this.pattern}] ${this.dropped} messages were dropped`);
+      this.dropped = 0;
+    }
     this.running = false;
     if (!this.active) this.resolveClosed();
+  }
+
+  private takeOldest(): { data: T; meta: PubSubMessageMeta } {
+    const message = this.queue[this.head]!;
+    this.queue[this.head] = undefined;
+    this.head = (this.head + 1) % this.capacity;
+    this.size--;
+    return message;
   }
 }
 
@@ -231,16 +239,16 @@ export class NexoTopic<T = any> {
     return this.broker.clearRetained(this.name);
   }
 
-  subscribe(callback: PubSubHandler<T>, options: PubSubSubscribeOptions = {}): Promise<Subscription> {
-    return this.broker.subscribe(this.name, callback, options);
+  subscribe(callback: PubSubHandler<T>): Promise<Subscription> {
+    return this.broker.subscribe(this.name, callback);
   }
 }
 
 export class NexoPattern<T = any> {
   constructor(private readonly broker: NexoPubSub, public readonly pattern: string) { }
 
-  subscribe(callback: PubSubHandler<T>, options: PubSubSubscribeOptions = {}): Promise<Subscription> {
-    return this.broker.subscribe(this.pattern, callback, options);
+  subscribe(callback: PubSubHandler<T>): Promise<Subscription> {
+    return this.broker.subscribe(this.pattern, callback);
   }
 }
 
@@ -276,12 +284,7 @@ export class NexoPubSub {
     await PubSubCommands.clear(this.session, topic);
   }
 
-  async subscribe<T>(pattern: string, callback: PubSubHandler<T>, options: PubSubSubscribeOptions): Promise<Subscription> {
-    const capacity = options.queueCapacity ?? DEFAULT_CONFIG.pubsub.listenerQueueCapacity;
-    if (!Number.isInteger(capacity) || capacity < 1) {
-      throw new Error(`queueCapacity must be a positive integer, got ${capacity}`);
-    }
-
+  async subscribe<T>(pattern: string, callback: PubSubHandler<T>): Promise<Subscription> {
     let entry = this.entries.get(pattern);
     if (!entry) {
       entry = {
@@ -297,7 +300,7 @@ export class NexoPubSub {
     }
 
     const listenerId = this.nextListenerId++;
-    const listener = new LocalListener<T>(callback, capacity, this.logger, error => {
+    const listener = new LocalListener<T>(pattern, callback, this.logger, error => {
       void this.handleFailure(entry!, listenerId, listener, error);
     });
     entry.listeners.set(listenerId, listener);

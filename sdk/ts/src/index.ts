@@ -41,7 +41,6 @@ export {
    PublishOptions,
    PubSubHandler,
    PubSubMessageMeta,
-   PubSubSubscribeOptions,
 } from './brokers/pubsub';
 export { NexoStore, NexoMap, MapSetOptions } from './brokers/store';
 export { ProvisionOutcome, ProvisionResult } from './provisioning';
@@ -62,7 +61,6 @@ export {
    ResourceConfigurationConflictDetails,
    ResourceConfigurationConflictError,
    ResourceNotFoundError,
-   SlowConsumerError,
    StorageError,
 } from './errors';
 export { ErrorCode } from './errors';

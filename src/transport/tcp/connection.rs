@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 use tokio_util::sync::CancellationToken;
 
-use crate::brokers::pub_sub::PubSubMessage;
+use crate::brokers::pub_sub::PushQueue;
 use crate::config::ServerConfig;
 use crate::wire::wire_codec::{decode_op, encode_error_detail, encode_pub_sub_message};
 use crate::wire::wire_codec::{ErrorDetail as WireErrorDetail, NexoErrorCode, PubSubMessage as PushProto};
@@ -37,6 +37,7 @@ pub async fn handle_connection(
     server_config: ServerConfig,
 ) -> Result<(), String> {
     configure_socket(&socket)?;
+    let peer = socket.peer_addr().map_or_else(|_| "unknown".into(), |address| address.to_string());
     let engine = Arc::new(engine);
 
     // The write half runs in a dedicated task fed by the outbound channel.
@@ -51,18 +52,19 @@ pub async fn handle_connection(
         server_config.max_payload_size,
     ));
 
-    // Pubsub pushes for this session arrive on a dedicated channel and are
+    // Pubsub pushes for this session wait in a dedicated queue and are
     // bridged onto the socket as PUSH frames.
-    let (push_tx, mut push_rx) =
-        mpsc::channel::<Arc<PubSubMessage>>(engine.pubsub.push_channel_capacity());
+    let push_queue = Arc::new(PushQueue::new(peer, engine.pubsub.push_channel_capacity()));
+    let pushes = Arc::clone(&push_queue);
     let outbound_bridge = outbound_tx.clone();
     let mut bridge_handle = tokio::spawn(async move {
-        while let Some(msg_arc) = push_rx.recv().await {
+        loop {
+            let message = pushes.recv().await;
             let mut w = PayloadWriter::new();
             encode_pub_sub_message(&mut w, &PushProto {
-                topic: msg_arc.topic.clone(),
-                payload: msg_arc.payload.clone(),
-                replay_pattern: msg_arc.replay_pattern.clone(),
+                topic: message.topic.clone(),
+                payload: message.payload.clone(),
+                replay_pattern: message.replay_pattern.clone(),
             });
             let frame = OutboundFrame::PushPubSub { body: w.into_bytes() };
             if outbound_bridge.send(frame).await.is_err() {
@@ -73,7 +75,7 @@ pub async fn handle_connection(
 
     let mut conn = ConnState {
         session: ConnSession::default(),
-        push_tx,
+        push_queue,
         stop_waiting: CancellationToken::new(),
     };
     let mut request_set = tokio::task::JoinSet::new();

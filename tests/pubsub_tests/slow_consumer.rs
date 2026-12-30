@@ -4,13 +4,13 @@ use super::*;
 async fn pubsub_concurrent_publish_disconnect() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "concurrent".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, "test/topic").unwrap();
 
     // Spawn consumer to drain channel
-    tokio::spawn(async move { while let Some(_) = rx.recv().await {} });
+    tokio::spawn(async move { loop { queue.recv().await; } });
 
     // Concurrent operations: publish while disconnecting
     let manager_clone = manager.clone();
@@ -36,8 +36,8 @@ async fn pubsub_concurrent_disconnect_and_publish() {
     let topic = "disconnect/stress";
     for i in 0..100 {
         let client_id = format!("client-{}", i);
-        let (tx, _rx) = mpsc::channel(8192);
-        manager.connect(&client_id, tx);
+        let queue = push_queue(8192);
+        manager.connect(&client_id, queue);
         manager.subscribe(&client_id, topic).unwrap();
     }
 
@@ -62,78 +62,41 @@ async fn pubsub_concurrent_disconnect_and_publish() {
 }
 
 #[tokio::test]
-async fn pubsub_slow_subscriber_gets_disconnected() {
+async fn pubsub_slow_subscriber_loses_oldest_messages() {
     let (manager, _tmp) = setup_pubsub_manager().await;
-
-    let (tx, _rx) = mpsc::channel(2);
-    manager.connect("slow", tx);
+    let queue = push_queue(2);
+    manager.connect("slow", queue.clone());
     manager.subscribe("slow", "topic").unwrap();
+    let publish = |payload: &'static str| {
+        manager.publish("topic", Bytes::from(payload), false, false, None).unwrap()
+    };
 
-    for i in 0..4 {
-        manager
-            .publish("topic", Bytes::from(format!("{}", i)), false, false, None)
-            .unwrap();
+    for payload in ["0", "1", "2", "3"] {
+        assert_eq!(publish(payload), 1);
     }
+    assert_eq!(queue.recv().await.payload, "2");
+    assert_eq!(queue.recv().await.payload, "3");
 
-    assert!(
-        !manager.exists("slow"),
-        "Slow subscriber should be disconnected"
-    );
-}
-
-#[tokio::test]
-async fn pubsub_slow_subscriber_subscription_removed_from_tree() {
-    let (manager, _tmp) = setup_pubsub_manager().await;
-
-    let (tx, _rx) = mpsc::channel(2);
-    manager.connect("slow", tx);
-    manager.subscribe("slow", "topic").unwrap();
-
-    for i in 0..4 {
-        manager
-            .publish("topic", Bytes::from(format!("{}", i)), false, false, None)
-            .unwrap();
-    }
-
-    assert!(!manager.exists("slow"));
-
-    let count = manager.publish("topic", Bytes::from("after"), false, false, None);
-    assert_eq!(
-        count,
-        Ok(0),
-        "Disconnected subscriber should not match in tree"
-    );
+    assert_eq!(publish("after"), 1, "still subscribed");
+    assert_eq!(queue.recv().await.payload, "after");
 }
 
 #[tokio::test]
 async fn pubsub_slow_subscriber_does_not_block_others() {
     let (manager, _tmp) = setup_pubsub_manager().await;
-
-    let (slow_tx, _slow_rx) = mpsc::channel(2);
-    manager.connect("slow", slow_tx);
-    manager.subscribe("slow", "topic").unwrap();
-
-    let (fast_tx, mut fast_rx) = mpsc::channel(8192);
-    manager.connect("fast", fast_tx);
-    manager.subscribe("fast", "topic").unwrap();
+    let (slow, fast) = (push_queue(2), push_queue(8192));
+    for (client, queue) in [("slow", slow), ("fast", fast.clone())] {
+        manager.connect(client, queue);
+        manager.subscribe(client, "topic").unwrap();
+    }
 
     for i in 0..4 {
         manager
-            .publish("topic", Bytes::from(format!("{}", i)), false, false, None)
+            .publish("topic", Bytes::from(format!("{i}")), false, false, None)
             .unwrap();
     }
 
-    assert!(!manager.exists("slow"), "Slow subscriber disconnected");
-    assert!(manager.exists("fast"), "Fast subscriber still connected");
-
-    let mut received = 0;
-    while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(100), fast_rx.recv()).await
-    {
-        assert_eq!(msg.topic, "topic");
-        received += 1;
+    for i in 0..4 {
+        assert_eq!(fast.recv().await.payload, format!("{i}"));
     }
-    assert!(
-        received > 0,
-        "Fast subscriber should have received messages"
-    );
 }

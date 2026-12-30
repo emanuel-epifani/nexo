@@ -48,7 +48,8 @@ export const DEFAULT_CONFIG = {
     maxBufferedBytes: 20 * 1024 * 1024,
   },
   pubsub: {
-    listenerQueueCapacity: 1024,
+    // More than one network read can carry, so only a slow callback fills it.
+    listenerQueueCapacity: 4096,
   },
   logger: {
     level: 'ERROR',

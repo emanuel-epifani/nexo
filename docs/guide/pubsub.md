@@ -157,11 +157,20 @@ Each subscription runs in its own dedicated consumer loop, isolated from the con
 
 If a subscription cannot be restored after a reconnect, it closes and exposes the reason in `subscription.error`.
 
-## Slow-Consumer Disconnect
+## Slow Subscribers
 
-Each subscriber has a **bounded push channel** (capacity configurable via `PUBSUB_PUSH_CHANNEL_CAPACITY`, default 1024). If a subscriber cannot drain messages fast enough and the channel fills up, the server **disconnects** that subscriber to prevent OOM and head-of-line blocking on other subscribers. This matches the semantics of Redis, NATS, and MQTT.
+Messages wait in two bounded queues on their way to a callback, and both follow the same rule: **when the queue is full, the oldest message is dropped and the subscription stays active**.
 
-The disconnected client will automatically reconnect and re-subscribe (see [Reconnection](/guide/introduction#reconnection)). Other subscribers on the same topic are unaffected.
+```
+publish → server queue (8192, one per client) → socket → SDK queue (4096, one per subscription) → callback
+```
+
+- The **SDK queue** fills up when a callback is slower than the messages it receives. Only that subscription loses messages.
+- The **server queue** fills up when the whole client stops reading, for example because its process is blocked. Other clients are unaffected.
+
+Drops are logged at `error` level, by the SDK or by the server depending on the queue: once when they start, and once with the number of dropped messages when the backlog is cleared.
+
+If every message must be processed, use a [queue](/guide/queue) or a [stream](/guide/stream).
 
 ## Configuration
 
@@ -175,4 +184,4 @@ Global, set at server startup.
 | `PUBSUB_DEFAULT_RETAINED_TTL_SECS` | `3600` (1h) | Default TTL for retained messages when no explicit `ttl` is provided |
 | `PUBSUB_CLEANUP_INTERVAL_SECS` | `60` | Background cleanup interval for expired retained messages |
 | `PUBSUB_RETAINED_FLUSH_MS` | `500` | How often changed retained keys are flushed to disk |
-| `PUBSUB_PUSH_CHANNEL_CAPACITY` | `8192` | Per-subscriber bounded channel capacity. When full, the subscriber is disconnected (slow-consumer protection) |
+| `PUBSUB_PUSH_CHANNEL_CAPACITY` | `8192` | Messages that can wait on the server for each client. When full, the oldest is dropped |

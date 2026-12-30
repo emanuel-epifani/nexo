@@ -8,10 +8,11 @@
 //! Queue, 2026-12-19, release medians of 3 runs, UUIDv4 → UUIDv7 with contiguous IDs (msg/s):
 //! sequential 20,549 → 30,772, concurrent x16 86,327 → 157,153, batch 100 83,018 → 463,647.
 //! Refreshed 2026-12-20 (rust 1.100 + upgraded deps, medians of 3 runs): sequential 32,879,
-//! concurrent x16 175,523, batch 100 637,377, pubsub exact-match 10,497,200,
-//! wildcard 8,352,562.
+//! concurrent x16 175,523, batch 100 637,377.
 //! Queue, 2026-12-30, medians of 3 runs, one queue (so one of the four shards): sequential
 //! 38,297, concurrent x16 225,624, batch 100 694,247.
+//! Pubsub, 2026-12-30, medians of 3 runs, every message delivered (msg/s): exact match
+//! 5,476,989, wildcard 4,831,346, fan-out to 100 subscribers 219,365.
 //! Stream, 2026-12-30, single run, source events/s, b81095f -> block log with group state
 //! in memory: concurrent publish x16 211,094 -> 531,783; batch 100, 20,000 keys, 4 groups
 //! 238,973 -> 2,046,306; pipeline 64 keys, 4 groups 13,971 -> 98,728; keyless, 4 groups
@@ -30,9 +31,9 @@ mod common;
 use bytes::Bytes;
 use common::{setup_pubsub_manager, setup_queue_manager, setup_store_manager};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use nexo::brokers::pub_sub::PushQueue;
 use nexo::brokers::queue::options::QueueCreateOptions;
 use nexo::config::Config;
 use std::sync::Arc;

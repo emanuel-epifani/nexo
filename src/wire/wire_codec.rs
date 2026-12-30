@@ -231,7 +231,6 @@ pub enum NexoErrorCode {
     NotAuthorized = 5,
     Fenced = 6,
     NotMember = 7,
-    SlowConsumer = 8,
     StorageError = 9,
     NoSession = 10,
 }
@@ -247,7 +246,6 @@ impl NexoErrorCode {
             5 => Ok(Self::NotAuthorized),
             6 => Ok(Self::Fenced),
             7 => Ok(Self::NotMember),
-            8 => Ok(Self::SlowConsumer),
             9 => Ok(Self::StorageError),
             10 => Ok(Self::NoSession),
             _ => Err(ParseError::Invalid(format!("unknown NexoErrorCode discriminant {v}"))),

@@ -10,9 +10,9 @@ async fn pubsub_cleanup_on_disconnect() {
     let manager = Arc::new(PubSubManager::new(Arc::new(config)).unwrap());
 
     let client_id = "leaver".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue);
     manager.subscribe(&client_id, "chat/room1").unwrap();
 
     // Verify subscription exists (indirectly via publish count)
@@ -35,9 +35,9 @@ async fn pubsub_cleanup_on_disconnect() {
 async fn pubsub_same_client_multiple_subscriptions() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "multi_sub".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue.clone());
 
     // Subscribe to same topic twice (should deduplicate)
     manager.subscribe(&client_id, "sensors/temp").unwrap();
@@ -49,11 +49,11 @@ async fn pubsub_same_client_multiple_subscriptions() {
         .unwrap();
 
     // Should receive only 1 message (not 2)
-    let msg1 = rx.recv().await.expect("Should receive message");
+    let msg1 = queue.recv().await;
     assert_eq!(msg1.payload, Bytes::from("data"));
 
     // Timeout - should not receive duplicate
-    let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue.recv()).await;
     assert!(result.is_err(), "Should not receive duplicate message");
 }
 
@@ -61,9 +61,9 @@ async fn pubsub_same_client_multiple_subscriptions() {
 async fn pubsub_unsubscribe_without_subscribe() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "never_subbed".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue);
 
     // Unsubscribe from topic never subscribed to (should not panic)
     manager.unsubscribe(&client_id, "sensors/temp");
@@ -77,9 +77,9 @@ async fn pubsub_unsubscribe_without_subscribe() {
 async fn pubsub_disconnect_during_subscribe() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "race".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue);
 
     // Subscribe and disconnect in parallel (race condition test)
     let manager_clone = manager.clone();
@@ -106,8 +106,8 @@ async fn pubsub_disconnect_during_subscribe() {
 async fn pubsub_unsubscribe_invalid_pattern_does_not_remove_valid_subscription() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     // Subscribe to a valid multi-level wildcard.
     manager.subscribe(&client_id, "unsub/bug/#").unwrap();
@@ -124,7 +124,7 @@ async fn pubsub_unsubscribe_invalid_pattern_does_not_remove_valid_subscription()
         "Valid subscription must survive bogus unsubscribe"
     );
 
-    let msg = rx.recv().await.expect("Should still receive messages");
+    let msg = queue.recv().await;
     assert_eq!(msg.topic, "unsub/bug/x");
     assert_eq!(msg.payload, Bytes::from("data"));
 }
@@ -133,8 +133,8 @@ async fn pubsub_unsubscribe_invalid_pattern_does_not_remove_valid_subscription()
 async fn pubsub_unsubscribe_never_subscribed_is_noop() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     manager.subscribe(&client_id, "noop/a").unwrap();
 
@@ -149,6 +149,6 @@ async fn pubsub_unsubscribe_never_subscribed_is_noop() {
         "Unrelated unsubscribe must not break subscriptions"
     );
 
-    let msg = rx.recv().await.expect("Should receive message");
+    let msg = queue.recv().await;
     assert_eq!(msg.payload, Bytes::from("data"));
 }

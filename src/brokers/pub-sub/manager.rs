@@ -4,15 +4,15 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::brokers::pub_sub::config::PubSubConfig;
 use crate::brokers::pub_sub::domain::persistence::{self, RetainedStore};
+use crate::brokers::pub_sub::domain::push_queue::PushQueue;
 use crate::brokers::pub_sub::domain::radix_tree::Node;
 use crate::brokers::pub_sub::domain::retained::RetainedMessage;
 use crate::brokers::pub_sub::domain::types::{ClientInfo, ClientRegistry, PubSubMessage};
-use crate::brokers::{BrokerError, BrokerErrorKind};
+use crate::brokers::BrokerError;
 
 const RETAINED_FILE: &str = "retained.redb";
 
@@ -117,11 +117,11 @@ impl PubSubManager {
         self.retained_store.close();
     }
 
-    pub fn connect(&self, client_id: &str, sender: mpsc::Sender<Arc<PubSubMessage>>) {
+    pub fn connect(&self, client_id: &str, push_queue: Arc<PushQueue>) {
         self.clients.insert(
             Arc::from(client_id),
             ClientInfo {
-                sender,
+                push_queue,
                 subscriptions: HashSet::new(),
             },
         );
@@ -208,7 +208,7 @@ impl PubSubManager {
         if !info.subscriptions.insert(pattern.to_string()) {
             return Ok(());
         }
-        let sender = info.sender.clone();
+        let push_queue = info.push_queue.clone();
         drop(info);
 
         let parts: Vec<String> = pattern.split('/').map(|s| s.to_string()).collect();
@@ -218,22 +218,8 @@ impl PubSubManager {
         let mut retained = Vec::new();
         root.collect_retained_for_pattern(&parts, "", &mut retained);
 
-        let mut zombie = false;
         for (p, b) in retained {
-            let msg = Arc::new(PubSubMessage::replay(p, b, pattern));
-            if sender.try_send(msg).is_err() {
-                zombie = true;
-                break;
-            }
-        }
-        drop(root);
-
-        if zombie {
-            self.disconnect(client_id);
-            return Err(BrokerError::new(
-                BrokerErrorKind::SlowConsumer,
-                "Subscriber buffer full, disconnected",
-            ));
+            push_queue.push(Arc::new(PubSubMessage::replay(p, b, pattern)));
         }
         Ok(())
     }
@@ -302,22 +288,11 @@ impl PubSubManager {
 
         let msg = Arc::new(PubSubMessage::live(topic.to_string(), data));
         let mut sent_count = 0;
-        let mut zombies = Vec::new();
-
         for client_id in matched {
-            match self.clients.get(client_id.as_ref()) { Some(info) => {
-                match info.sender.try_send(msg.clone()) {
-                    Ok(()) => sent_count += 1,
-                    Err(mpsc::error::TrySendError::Full(_)) => zombies.push(client_id),
-                    Err(mpsc::error::TrySendError::Closed(_)) => zombies.push(client_id),
-                }
-            } _ => {
-                zombies.push(client_id);
-            }}
-        }
-
-        for client_id in zombies {
-            self.disconnect(&client_id);
+            if let Some(info) = self.clients.get(client_id.as_ref()) {
+                info.push_queue.push(msg.clone());
+                sent_count += 1;
+            }
         }
 
         Ok(sent_count)

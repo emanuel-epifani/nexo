@@ -12,13 +12,13 @@ async fn pubsub_retained_messages() {
 
     // 2. New Client Connects & Subscribes
     let client_id = "late_joiner".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     manager.subscribe(&client_id, topic).unwrap();
 
     // 3. Should receive retained message immediately
-    let msg = rx.recv().await.expect("Should receive retained message");
+    let msg = queue.recv().await;
     assert_eq!(msg.topic, topic);
     assert_eq!(msg.payload, Bytes::from("dark_mode"));
 }
@@ -35,11 +35,11 @@ async fn pubsub_retained_with_custom_ttl() {
 
     // Subscribe immediately - should receive retained
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, topic).unwrap();
 
-    let msg = rx.recv().await.expect("Should receive retained message");
+    let msg = queue.recv().await;
     assert_eq!(msg.payload, Bytes::from("23.5"));
 
     // Wait for TTL to expire (2s + buffer)
@@ -47,12 +47,12 @@ async fn pubsub_retained_with_custom_ttl() {
 
     // New subscriber should NOT receive expired retained
     let client_id2 = "sub2".to_string();
-    let (tx2, mut rx2) = mpsc::channel(8192);
-    manager.connect(&client_id2, tx2);
+    let queue2 = push_queue(8192);
+    manager.connect(&client_id2, queue2.clone());
     manager.subscribe(&client_id2, topic).unwrap();
 
     // Should timeout (no retained message)
-    let result = tokio::time::timeout(Duration::from_millis(100), rx2.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue2.recv()).await;
     assert!(
         result.is_err(),
         "Should not receive expired retained message"
@@ -71,11 +71,11 @@ async fn pubsub_clear_retained_with_empty_payload() {
 
     // 2. Verify retained exists
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, topic).unwrap();
 
-    let msg = rx.recv().await.expect("Should receive retained");
+    let msg = queue.recv().await;
     assert_eq!(msg.payload, Bytes::from("dark"));
 
     // 3. Clear retained with empty payload (MQTT standard)
@@ -85,11 +85,11 @@ async fn pubsub_clear_retained_with_empty_payload() {
 
     // 4. New subscriber should NOT receive retained
     let client_id2 = "sub2".to_string();
-    let (tx2, mut rx2) = mpsc::channel(8192);
-    manager.connect(&client_id2, tx2);
+    let queue2 = push_queue(8192);
+    manager.connect(&client_id2, queue2.clone());
     manager.subscribe(&client_id2, topic).unwrap();
 
-    let result = tokio::time::timeout(Duration::from_millis(100), rx2.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue2.recv()).await;
     assert!(
         result.is_err(),
         "Should not receive cleared retained message"
@@ -113,15 +113,15 @@ async fn pubsub_retained_with_wildcard_subscribe() {
 
     // Subscribe with wildcard AFTER retained messages exist
     let client_id = "wildcard_late".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, "sensors/+").unwrap();
 
     // Should receive ALL 3 retained messages
     let mut received = [
-        rx.recv().await.expect("Should receive retained 1"),
-        rx.recv().await.expect("Should receive retained 2"),
-        rx.recv().await.expect("Should receive retained 3"),
+        queue.recv().await,
+        queue.recv().await,
+        queue.recv().await,
     ];
 
     // Sort by topic for deterministic comparison
@@ -158,11 +158,11 @@ async fn pubsub_retained_overwrite_same_topic() {
 
     // New subscriber should receive only latest (v3)
     let client_id = "late".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, topic).unwrap();
 
-    let msg = rx.recv().await.expect("Should receive retained");
+    let msg = queue.recv().await;
     assert_eq!(
         msg.payload,
         Bytes::from("v3"),
@@ -170,7 +170,7 @@ async fn pubsub_retained_overwrite_same_topic() {
     );
 
     // Should not receive v1 or v2
-    let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue.recv()).await;
     assert!(result.is_err(), "Should not receive old retained messages");
 }
 
@@ -209,10 +209,10 @@ async fn pubsub_concurrent_subscribe_and_publish_retained() {
         let topic_idx = c % TOPICS;
         let topic = format!("stress/retained/{}", topic_idx);
         handles.push(tokio::spawn(async move {
-            let (tx, mut rx) = mpsc::channel(8192);
-            m.connect(&client_id, tx);
+            let queue = push_queue(8192);
+            m.connect(&client_id, queue.clone());
             m.subscribe(&client_id, &topic).unwrap();
-            let _ = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await;
+            let _ = tokio::time::timeout(Duration::from_secs(1), queue.recv()).await;
         }));
     }
 
@@ -231,12 +231,12 @@ async fn pubsub_clear_retained_does_not_deliver_to_current_subscribers() {
         .unwrap();
 
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, topic).unwrap();
 
     // Drain the retained delivery.
-    let retained = rx.recv().await.expect("Should receive retained");
+    let retained = queue.recv().await;
     assert_eq!(retained.payload, Bytes::from("dark"));
 
     // Clear retained while the subscriber is still active.
@@ -245,7 +245,7 @@ async fn pubsub_clear_retained_does_not_deliver_to_current_subscribers() {
         .unwrap();
 
     // The active subscriber must NOT receive a spurious empty message.
-    let received = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await;
+    let received = tokio::time::timeout(Duration::from_millis(200), queue.recv()).await;
     assert!(
         received.is_err(),
         "clearRetained must not deliver to current subscribers"
@@ -253,10 +253,10 @@ async fn pubsub_clear_retained_does_not_deliver_to_current_subscribers() {
 
     // A later subscriber must not receive the cleared retained.
     let client_id2 = "sub2".to_string();
-    let (tx2, mut rx2) = mpsc::channel(8192);
-    manager.connect(&client_id2, tx2);
+    let queue2 = push_queue(8192);
+    manager.connect(&client_id2, queue2.clone());
     manager.subscribe(&client_id2, topic).unwrap();
-    let later = tokio::time::timeout(Duration::from_millis(100), rx2.recv()).await;
+    let later = tokio::time::timeout(Duration::from_millis(100), queue2.recv()).await;
     assert!(later.is_err(), "Cleared retained must not be redelivered");
 }
 
@@ -267,44 +267,14 @@ async fn pubsub_duplicate_sub_must_not_replay_retained_twice() {
     manager
         .publish("dup/topic", Bytes::from_static(b"value"), true, false, None)
         .unwrap();
-    let (sender, mut receiver) = mpsc::channel(8);
-    manager.connect("client", sender);
+    let receiver = push_queue(8);
+    manager.connect("client", receiver.clone());
 
     manager.subscribe("client", "dup/topic").unwrap();
-    assert!(receiver.recv().await.is_some());
+    receiver.recv().await;
     manager.subscribe("client", "dup/topic").unwrap();
 
     assert!(timeout(Duration::from_millis(100), receiver.recv())
         .await
         .is_err());
-}
-
-#[tokio::test]
-async fn pubsub_retained_replay_must_not_disconnect_a_runnable_consumer_on_burst_size() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut config = manager_config(&temp);
-    config.push_channel_capacity = 2;
-    let manager = PubSubManager::new(Arc::new(config)).unwrap();
-    // A burst that exactly fills the consumer buffer must not be
-    // treated as slow: the replay is synchronous, so no consumer could
-    // ever drain mid-replay to make room for an over-capacity send.
-    for index in 0..2 {
-        manager
-            .publish(
-                &format!("replay/{index}"),
-                Bytes::from_static(b"value"),
-                true,
-                false,
-                None,
-            )
-            .unwrap();
-    }
-    let (sender, mut receiver) = mpsc::channel(2);
-    manager.connect("client", sender);
-    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
-    tokio::task::yield_now().await;
-
-    assert!(manager.subscribe("client", "replay/#").is_ok());
-    assert!(manager.exists("client"));
-    drain.abort();
 }

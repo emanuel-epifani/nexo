@@ -4,7 +4,7 @@ import { NexoClient } from '../../../src/client';
 
 import { Subscription } from '../../../src/subscription';
 
-import { SlowConsumerError } from '../../../src/errors';
+import { DEFAULT_CONFIG } from '../../../src/config';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
@@ -121,26 +121,31 @@ it('pubsub_same_pattern_local', async () => {
     await subB.closed;
 });
 
-it('pubsub_local_overflow', async () => {
-    const topic = nexo.pubsub.topic<string>(`overflow-${randomUUID()}`);
+it('pubsub_slow_callback_loses_oldest_messages', async () => {
+    const topic = nexo.pubsub.topic<number>(`slow-callback-${randomUUID()}`);
+    const capacity = DEFAULT_CONFIG.pubsub.listenerQueueCapacity;
+    const total = capacity + 100;
     let release!: () => void;
-    let markStarted!: () => void;
-    const blocker = new Promise<void>(resolve => { release = resolve; });
-    const started = new Promise<void>(resolve => { markStarted = resolve; });
-    const sub = await topic.subscribe(async () => {
-        markStarted();
-        await blocker;
-    }, { queueCapacity: 1 });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const slow: number[] = [];
+    const fast: number[] = [];
+    const slowSub = await topic.subscribe(async (i) => {
+        slow.push(i);
+        await held;
+    });
+    const fastSub = await topic.subscribe(i => fast.push(i));
 
-    await topic.publish('one');
-    await started;
-    await topic.publish('two');
-    await topic.publish('three');
-
-    await waitFor(() => expect(sub.active).toBe(false));
-    expect(sub.error).toBeInstanceOf(SlowConsumerError);
+    await Promise.all(Array.from({ length: total }, (_, i) => topic.publish(i)));
+    await waitFor(() => expect(fast.length).toBe(total));
     release();
-    await sub.closed;
+
+    // The first one was already running.
+    const newest = Array.from({ length: capacity }, (_, i) => total - capacity + i);
+    await waitFor(() => expect(slow).toEqual([0, ...newest]));
+    await topic.publish(total);
+    await waitFor(() => expect(slow.at(-1)).toBe(total));
+    expect(slowSub.error).toBeNull();
+    await Promise.all([slowSub.stop(), fastSub.stop()]);
 });
 
 it('pubsub_disconnect_cleanup', async () => {
@@ -165,42 +170,51 @@ it('pubsub_disconnect_cleanup', async () => {
     await sub.stop();
 });
 
-it('pubsub_slow_consumer_disconnect', async () => {
-    const topic = `slow-consumer-${randomUUID()}`;
+it('pubsub_burst_reaches_fast_callback', async () => {
+    const topic = `burst-${randomUUID()}`;
+    const TOTAL = 8000;
+    const client = await NexoClient.connect();
+    const received: number[] = [];
+    await client.pubsub.topic<number>(topic).subscribe(async i => { received.push(i); });
 
-    // Fast subscriber on shared client
-    const fastReceived: any[] = [];
-    const fastSub = await nexo.pubsub.topic(topic).subscribe((d) => fastReceived.push(d));
+    const socket = (client as any).conn.socket;
+    socket.pause();
+    await Promise.all(Array.from({ length: TOTAL }, (_, i) => nexo.pubsub.topic(topic).publish(i)));
+    socket.resume();
 
-    // "Slow" subscriber on a separate client — server will disconnect it
-    const slowClient = await NexoClient.connect();
-    const slowReceived: any[] = [];
-    const slowSub = await slowClient.pubsub.topic(topic).subscribe((d) => slowReceived.push(d));
+    await waitFor(() => expect(received.at(-1)).toBe(TOTAL - 1));
+    expect(received.length).toBe(TOTAL);
+    await client.disconnect();
+});
 
-    // Publish a message — both should receive
-    await nexo.pubsub.topic(topic).publish({ msg: 'first' });
-    await waitFor(() => expect(fastReceived.length).toBe(1));
-    await waitFor(() => expect(slowReceived.length).toBe(1));
+it('pubsub_stalled_client_stays_subscribed', async () => {
+    const id = randomUUID();
+    const TOTAL = 16_000;
+    const payload = 'x'.repeat(4096);
+    const stalled = await NexoClient.connect();
+    const received: number[] = [];
+    const quiet: string[] = [];
+    const fast: number[] = [];
+    await stalled.pubsub.topic(`busy-${id}`).subscribe(({ i }) => received.push(i));
+    await stalled.pubsub.topic(`quiet-${id}`).subscribe(data => quiet.push(data));
+    const fastSub = await nexo.pubsub.topic(`busy-${id}`).subscribe(({ i }) => fast.push(i));
 
-    // Simulate server-initiated disconnect (as would happen for slow consumer)
-    (slowClient as any).conn.dropConnection();
-    await waitFor(() => expect((slowClient as any).conn.isConnected).toBe(false), { timeout: 3000 });
+    const socket = (stalled as any).conn.socket;
+    socket.pause();
+    for (let i = 0; i < TOTAL; i += 500) {
+        await Promise.all(Array.from({ length: 500 }, (_, k) => nexo.pubsub.topic(`busy-${id}`).publish({ i: i + k, payload })));
+    }
+    await waitFor(() => expect(fast.length).toBe(TOTAL));
+    socket.resume();
 
-    // Fast subscriber should still receive messages
-    await nexo.pubsub.topic(topic).publish({ msg: 'second' });
-    await waitFor(() => expect(fastReceived.length).toBe(2));
-    expect(fastReceived[1].msg).toBe('second');
+    await waitFor(() => expect(received.at(-1)).toBe(TOTAL - 1), { timeout: 5000 });
+    expect(received.length).toBeLessThan(TOTAL);
+    expect(received).toEqual([...received].sort((a, b) => a - b));
 
-    // Slow client should auto-reconnect and resubscribe
-    await waitFor(() => expect((slowClient as any).conn.isConnected).toBe(true), { timeout: 5000 });
-    await new Promise(r => setTimeout(r, 500)); // allow resubscribe
-
-    await nexo.pubsub.topic(topic).publish({ msg: 'after-reconnect' });
-    await waitFor(() => expect(slowReceived.some(r => r.msg === 'after-reconnect')).toBe(true), { timeout: 5000 });
-
+    await nexo.pubsub.topic(`quiet-${id}`).publish('still here');
+    await waitFor(() => expect(quiet).toEqual(['still here']));
     await fastSub.stop();
-    await slowSub.stop();
-    await slowClient.disconnect();
+    await stalled.disconnect();
 });
 
 it('pubsub_callback_awaits_own_stop', async () => {

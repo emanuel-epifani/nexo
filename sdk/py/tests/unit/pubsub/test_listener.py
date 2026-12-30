@@ -7,7 +7,7 @@ import weakref
 
 import pytest
 
-from nexo import NexoPubSub, SlowConsumerError
+from nexo import NexoPubSub
 
 from nexo.utils.logger import Logger
 from tests.unit.pubsub.helpers import _FakePubSubConnection
@@ -16,12 +16,10 @@ class _HeldPayload:
     pass
 
 @pytest.mark.asyncio
-
-@pytest.mark.parametrize("mode", ["stop", "overflow"])
-async def test_close_listener_drops_backlog(mode: str):
+async def test_stop_drops_backlog():
     conn = _FakePubSubConnection()
     broker = NexoPubSub(conn, Logger(level="OFF"))
-    topic = f"cleanup-{mode}-{uuid.uuid4()}"
+    topic = f"cleanup-{uuid.uuid4()}"
 
     started = asyncio.Event()
     release = asyncio.Event()
@@ -32,7 +30,7 @@ async def test_close_listener_drops_backlog(mode: str):
         await release.wait()
         finished.set()
 
-    sub = await broker.topic(topic).subscribe(blocked_handler, queue_capacity=1)
+    sub = await broker.topic(topic).subscribe(blocked_handler)
     broker._enqueue(topic, "first")
     await asyncio.wait_for(started.wait(), timeout=2)
 
@@ -42,34 +40,22 @@ async def test_close_listener_drops_backlog(mode: str):
     del payload
 
     listener = next(iter(broker._states[topic].listeners.values()))
-
-    stop_task = None
+    stop_task = asyncio.create_task(sub.stop())
     try:
-        if mode == "stop":
-            stop_task = asyncio.create_task(sub.stop())
-        else:
-            broker._enqueue(topic, "extra")
         await asyncio.wait_for(conn.unsub_sent.wait(), timeout=2)
 
         assert listener.queue.empty()
         gc.collect()
         assert payload_ref() is None
         assert not finished.is_set()
-        if stop_task is not None:
-            assert not stop_task.done()
+        assert not stop_task.done()
         assert not sub.active
     finally:
         release.set()
-        if stop_task is not None:
-            await stop_task
-        await sub.wait_closed()
-        await sub.stop()
+        await stop_task
 
     assert finished.is_set()
-    if mode == "overflow":
-        assert isinstance(sub.error, SlowConsumerError)
-    else:
-        assert sub.error is None
+    assert sub.error is None
 
 
 @pytest.mark.asyncio

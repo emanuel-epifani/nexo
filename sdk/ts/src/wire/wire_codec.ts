@@ -170,7 +170,6 @@ export enum NexoErrorCode {
   NOT_AUTHORIZED = 5,
   FENCED = 6,
   NOT_MEMBER = 7,
-  SLOW_CONSUMER = 8,
   STORAGE_ERROR = 9,
   NO_SESSION = 10,
 }

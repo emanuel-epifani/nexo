@@ -22,7 +22,6 @@ pub enum BrokerErrorKind {
     NotAuthorized,
     Fenced,
     NotMember,
-    SlowConsumer,
     Storage,
 }
 

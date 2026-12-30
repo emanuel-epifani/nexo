@@ -41,7 +41,6 @@ from .errors import (
     ResourceConfigurationConflictError,
     ResourceNotFoundError,
     ServerError,
-    SlowConsumerError,
     StorageError,
 )
 from .errors import ErrorCode
@@ -61,7 +60,6 @@ __all__ = [
     "NotAuthorizedError",
     "FencedError",
     "NotMemberError",
-    "SlowConsumerError",
     "StorageError",
     "ProtocolError",
     "ConnectionClosedError",

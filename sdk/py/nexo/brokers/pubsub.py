@@ -9,7 +9,6 @@ from typing import Any, Callable, Generic, TypeVar, TypedDict
 
 from ..config import DEFAULT_CONFIG
 from ..data import encode_data
-from ..errors import SlowConsumerError
 from ..session import NexoSession
 from ..subscription import Subscription
 from ..utils.logger import Logger
@@ -45,24 +44,30 @@ def _callback_accepts_meta(callback: Callable[..., Any]) -> bool:
 
 
 class _Listener:
+    """Runs one callback at a time. When messages wait faster than it handles
+    them, the oldest are dropped."""
+
     __slots__ = (
         "id",
         "handler",
         "wants_meta",
         "queue",
+        "dropped",
         "task",
         "active",
         "processing",
         "failure",
     )
 
-    def __init__(self, listener_id: int, handler: Callable[..., Any], capacity: int) -> None:
+    def __init__(self, listener_id: int, handler: Callable[..., Any]) -> None:
         self.id = listener_id
         self.handler = handler
         self.wants_meta = _callback_accepts_meta(handler)
         self.queue: asyncio.Queue[tuple[Any, PubSubMessageMeta]] = asyncio.Queue(
-            maxsize=capacity
+            maxsize=DEFAULT_CONFIG.pubsub.listener_queue_capacity
         )
+        # Since the queue was last empty: one log when it starts, one when it ends.
+        self.dropped = 0
         self.task: asyncio.Task[None] | None = None
         self.active = True
         self.processing = False
@@ -240,14 +245,11 @@ class NexoTopic(Generic[T]):
     async def subscribe(
         self,
         callback: PubSubHandler[T],
-        *,
-        queue_capacity: int = DEFAULT_CONFIG.pubsub.listener_queue_capacity,
     ) -> Subscription[T]:
         return await self._broker._subscribe(
             self.name,
             callback,
             wildcard=False,
-            queue_capacity=queue_capacity,
         )
 
     async def clear_retained(self) -> None:
@@ -263,14 +265,11 @@ class NexoPattern(Generic[T]):
     async def subscribe(
         self,
         callback: PubSubHandler[T],
-        *,
-        queue_capacity: int = DEFAULT_CONFIG.pubsub.listener_queue_capacity,
     ) -> Subscription[T]:
         return await self._broker._subscribe(
             self.pattern,
             callback,
             wildcard=True,
-            queue_capacity=queue_capacity,
         )
 
 
@@ -328,10 +327,7 @@ class NexoPubSub:
         callback: Callable[..., Any],
         *,
         wildcard: bool,
-        queue_capacity: int,
     ) -> Subscription[Any]:
-        if not isinstance(queue_capacity, int) or isinstance(queue_capacity, bool) or queue_capacity < 1:
-            raise ValueError("queue_capacity must be a positive integer")
         async with self._registry_lock:
             state = self._states.get(pattern)
             first_listener = state is None
@@ -341,7 +337,7 @@ class NexoPubSub:
             elif state.wildcard != wildcard:
                 raise ValueError("PubSub topic and pattern namespaces cannot overlap")
 
-            listener = _Listener(next(self._listener_ids), callback, queue_capacity)
+            listener = _Listener(next(self._listener_ids), callback)
             state.listeners[listener.id] = listener
             listener.task = asyncio.create_task(self._consume(listener, pattern))
             if first_listener:
@@ -441,6 +437,11 @@ class NexoPubSub:
                     )
                 finally:
                     listener.processing = False
+                if listener.dropped and listener.queue.empty():
+                    self._logger.error(
+                        f"[PubSub:{pattern}] {listener.dropped} messages were dropped"
+                    )
+                    listener.dropped = 0
         except asyncio.CancelledError:
             pass
         finally:
@@ -479,16 +480,15 @@ class NexoPubSub:
         for listener in tuple(state.listeners.values()):
             if not listener.active:
                 continue
-            try:
-                listener.queue.put_nowait((data, meta))
-            except asyncio.QueueFull:
-                self._fail_listener(
-                    state.pattern,
-                    listener,
-                    SlowConsumerError(
-                        f"PubSub listener queue exceeded capacity {listener.queue.maxsize}"
-                    ),
-                )
+            if listener.queue.full():
+                listener.queue.get_nowait()
+                if listener.dropped == 0:
+                    self._logger.error(
+                        f"[PubSub:{state.pattern}] Callback too slow: "
+                        "dropping its oldest messages"
+                    )
+                listener.dropped += 1
+            listener.queue.put_nowait((data, meta))
 
     def _fail_listener(
         self, pattern: str, listener: _Listener, error: Exception

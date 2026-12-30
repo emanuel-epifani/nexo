@@ -4,10 +4,11 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+
+use crate::brokers::pub_sub::domain::push_queue::PushQueue;
 
 pub(crate) struct ClientInfo {
-    pub sender: mpsc::Sender<Arc<PubSubMessage>>,
+    pub push_queue: Arc<PushQueue>,
     pub subscriptions: HashSet<String>,
 }
 

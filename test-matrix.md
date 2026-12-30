@@ -58,7 +58,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `pubsub_slow_callback_no_block` - A slow callback must not block unrelated broker operations.
 - `pubsub_parallel_subscriptions` - Subscriptions on different topics must progress independently.
 - `pubsub_same_pattern_local` - Two local listeners on one wildcard pattern must share the wire subscription and stop independently.
-- `pubsub_local_overflow` - A bounded slow local listener must be stopped without unbounded memory growth.
+- `pubsub_slow_callback_loses_oldest_messages` - A callback that falls too far behind must lose its oldest messages and stay subscribed, without affecting other listeners.
 - `pubsub_retained_new_subscriber` - A retained message must be delivered to a subscriber that joins later.
 - `pubsub_retained_overwrite` - A second retained publish must replace the first.
 - `pubsub_retained_ttl_expiry` - A retained message must not be delivered after its TTL expires.
@@ -68,7 +68,8 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `pubsub_disconnect_cleanup` - Disconnecting one subscriber must not break the topic for the others.
 - `pubsub_retained_wildcard_plus` - Retained messages must be delivered to a matching `+` subscriber.
 - `pubsub_retained_wildcard_hash` - Retained messages must be delivered to a matching `#` subscriber.
-- `pubsub_slow_consumer_disconnect` - A slow consumer disconnected by the server must not affect other subscribers.
+- `pubsub_burst_reaches_fast_callback` - Small messages that arrive all together must all reach a callback that keeps up.
+- `pubsub_stalled_client_stays_subscribed` - A client that stops reading must keep its subscriptions and get the most recent messages when it resumes, without affecting other clients.
 - `pubsub_retained_replay_once_per_subscription` - Overlapping subscriptions must each receive the retained value exactly once.
 - `pubsub_callback_awaits_own_stop` - A callback must be able to await the stop of its own subscription without deadlocking.
 - `pubsub_disconnect_closes_subscriptions` - Explicit client disconnect must close every active subscription.
@@ -241,7 +242,6 @@ Each active row must have exactly one Rust integration test.
 - `pubsub_concurrent_subscribe_and_publish_retained` - A retained publish racing a subscribe must still be replayed exactly once.
 - `pubsub_clear_retained_does_not_deliver_to_current_subscribers` - Clearing a retained message must not deliver a spurious empty message to live subscribers.
 - `pubsub_duplicate_sub_must_not_replay_retained_twice` - Re-subscribing an already subscribed pattern must not replay the retained message twice.
-- `pubsub_retained_replay_must_not_disconnect_a_runnable_consumer_on_burst_size` - A retained replay burst must not trip the slow-consumer disconnect of a healthy subscriber.
 - `pubsub_retained_persistence_across_restart` - Retained messages must survive a manager restart.
 - `pubsub_retained_update_and_clear_persist_across_restart` - Retained updates and clears must survive a manager restart.
 - `pubsub_expired_retained_not_loaded_after_restart` - Expired retained messages must not be loaded after a restart.
@@ -271,8 +271,7 @@ Each active row must have exactly one Rust integration test.
 - `pubsub_publish_with_wildcard_no_delivery` - A rejected wildcard publish must never be delivered.
 - `pubsub_concurrent_publish_disconnect` - A disconnect racing an active publish stream must not corrupt the topic.
 - `pubsub_concurrent_disconnect_and_publish` - Publish and disconnect interleavings must leave consistent subscription state.
-- `pubsub_slow_subscriber_gets_disconnected` - A subscriber that stops draining must be disconnected by the server.
-- `pubsub_slow_subscriber_subscription_removed_from_tree` - A disconnected slow subscriber must be removed from the routing tree.
+- `pubsub_slow_subscriber_loses_oldest_messages` - A subscriber that stops draining must lose its oldest messages and stay subscribed.
 - `pubsub_slow_subscriber_does_not_block_others` - One slow subscriber must not stall delivery to the others.
 
 ### Queue

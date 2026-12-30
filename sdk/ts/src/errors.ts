@@ -13,7 +13,6 @@ export enum ErrorCode {
   NOT_AUTHORIZED = 0x04,
   FENCED = 0x05,
   NOT_MEMBER = 0x06,
-  SLOW_CONSUMER = 0x07,
   STORAGE_ERROR = 0x08,
   PROTOCOL_ERROR = 0x09,
   NO_SESSION = 0x0a,
@@ -28,7 +27,6 @@ export function nexoCodeToErrorCode(code: NexoErrorCode): ErrorCode {
     case NexoErrorCode.NOT_AUTHORIZED: return ErrorCode.NOT_AUTHORIZED;
     case NexoErrorCode.FENCED: return ErrorCode.FENCED;
     case NexoErrorCode.NOT_MEMBER: return ErrorCode.NOT_MEMBER;
-    case NexoErrorCode.SLOW_CONSUMER: return ErrorCode.SLOW_CONSUMER;
     case NexoErrorCode.STORAGE_ERROR: return ErrorCode.STORAGE_ERROR;
     case NexoErrorCode.NO_SESSION: return ErrorCode.NO_SESSION;
     default: return ErrorCode.PROTOCOL_ERROR;
@@ -109,13 +107,6 @@ export class NotMemberError extends NexoError {
   }
 }
 
-export class SlowConsumerError extends NexoError {
-  constructor(message: string, details?: unknown) {
-    super(message, ErrorCode.SLOW_CONSUMER, details);
-    this.name = 'SlowConsumerError';
-  }
-}
-
 export class StorageError extends NexoError {
   constructor(message: string, details?: unknown) {
     super(message, ErrorCode.STORAGE_ERROR, details);
@@ -146,8 +137,6 @@ export function errorFromCode(code: number, message: string, details?: unknown):
       return new FencedError(message, details);
     case ErrorCode.NOT_MEMBER:
       return new NotMemberError(message, details);
-    case ErrorCode.SLOW_CONSUMER:
-      return new SlowConsumerError(message, details);
     case ErrorCode.STORAGE_ERROR:
       return new StorageError(message, details);
     case ErrorCode.PROTOCOL_ERROR:

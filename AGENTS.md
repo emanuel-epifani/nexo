@@ -45,7 +45,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 ## How the pieces fit
 
 - **Op lifecycle**: `protocol.json` ops → generated decoders → `dispatch.rs` match → `manager.<op>()` → generated encoder → socket. Requests pipeline freely; responses match by correlation id, unordered.
-- **Session**: the socket IS the session. `SessionHello` must be the first request (binds a globally-unique `session_id`, attaches the pubsub push channel). Session-scoped ops require that id or fail `NO_SESSION`. Socket close → pubsub + stream teardown + id release.
+- **Session**: the socket IS the session. `SessionHello` must be the first request (binds a globally-unique `session_id`, attaches the pubsub push queue). Session-scoped ops require that id or fail `NO_SESSION`. Socket close → pubsub + stream teardown + id release.
 - **Inline vs spawned**: cheap/ordering-sensitive ops run inline on the reader loop (`is_inline()` in dispatch.rs) — pubsub MUST stay inline or a spawned PUB can overtake a SUB written in the same TCP batch. Expensive ops are spawned.
 - **Errors**: `BrokerErrorKind` → `NexoErrorCode` in `detail()` (dispatch.rs — hand-maintained match) → `ErrorDetail` body with meta=1 → SDK error classes.
 - **Wire format**: 11-byte header (`FrameHeader` in protocol.json) + positional body. Op ids, decoders and codec primitives are all emitted by gen-wire.mjs — never hand-maintained (`--check` covers the generator templates too).

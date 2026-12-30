@@ -4,8 +4,8 @@ use super::*;
 async fn pubsub_subscribe_hash_in_middle_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad1".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue);
 
     assert!(manager.subscribe(&client_id, "sensors/#/temp").is_err());
     assert!(manager.subscribe(&client_id, "#/temp").is_err());
@@ -16,8 +16,8 @@ async fn pubsub_subscribe_hash_in_middle_rejected() {
 async fn pubsub_subscribe_hash_at_end_ok() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "ok1".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue);
 
     assert!(manager.subscribe(&client_id, "sensors/#").is_ok());
     assert!(manager.subscribe(&client_id, "#").is_ok());
@@ -28,8 +28,8 @@ async fn pubsub_subscribe_hash_at_end_ok() {
 async fn pubsub_subscribe_empty_pattern_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad2".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue);
 
     assert!(manager.subscribe(&client_id, "").is_err());
 }
@@ -38,8 +38,8 @@ async fn pubsub_subscribe_empty_pattern_rejected() {
 async fn pubsub_subscribe_empty_segment_rejected() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad3".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue);
 
     assert!(manager.subscribe(&client_id, "sensors//temp").is_err());
     assert!(manager.subscribe(&client_id, "/temp").is_err());
@@ -50,8 +50,8 @@ async fn pubsub_subscribe_empty_segment_rejected() {
 async fn pubsub_subscribe_plus_anywhere_ok() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "ok2".to_string();
-    let (tx, _rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue);
 
     assert!(manager.subscribe(&client_id, "sensors/+/temp").is_ok());
     assert!(manager.subscribe(&client_id, "+").is_ok());
@@ -136,8 +136,8 @@ async fn pubsub_publish_concrete_topic_ok() {
 async fn pubsub_subscribe_invalid_pattern_no_delivery() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "bad_sub".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     assert!(manager.subscribe(&client_id, "sensors/#/temp").is_err());
     let count = manager.publish("sensors/real/temp", Bytes::from("data"), false, false, None);
@@ -147,7 +147,7 @@ async fn pubsub_subscribe_invalid_pattern_no_delivery() {
         "Invalid subscription should not receive messages"
     );
 
-    let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue.recv()).await;
     assert!(result.is_err(), "Should not receive any message");
 }
 
@@ -155,14 +155,14 @@ async fn pubsub_subscribe_invalid_pattern_no_delivery() {
 async fn pubsub_publish_with_wildcard_no_delivery() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, "sensors/+/temp").unwrap();
 
     assert!(manager
         .publish("sensors/+/temp", Bytes::from("data"), false, false, None)
         .is_err());
 
-    let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue.recv()).await;
     assert!(result.is_err(), "Should not receive any message");
 }

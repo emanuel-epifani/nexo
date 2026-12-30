@@ -42,7 +42,8 @@ class _StreamDefaults:
 
 @dataclass(frozen=True)
 class _PubSubDefaults:
-    listener_queue_capacity: int = 1024
+    # More than one network read can carry, so only a slow callback fills it.
+    listener_queue_capacity: int = 4096
 
 
 @dataclass(frozen=True)

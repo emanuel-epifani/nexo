@@ -34,6 +34,7 @@ from .wire.wire_codec import Cursor, Writer
 ResT = TypeVar("ResT")
 
 PROTOCOL_VERSION = _wc.PROTOCOL_VERSION
+PUSHES_PER_TURN = 1024
 
 
 def _nexo_to_legacy_code(code: int) -> int:
@@ -45,7 +46,6 @@ def _nexo_to_legacy_code(code: int) -> int:
         int(_wc.NEXO_ERROR_CODE_NOT_AUTHORIZED): 0x04,
         int(_wc.NEXO_ERROR_CODE_FENCED): 0x05,
         int(_wc.NEXO_ERROR_CODE_NOT_MEMBER): 0x06,
-        int(_wc.NEXO_ERROR_CODE_SLOW_CONSUMER): 0x07,
         int(_wc.NEXO_ERROR_CODE_STORAGE_ERROR): 0x08,
         int(_wc.NEXO_ERROR_CODE_NO_SESSION): 0x0A,
     }.get(int(code), 0x09)
@@ -199,7 +199,7 @@ class NexoSession:
         self._reader, self._writer = reader, writer
         self._pump_task = asyncio.create_task(self._pump(reader))
         # SessionHello must be the first frame: binds session_id and attaches
-        # this socket's pubsub push channel.
+        # this socket's pubsub push queue.
         await self._rpc(
             "session_hello",
             _wc.SessionHello(session_id=self.session_id),
@@ -208,6 +208,7 @@ class NexoSession:
         self.is_connected = True
 
     async def _pump(self, reader: asyncio.StreamReader) -> None:
+        pushes = 0
         try:
             while True:
                 header = await reader.readexactly(_wc.FRAME_HEADER_SIZE)
@@ -219,6 +220,11 @@ class NexoSession:
                     push = _wc.decode_pub_sub_message(Cursor(body))
                     if self.on_push is not None:
                         self.on_push(push.topic, decode_data(push.payload), push.replay_pattern)
+                    pushes += 1
+                    if pushes % PUSHES_PER_TURN == 0:
+                        # Frames already received are read without suspending:
+                        # let the callbacks run before their queue fills up.
+                        await asyncio.sleep(0)
                     continue
                 if h.frame_type != _wc.FRAME_TYPE_RESPONSE:
                     raise ProtocolError(f"Unknown frame type 0x{int(h.frame_type):02x}")

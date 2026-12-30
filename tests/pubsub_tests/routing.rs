@@ -4,10 +4,10 @@ use super::*;
 async fn pubsub_basic_pub_sub() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
     // 1. Connect
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue.clone());
 
     // 2. Subscribe
     let topic = "sensors/temp";
@@ -19,7 +19,7 @@ async fn pubsub_basic_pub_sub() {
     assert_eq!(count, Ok(1), "Should deliver to 1 subscriber");
 
     // 4. Verify Receipt
-    let msg = rx.recv().await.expect("Should receive message");
+    let msg = queue.recv().await;
     assert_eq!(msg.topic, topic);
     assert_eq!(msg.payload, payload);
 }
@@ -28,8 +28,8 @@ async fn pubsub_basic_pub_sub() {
 async fn pubsub_wildcard_plus_single_level() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "wild_plus".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     // Subscribe to "home/+/status"
     manager.subscribe(&client_id, "home/+/status").unwrap();
@@ -38,7 +38,7 @@ async fn pubsub_wildcard_plus_single_level() {
     manager
         .publish("home/kitchen/status", Bytes::from("on"), false, false, None)
         .unwrap();
-    let msg = rx.recv().await.expect("Should match + wildcard");
+    let msg = queue.recv().await;
     assert_eq!(msg.topic, "home/kitchen/status");
 
     // NO MATCH: "home/kitchen/fridge/status" (too deep)
@@ -60,8 +60,8 @@ async fn pubsub_wildcard_plus_single_level() {
 async fn pubsub_wildcard_hash_multi_level() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "wild_hash".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     // Subscribe to "logs/#"
     manager.subscribe(&client_id, "logs/#").unwrap();
@@ -70,7 +70,7 @@ async fn pubsub_wildcard_hash_multi_level() {
     manager
         .publish("logs/error", Bytes::from("e1"), false, false, None)
         .unwrap();
-    assert_eq!(rx.recv().await.unwrap().topic, "logs/error");
+    assert_eq!(queue.recv().await.topic, "logs/error");
 
     // MATCH: "logs/app/backend/error" (deep)
     manager
@@ -82,16 +82,16 @@ async fn pubsub_wildcard_hash_multi_level() {
             None,
         )
         .unwrap();
-    assert_eq!(rx.recv().await.unwrap().topic, "logs/app/backend/error");
+    assert_eq!(queue.recv().await.topic, "logs/app/backend/error");
 }
 
 #[tokio::test]
 async fn pubsub_global_hash_subscriber() {
     let (manager, _tmp) = setup_pubsub_manager().await;
     let client_id = "global".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
+    let queue = push_queue(8192);
 
-    manager.connect(&client_id, tx);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, "#").unwrap();
 
     // Should receive ALL messages from any topic
@@ -105,9 +105,9 @@ async fn pubsub_global_hash_subscriber() {
         .publish("any/random/topic", Bytes::from("3"), false, false, None)
         .unwrap();
 
-    let msg1 = rx.recv().await.expect("Should receive message 1");
-    let msg2 = rx.recv().await.expect("Should receive message 2");
-    let msg3 = rx.recv().await.expect("Should receive message 3");
+    let msg1 = queue.recv().await;
+    let msg2 = queue.recv().await;
+    let msg3 = queue.recv().await;
 
     // Verify all topics received
     let topics: Vec<String> = vec![msg1.topic.clone(), msg2.topic.clone(), msg3.topic.clone()];
@@ -125,10 +125,10 @@ async fn pubsub_multiple_clients_same_topic() {
     let mut receivers = Vec::new();
     for i in 0..3 {
         let client_id = format!("client_{}", i);
-        let (tx, rx) = mpsc::channel(8192);
-        manager.connect(&client_id, tx);
+        let queue = push_queue(8192);
+        manager.connect(&client_id, queue.clone());
         manager.subscribe(&client_id, topic).unwrap();
-        receivers.push(rx);
+        receivers.push(queue);
     }
 
     // Publish one message
@@ -136,8 +136,8 @@ async fn pubsub_multiple_clients_same_topic() {
     assert_eq!(count, Ok(3), "Should deliver to all 3 subscribers");
 
     // All 3 clients should receive the message
-    for mut rx in receivers {
-        let msg = rx.recv().await.expect("Should receive message");
+    for queue in receivers {
+        let msg = queue.recv().await;
         assert_eq!(msg.topic, topic);
         assert_eq!(msg.payload, Bytes::from("breaking_news"));
     }
@@ -149,8 +149,8 @@ async fn pubsub_multiple_wildcards_same_message() {
 
     // Client subscribes to multiple overlapping patterns
     let client_id = "multi_pattern".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
 
     manager.subscribe(&client_id, "sensors/+/temp").unwrap();
     manager.subscribe(&client_id, "sensors/kitchen/+").unwrap();
@@ -167,11 +167,11 @@ async fn pubsub_multiple_wildcards_same_message() {
         .unwrap();
 
     // Should receive message only once (deduplicated by client_id)
-    let msg1 = rx.recv().await.expect("Should receive message");
+    let msg1 = queue.recv().await;
     assert_eq!(msg1.topic, "sensors/kitchen/temp");
 
     // Should not receive duplicate
-    let result = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue.recv()).await;
     assert!(
         result.is_err(),
         "Should not receive duplicate from overlapping patterns"

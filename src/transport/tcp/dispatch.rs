@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::brokers::pub_sub::PubSubMessage;
+use crate::brokers::pub_sub::PushQueue;
 use crate::brokers::queue::{self as q, QUEUE_MAX_PUSH_ITEMS};
 use crate::brokers::stream::{self as s, FETCH_PAGE_HEADER_BYTES};
 use crate::brokers::stream::{
@@ -22,7 +22,7 @@ use crate::NexoEngine;
 #[derive(Clone)]
 pub struct ConnState {
     pub session: ConnSession,
-    pub push_tx: tokio::sync::mpsc::Sender<Arc<PubSubMessage>>,
+    pub push_queue: Arc<PushQueue>,
     /// Ends the waits of the consumes read so far: each spawned op holds the
     /// token that was current when its frame arrived.
     pub stop_waiting: CancellationToken,
@@ -39,7 +39,6 @@ fn detail(error: BrokerError) -> ErrorDetail {
         BrokerErrorKind::NotAuthorized => NexoErrorCode::NotAuthorized,
         BrokerErrorKind::Fenced => NexoErrorCode::Fenced,
         BrokerErrorKind::NotMember => NexoErrorCode::NotMember,
-        BrokerErrorKind::SlowConsumer => NexoErrorCode::SlowConsumer,
         BrokerErrorKind::Storage => NexoErrorCode::StorageError,
     };
     ErrorDetail {
@@ -160,7 +159,7 @@ async fn run(
                 return Err(session_err(SessionErr::Duplicate));
             }
             let id: Arc<str> = Arc::from(hello.session_id);
-            engine.pubsub.connect(&id, conn.push_tx.clone());
+            engine.pubsub.connect(&id, conn.push_queue.clone());
             let _ = conn.session.bind(id);
             Ok(Payload::SessionHello(SessionReady {}))
         }

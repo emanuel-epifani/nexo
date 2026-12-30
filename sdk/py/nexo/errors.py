@@ -16,7 +16,6 @@ class ErrorCode(IntEnum):
     NOT_AUTHORIZED = 0x04
     FENCED = 0x05
     NOT_MEMBER = 0x06
-    SLOW_CONSUMER = 0x07
     STORAGE_ERROR = 0x08
     PROTOCOL_ERROR = 0x09
     NO_SESSION = 0x0A
@@ -84,10 +83,6 @@ class NotMemberError(ServerError):
     error_code = ErrorCode.NOT_MEMBER
 
 
-class SlowConsumerError(ServerError):
-    error_code = ErrorCode.SLOW_CONSUMER
-
-
 class StorageError(ServerError):
     error_code = ErrorCode.STORAGE_ERROR
 
@@ -110,7 +105,6 @@ _ERROR_TYPES: dict[ErrorCode, type[ServerError]] = {
         NotAuthorizedError,
         FencedError,
         NotMemberError,
-        SlowConsumerError,
         StorageError,
         ProtocolError,
         NoSessionError,

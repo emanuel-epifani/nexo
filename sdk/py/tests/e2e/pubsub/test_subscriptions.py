@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-from nexo import NexoClient, SlowConsumerError
+from nexo import NexoClient
+from nexo.config import DEFAULT_CONFIG
 
 from tests.utils.wait_for import wait_for
 
@@ -94,25 +95,31 @@ async def test_pubsub_same_pattern_local(nexo: NexoClient):
     assert received_a == ["both"]
     await sub_b.stop()
 
-async def test_pubsub_local_overflow(nexo: NexoClient):
-    topic = nexo.pubsub.topic(f"overflow-{uuid.uuid4()}")
-    started = asyncio.Event()
+async def test_pubsub_slow_callback_loses_oldest_messages(nexo: NexoClient):
+    topic = nexo.pubsub.topic(f"slow-callback-{uuid.uuid4()}")
+    capacity = DEFAULT_CONFIG.pubsub.listener_queue_capacity
+    total = capacity + 100
     release = asyncio.Event()
+    slow: list[int] = []
+    fast: list[int] = []
 
-    async def blocked_handler(_):
-        started.set()
+    async def slow_callback(i):
+        slow.append(i)
         await release.wait()
 
-    sub = await topic.subscribe(blocked_handler, queue_capacity=1)
-    await topic.publish("one")
-    await started.wait()
-    await topic.publish("two")
-    await topic.publish("three")
+    slow_sub = await topic.subscribe(slow_callback)
+    fast_sub = await topic.subscribe(lambda i: fast.append(i))
 
-    await wait_for(lambda: not sub.active)
-    assert isinstance(sub.error, SlowConsumerError)
+    await asyncio.gather(*(topic.publish(i) for i in range(total)))
+    await wait_for(lambda: len(fast) == total)
     release.set()
-    await sub.wait_closed()
+
+    # The first one was already running.
+    await wait_for(lambda: slow == [0, *range(total - capacity, total)])
+    await topic.publish(total)
+    await wait_for(lambda: slow[-1] == total)
+    assert slow_sub.error is None
+    await asyncio.gather(slow_sub.stop(), fast_sub.stop())
 
 async def test_pubsub_subscription_stop(nexo: NexoClient):
     topic = f"unsub-stop-{uuid.uuid4()}"
@@ -148,40 +155,56 @@ async def test_pubsub_disconnect_cleanup(nexo: NexoClient):
 
     await sub.stop()
 
-async def test_pubsub_slow_consumer_disconnect(nexo: NexoClient):
-    topic = f"slow-consumer-{uuid.uuid4()}"
+async def test_pubsub_burst_reaches_fast_callback(nexo: NexoClient):
+    topic = f"burst-{uuid.uuid4()}"
+    TOTAL = 8000
+    client = await NexoClient.connect()
+    received: list[int] = []
 
-    fast_received: list = []
-    fast_sub = await nexo.pubsub.topic(topic).subscribe(lambda d: fast_received.append(d))
+    async def callback(i):
+        received.append(i)
 
-    slow_client = await NexoClient.connect()
-    slow_received: list = []
-    slow_sub = await slow_client.pubsub.topic(topic).subscribe(lambda d: slow_received.append(d))
+    await client.pubsub.topic(topic).subscribe(callback)
 
-    await nexo.pubsub.topic(topic).publish({"msg": "first"})
-    await wait_for(lambda: len(fast_received) == 1)
-    await wait_for(lambda: len(slow_received) == 1)
+    transport = client._conn._writer.transport
+    transport.pause_reading()
+    await asyncio.gather(*(nexo.pubsub.topic(topic).publish(i) for i in range(TOTAL)))
+    transport.resume_reading()
 
-    # Simulate server-initiated disconnect (as would happen for slow consumer)
-    conn = slow_client._conn
-    conn.drop_connection()
-    await wait_for(lambda: not conn.is_connected, timeout=3.0)
+    await wait_for(lambda: received[-1:] == [TOTAL - 1])
+    assert len(received) == TOTAL
+    client.disconnect()
 
-    # Fast subscriber should still receive messages
-    await nexo.pubsub.topic(topic).publish({"msg": "second"})
-    await wait_for(lambda: len(fast_received) == 2)
-    assert fast_received[1]["msg"] == "second"
+async def test_pubsub_stalled_client_stays_subscribed(nexo: NexoClient):
+    id_ = uuid.uuid4()
+    TOTAL = 16_000
+    payload = "x" * 4096
+    stalled = await NexoClient.connect()
+    received: list[int] = []
+    quiet: list[str] = []
+    fast: list[int] = []
+    busy_topic = nexo.pubsub.topic(f"busy-{id_}")
+    await stalled.pubsub.topic(f"busy-{id_}").subscribe(lambda d: received.append(d["i"]))
+    await stalled.pubsub.topic(f"quiet-{id_}").subscribe(lambda d: quiet.append(d))
+    fast_sub = await busy_topic.subscribe(lambda d: fast.append(d["i"]))
 
-    # Slow client should auto-reconnect and resubscribe
-    await wait_for(lambda: conn.is_connected, timeout=5.0)
-    await asyncio.sleep(0.5)  # allow resubscribe
+    transport = stalled._conn._writer.transport
+    transport.pause_reading()
+    for i in range(0, TOTAL, 500):
+        await asyncio.gather(
+            *(busy_topic.publish({"i": i + k, "payload": payload}) for k in range(500))
+        )
+    await wait_for(lambda: len(fast) == TOTAL)
+    transport.resume_reading()
 
-    await nexo.pubsub.topic(topic).publish({"msg": "after-reconnect"})
-    await wait_for(lambda: any(r.get("msg") == "after-reconnect" for r in slow_received), timeout=5.0)
+    await wait_for(lambda: received[-1:] == [TOTAL - 1], timeout=5.0)
+    assert len(received) < TOTAL
+    assert received == sorted(received)
 
+    await nexo.pubsub.topic(f"quiet-{id_}").publish("still here")
+    await wait_for(lambda: quiet == ["still here"])
     await fast_sub.stop()
-    await slow_sub.stop()
-    slow_client.disconnect()
+    stalled.disconnect()
 
 # Review probes: regression tests reproducing known defects (must fail until fixed)
 

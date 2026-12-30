@@ -296,7 +296,7 @@ export class NexoSession extends EventEmitter {
     socket.on('close', () => this.onSocketClosed(socket));
 
     // SessionHello must be the first frame: it binds session_id and
-    // attaches this socket's pubsub push channel.
+    // attaches this socket's pubsub push queue.
     await this.rpc(
       OP_IDS.sessionHello,
       encodeSessionHello({ sessionId: this.sessionId }),

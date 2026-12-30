@@ -2,10 +2,10 @@ use super::*;
 
 /// Payloads a new subscriber finds waiting: they are queued by `subscribe`.
 fn retained(manager: &PubSubManager, pattern: &str) -> Vec<Bytes> {
-    let (sender, mut receiver) = mpsc::channel(8);
-    manager.connect("reader", sender);
+    let receiver = push_queue(8);
+    manager.connect("reader", receiver.clone());
     manager.subscribe("reader", pattern).unwrap();
-    std::iter::from_fn(|| receiver.try_recv().ok())
+    std::iter::from_fn(|| receiver.try_recv())
         .map(|message| message.payload.clone())
         .collect()
 }
@@ -72,11 +72,11 @@ async fn pubsub_cleanup_expired_retained_background() {
 
     // Verify retained exists
     let client_id = "sub1".to_string();
-    let (tx, mut rx) = mpsc::channel(8192);
-    manager.connect(&client_id, tx);
+    let queue = push_queue(8192);
+    manager.connect(&client_id, queue.clone());
     manager.subscribe(&client_id, topic).unwrap();
 
-    let msg = rx.recv().await.expect("Should receive retained");
+    let msg = queue.recv().await;
     assert_eq!(msg.payload, Bytes::from("old_value"));
 
     // Wait for TTL expiration + background cleanup cycle (60s is too long for test)
@@ -85,11 +85,11 @@ async fn pubsub_cleanup_expired_retained_background() {
 
     // New subscriber should NOT receive expired retained
     let client_id2 = "sub2".to_string();
-    let (tx2, mut rx2) = mpsc::channel(8192);
-    manager.connect(&client_id2, tx2);
+    let queue2 = push_queue(8192);
+    manager.connect(&client_id2, queue2.clone());
     manager.subscribe(&client_id2, topic).unwrap();
 
-    let result = tokio::time::timeout(Duration::from_millis(100), rx2.recv()).await;
+    let result = tokio::time::timeout(Duration::from_millis(100), queue2.recv()).await;
     assert!(result.is_err(), "Should not receive expired retained");
 }
 
