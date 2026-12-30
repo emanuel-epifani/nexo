@@ -12,5 +12,5 @@ step "clippy" && cargo clippy --all-targets -- -D warnings
 step "rust tests" && cargo test
 step "sdk/ts typecheck" && (cd sdk/ts && npx tsc --noEmit)
 step "sdk/ts tests" && (cd sdk/ts && npm test)
-step "sdk/py typecheck" && (cd sdk/py && mypy nexo)
-step "sdk/py tests" && (cd sdk/py && pytest)
+step "sdk/py typecheck" && (cd sdk/py && uv run mypy nexo)
+step "sdk/py tests" && (cd sdk/py && uv run pytest)

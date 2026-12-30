@@ -69,7 +69,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 | task | start here |
 |---|---|
 | understand an op's flow | `protocol.json` op → `dispatch.rs` arm → `manager.rs` → `domain/` |
-| durability, recovery, transactions | `brokers/<broker>/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` (stream: `domain/recipes/` package) |
+| durability, recovery, transactions | `brokers/durable/engine.rs` (Domain trait) → broker `worker.rs` + `domain/storage.rs`/`recipes.rs` (stream: `domain/recipes/` package) |
 | sessions, push fanout, pipelining | `transport/tcp/session.rs`, `connection.rs` |
 | SDK call path | `sdk/*/session.{ts,py}` invoke → `brokers/<broker>.*` stub |
 | which tests exist / are required | `test-matrix.md` (checked by `scripts/check-test-parity.mjs`) |
@@ -97,8 +97,8 @@ node scripts/check-test-parity.mjs # matrix ↔ test parity gate
 cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture
 cd sdk/ts && npm test              # vitest: `unit` project (no server) + `server` project E2E/stress (spawns server on :7654)
 cd sdk/ts && npm run build
-cd sdk/py && pytest                # pytest: tests/unit without server, tests/e2e + tests/stress spawn server on :7654
-cd sdk/py && mypy nexo && uv build
+cd sdk/py && uv run pytest         # pytest: tests/unit without server, tests/e2e + tests/stress spawn server on :7654
+cd sdk/py && uv run mypy nexo && uv build
 node scripts/gen-wire.mjs          # regenerate wire codecs + fixtures
 node scripts/gen-wire.mjs --check  # verify generated files in sync (CI/release gate)
 ```
