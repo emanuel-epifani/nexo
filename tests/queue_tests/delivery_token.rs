@@ -89,42 +89,37 @@ async fn queue_nack_with_stale_token_returns_false() {
 async fn queue_token_changes_on_requeue() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("token_change_{}", Uuid::new_v4());
-    let config = QueueCreateOptions {
-        visibility_timeout_ms: Some(50),
-        max_deliveries: Some(5),
-        ..Default::default()
-    };
-    manager.create_queue(q.clone(), config).await.unwrap();
-
+    manager
+        .create_queue(q.clone(), QueueCreateOptions::default())
+        .await
+        .unwrap();
     manager
         .push(q.clone(), Bytes::from("msg1"), 0)
         .await
         .unwrap();
 
-    // First pop: token = 1
-    let msg1 = manager.pop(&q).await.unwrap().unwrap();
-    let token1 = msg1.delivery_token;
-    assert_eq!(token1, 1, "First delivery token should be 1");
+    let first = manager.pop(&q).await.unwrap().unwrap();
+    assert_eq!(first.delivery_token, 1);
+    assert!(manager
+        .nack(&q, first.id, first.delivery_token, "again".to_string())
+        .await
+        .unwrap());
 
-    // Wait for visibility timeout → message gets requeued
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    // Second pop: token should be different (2)
-    let msg2 = manager.pop(&q).await.unwrap().unwrap();
-    let token2 = msg2.delivery_token;
-    assert_eq!(token2, 2, "Second delivery token should be 2");
-    assert_ne!(token1, token2, "Tokens must differ across deliveries");
-
-    // ACK with old token should fail
+    let second = manager.pop(&q).await.unwrap().unwrap();
+    assert_eq!(second.delivery_token, 2);
     assert!(
-        !manager.ack(&q, msg1.id, token1).await.unwrap(),
-        "ACK with old token should fail"
+        !manager
+            .ack(&q, first.id, first.delivery_token)
+            .await
+            .unwrap(),
+        "ACK with the old token should fail"
     );
-
-    // ACK with current token should succeed
     assert!(
-        manager.ack(&q, msg2.id, token2).await.unwrap(),
-        "ACK with current token should succeed"
+        manager
+            .ack(&q, second.id, second.delivery_token)
+            .await
+            .unwrap(),
+        "ACK with the current token should succeed"
     );
 }
 
@@ -153,117 +148,36 @@ async fn queue_ack_with_zero_token_on_inflight_is_stale() {
 #[tokio::test]
 async fn queue_ack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
-    let q = format!("token_stale_ack_{}", Uuid::new_v4());
-    let config = QueueCreateOptions {
-        visibility_timeout_ms: Some(50),
-        max_deliveries: Some(5),
-        ..Default::default()
-    };
-    manager.create_queue(q.clone(), config).await.unwrap();
+    let (q, old) = short_lease(&manager).await;
+    wait_for_requeue(&manager).await;
+    assert!(!manager.ack(&q, old.id, old.delivery_token).await.unwrap());
 
-    manager
-        .push(q.clone(), Bytes::from("msg1"), 0)
-        .await
-        .unwrap();
-
-    let msg1 = manager.pop(&q).await.unwrap().unwrap();
-    let token1 = msg1.delivery_token;
-
-    // Wait for timeout → process_expired requeues the message
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    // ACK with the old token must fail before the message is repopped
-    assert!(
-        !manager.ack(&q, msg1.id, token1).await.unwrap(),
-        "ACK with old token after requeue should fail"
-    );
-
-    // A new pop assigns a new token; ACK with that token must succeed
-    let msg2 = manager.pop(&q).await.unwrap().unwrap();
-    assert_eq!(msg2.delivery_token, 2, "Second delivery token should be 2");
-    assert!(
-        manager.ack(&q, msg2.id, msg2.delivery_token).await.unwrap(),
-        "ACK with current token should succeed"
-    );
+    let again = next_delivery(&manager, &q).await;
+    assert_eq!((again.id, again.delivery_token), (old.id, 2));
 }
 
 #[tokio::test]
 async fn queue_nack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
-    let q = format!("token_stale_nack_{}", Uuid::new_v4());
-    let config = QueueCreateOptions {
-        visibility_timeout_ms: Some(50),
-        max_deliveries: Some(5),
-        ..Default::default()
-    };
-    manager.create_queue(q.clone(), config).await.unwrap();
-
-    manager
-        .push(q.clone(), Bytes::from("msg1"), 0)
+    let (q, old) = short_lease(&manager).await;
+    wait_for_requeue(&manager).await;
+    assert!(!manager
+        .nack(&q, old.id, old.delivery_token, "stale".to_string())
         .await
-        .unwrap();
+        .unwrap());
 
-    let msg1 = manager.pop(&q).await.unwrap().unwrap();
-    let token1 = msg1.delivery_token;
-
-    // Wait for timeout → process_expired requeues the message
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    // NACK with the old token must fail before the message is repopped
-    assert!(
-        !manager
-            .nack(&q, msg1.id, token1, "stale".to_string())
-            .await
-            .unwrap(),
-        "NACK with old token after requeue should fail"
-    );
-
-    // A new pop assigns a new token; NACK with that token must succeed
-    let msg2 = manager.pop(&q).await.unwrap().unwrap();
-    assert_eq!(msg2.delivery_token, 2, "Second delivery token should be 2");
-    assert!(
-        manager
-            .nack(&q, msg2.id, msg2.delivery_token, "valid".to_string())
-            .await
-            .unwrap(),
-        "NACK with current token should succeed"
-    );
+    let again = next_delivery(&manager, &q).await;
+    assert_eq!((again.id, again.delivery_token), (old.id, 2));
+    assert_eq!(again.failure_reason, None, "the stale NACK left no trace");
 }
 
 #[tokio::test]
 async fn queue_ack_after_expired_lease_fails() {
     let (manager, _tmp) = setup_queue_manager().await;
-    let q = format!("token_expired_ack_{}", Uuid::new_v4());
-    let config = QueueCreateOptions {
-        visibility_timeout_ms: Some(50),
-        max_deliveries: Some(5),
-        ..Default::default()
-    };
-    manager.create_queue(q.clone(), config).await.unwrap();
+    let (q, old) = short_lease(&manager).await;
+    wait_for_expiry(&old).await;
+    assert!(!manager.ack(&q, old.id, old.delivery_token).await.unwrap());
 
-    manager
-        .push(q.clone(), Bytes::from("msg1"), 0)
-        .await
-        .unwrap();
-
-    let msg1 = manager.pop(&q).await.unwrap().unwrap();
-    let token1 = msg1.delivery_token;
-
-    // Wait just enough for the lease to expire but before the timeout task requeues it
-    tokio::time::sleep(Duration::from_millis(80)).await;
-
-    assert!(
-        !manager.ack(&q, msg1.id, token1).await.unwrap(),
-        "ACK after lease expiration should fail"
-    );
-
-    // Give the timeout task time to requeue and redeliver
-    tokio::time::sleep(Duration::from_millis(120)).await;
-
-    let msg2 = manager.pop(&q).await.unwrap().unwrap();
-    assert_eq!(msg2.delivery_token, 2, "Redelivery should have a new token");
-    assert!(
-        manager.ack(&q, msg2.id, msg2.delivery_token).await.unwrap(),
-        "ACK with new token should succeed"
-    );
+    let again = next_delivery(&manager, &q).await;
+    assert_eq!((again.id, again.delivery_token), (old.id, 2));
 }

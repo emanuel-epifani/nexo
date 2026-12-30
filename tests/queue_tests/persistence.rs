@@ -179,7 +179,7 @@ async fn queue_inflight_recovery_timeout() {
                 .unwrap(),
         );
         let config = QueueCreateOptions {
-            visibility_timeout_ms: Some(500), // Short timeout
+            visibility_timeout_ms: Some(500),
             ..Default::default()
         };
         manager.create_queue(q.clone(), config).await.unwrap();
@@ -196,8 +196,6 @@ async fn queue_inflight_recovery_timeout() {
         manager.shutdown().await;
     }
 
-    tokio::time::sleep(Duration::from_millis(600)).await; // Wait for timeout to theoretically pass
-
     {
         let manager2 = std::sync::Arc::new(
             QueueManager::new(std::sync::Arc::new(sys_config.clone()))
@@ -210,16 +208,12 @@ async fn queue_inflight_recovery_timeout() {
         };
         manager2.create_queue(q.clone(), config).await.unwrap();
 
-        // Should be visible again! (Recovery put it in waiting_for_ack, then expired)
-        // Note: Recovery runs, then process_expired runs.
-        // Depending on timing, we might need to wait a tick for process_expired.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-
+        // A lease dies with the process: no need to wait for it to expire.
         let msg = manager2
             .pop(&q)
             .await
             .unwrap()
-            .expect("InFlight message should expire and reappear");
+            .expect("InFlight message should reappear");
         assert_eq!(msg.payload, Bytes::from("job"));
     }
 }
@@ -279,9 +273,6 @@ async fn queue_warm_start_auto_restore() {
                 .await
                 .unwrap(),
         );
-
-        // Wait a bit for warm start to complete
-        tokio::time::sleep(Duration::from_millis(200)).await;
 
         // Verify queues exist (warm start should have restored them)
         assert!(
@@ -351,7 +342,6 @@ async fn queue_corrupted_db_prevents_queue_registration() {
             .push(q.clone(), Bytes::from("survivor"), 0)
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(150)).await;
         manager.shutdown().await;
     }
 
@@ -396,7 +386,6 @@ async fn queue_ready_seq_persists_for_new_pushes() {
                 .unwrap();
         }
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
         manager.shutdown().await;
     }
 
@@ -407,8 +396,6 @@ async fn queue_ready_seq_persists_for_new_pushes() {
                 .await
                 .unwrap(),
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
         manager2
             .create_queue(q.clone(), QueueCreateOptions::default())
             .await
@@ -447,7 +434,7 @@ async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
                 .unwrap(),
         );
         let config = QueueCreateOptions {
-            visibility_timeout_ms: Some(50),
+            visibility_timeout_ms: Some(SHORT_LEASE_MS),
             max_deliveries: Some(5),
             ..Default::default()
         };
@@ -460,16 +447,12 @@ async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
         let msg = manager.pop(&q).await.unwrap().unwrap();
         assert_eq!(msg.payload, Bytes::from("first"));
 
-        // Wait for timeout so the message is requeued with a new ready_seq
-        tokio::time::sleep(Duration::from_millis(150)).await;
-
-        // Push a second message after the requeue
+        wait_for_requeue(&manager).await;
         manager
             .push(q.clone(), Bytes::from("second"), 0)
             .await
             .unwrap();
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
         manager.shutdown().await;
     }
 
@@ -480,8 +463,6 @@ async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
                 .await
                 .unwrap(),
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
         assert_eq!(
             manager2
                 .describe(&q)
@@ -489,7 +470,7 @@ async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
                 .unwrap()
                 .config
                 .visibility_timeout_ms,
-            50
+            SHORT_LEASE_MS
         );
 
         let first = manager2

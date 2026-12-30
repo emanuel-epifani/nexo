@@ -5,9 +5,8 @@ async fn queue_retry_and_dlq() {
     let (manager, _tmp) = setup_queue_manager().await;
     let q = format!("feature_dlq_{}", Uuid::new_v4());
 
-    let visibility_timeout = 100;
     let config = QueueCreateOptions {
-        visibility_timeout_ms: Some(visibility_timeout),
+        visibility_timeout_ms: Some(100),
         max_deliveries: Some(3), // 3 deliveries: pop→timeout→requeue, pop→timeout→requeue, pop→timeout→DLQ
                                  // Logic: attempts >= max_deliveries -> DLQ.
                                  // If max_deliveries = 3:
@@ -26,35 +25,22 @@ async fn queue_retry_and_dlq() {
     let m1 = manager.pop(&q).await.unwrap().unwrap();
     assert_eq!(m1.attempts, 1);
 
-    // Wait for visibility timeout + buffer
-    tokio::time::sleep(Duration::from_millis(visibility_timeout + 50)).await;
-
     // Attempt 2
-    let m2 = manager.pop(&q).await.unwrap().unwrap();
+    let m2 = next_delivery(&manager, &q).await;
     assert_eq!(m2.attempts, 2);
-    tokio::time::sleep(Duration::from_millis(visibility_timeout + 50)).await;
 
     // Attempt 3 (Last)
-    let m3 = manager.pop(&q).await.unwrap().unwrap();
+    let m3 = next_delivery(&manager, &q).await;
     assert_eq!(m3.attempts, 3);
     let msg_id = m3.id;
     assert_eq!(m1.id, msg_id);
     assert_eq!(m2.id, msg_id);
 
-    // Wait for visibility timeout + buffer for actor to wake up and process
-    tokio::time::sleep(Duration::from_millis(visibility_timeout + 150)).await;
-
-    // Attempt 4 -> Should be gone from Main Queue (moved to internal DLQ)
-    // The actor loop should have woken up automatically and moved to DLQ
+    let dlq_msgs = wait_for_dlq(&manager, &q, 1).await;
     assert!(
         manager.pop(&q).await.unwrap().is_none(),
         "Should be moved to DLQ"
     );
-
-    // Verify message is in DLQ using new DLQ methods
-    let (total, dlq_msgs) = manager.peek_dlq(&q, 10, 0).await.unwrap();
-    assert_eq!(total, 1, "Total should be 1");
-    assert_eq!(dlq_msgs.len(), 1, "Should have 1 message in DLQ");
     assert_eq!(dlq_msgs[0].payload, Bytes::from("fail_me"));
     assert_eq!(dlq_msgs[0].id, msg_id);
 
@@ -114,13 +100,7 @@ async fn queue_dlq_delete_and_purge() {
     let _m2 = manager.pop(&q).await.unwrap().unwrap();
     let _m3 = manager.pop(&q).await.unwrap().unwrap();
 
-    // Wait for visibility timeout + buffer for actor to wake up and process
-    tokio::time::sleep(Duration::from_millis(250)).await;
-
-    // Verify all 3 in DLQ (actor should have moved them automatically)
-    let (total, dlq_msgs) = manager.peek_dlq(&q, 10, 0).await.unwrap();
-    assert_eq!(total, 3, "Total should be 3");
-    assert_eq!(dlq_msgs.len(), 3, "Should have 3 messages in DLQ");
+    assert_eq!(wait_for_dlq(&manager, &q, 3).await.len(), 3);
 
     // Test delete_dlq (remove one specific message)
     let deleted = manager.delete_dlq(&q, m1.id).await.unwrap();
@@ -175,20 +155,12 @@ async fn queue_dlq_persistence_after_restart() {
         // Attempt 1 (and only attempt allowed)
         let _ = manager.pop(&q).await.unwrap().unwrap();
 
-        // Wait for visibility timeout + buffer for actor to wake up and process
-        tokio::time::sleep(Duration::from_millis(250)).await;
-
-        // Verify main queue is empty (message moved to internal DLQ by actor)
+        let dlq_msgs = wait_for_dlq(&manager, &q, 1).await;
+        assert_eq!(dlq_msgs[0].payload, Bytes::from("stay_in_dlq"));
         assert!(
             manager.pop(&q).await.unwrap().is_none(),
             "Main queue should be empty"
         );
-
-        // Verify message is in DLQ
-        let (total, dlq_msgs) = manager.peek_dlq(&q, 10, 0).await.unwrap();
-        assert_eq!(total, 1);
-        assert_eq!(dlq_msgs.len(), 1, "Should have 1 message in DLQ");
-        assert_eq!(dlq_msgs[0].payload, Bytes::from("stay_in_dlq"));
         manager.shutdown().await;
     }
 
@@ -199,7 +171,6 @@ async fn queue_dlq_persistence_after_restart() {
                 .await
                 .unwrap(),
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
 
         // Queue should be auto-restored with DLQ messages
         assert!(
@@ -266,7 +237,6 @@ async fn queue_failure_reason_survives_restart() {
                 .await
                 .unwrap(),
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
 
         assert!(
             manager2.exists(&q).await.unwrap(),
@@ -322,15 +292,11 @@ async fn queue_dlq_seq_persists_and_peek_order() {
         let _ = manager.pop(&q).await.unwrap().unwrap();
         let _ = manager.pop(&q).await.unwrap().unwrap();
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
-
         // Verify peek order before restart (most recent first)
-        let (total, dlq_msgs) = manager.peek_dlq(&q, 10, 0).await.unwrap();
-        assert_eq!(total, 2);
+        let dlq_msgs = wait_for_dlq(&manager, &q, 2).await;
         assert_eq!(dlq_msgs[0].payload, Bytes::from("second"));
         assert_eq!(dlq_msgs[1].payload, Bytes::from("first"));
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
         manager.shutdown().await;
     }
 
@@ -341,7 +307,6 @@ async fn queue_dlq_seq_persists_and_peek_order() {
                 .await
                 .unwrap(),
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
 
         assert_eq!(
             manager2.describe(&q).await.unwrap().config.max_deliveries,

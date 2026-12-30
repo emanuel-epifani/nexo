@@ -294,7 +294,7 @@ Each active row must have exactly one Rust integration test.
 - `queue_crash_recovery_messages` - Unacked messages must survive a crash and be consumable after recovery.
 - `queue_fifo_order_survives_restart` - FIFO ordering must survive a restart.
 - `queue_acked_persistence` - Acked messages must never reappear after a restart.
-- `queue_inflight_recovery_timeout` - In-flight messages must be requeued after their visibility timeout post-recovery.
+- `queue_inflight_recovery_timeout` - A message in flight when the broker stops must be available again right after the restart.
 - `queue_warm_start_auto_restore` - A warm start must restore existing queues without manual re-creation.
 - `queue_corrupted_db_prevents_queue_registration` - A corrupted database must prevent the queue from registering instead of starting empty.
 - `queue_ready_seq_persists_for_new_pushes` - The ready sequence must persist so post-restart pushes keep ordering.
