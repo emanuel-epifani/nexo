@@ -52,6 +52,7 @@ import {
   encodeQueueExistsRequest,
   encodeSeekRequest,
   encodeSessionHello,
+  encodeStopWaitingRequest,
   encodeStreamExistsRequest,
   encodeStreamServicePublishRequest,
   encodeSubscribeRequest,
@@ -120,6 +121,8 @@ import {
   type QueueExistsResponse,
   type SeekRequest,
   type SeekResponse,
+  type StopWaitingRequest,
+  type StopWaitingResponse,
   type StreamExistsRequest,
   type StreamExistsResponse,
   type StreamServicePublishRequest,
@@ -192,6 +195,8 @@ export class NexoSession extends EventEmitter {
         this.rpc<NackResponse>(OP_IDS.nack, encodeNackRequest(r), RES_DECODERS.nack, o),
       renewLeases: (r: RenewLeasesRequest, o?: RpcCallOptions) =>
         this.rpc<RenewLeasesResponse>(OP_IDS.renewLeases, encodeRenewLeasesRequest(r), RES_DECODERS.renewLeases, o),
+      stopWaiting: (r: StopWaitingRequest, o?: RpcCallOptions) =>
+        this.rpc<StopWaitingResponse>(OP_IDS.stopWaiting, encodeStopWaitingRequest(r), RES_DECODERS.stopWaiting, o),
       queueExists: (r: QueueExistsRequest, o?: RpcCallOptions) =>
         this.rpc<QueueExistsResponse>(OP_IDS.queueExists, encodeQueueExistsRequest(r), RES_DECODERS.queueExists, o),
       describeQueue: (r: DescribeQueueRequest, o?: RpcCallOptions) =>
@@ -458,14 +463,14 @@ export class NexoSession extends EventEmitter {
   /**
    * Invoke a request, mapping transport/broker errors onto the SDK's public
    * error hierarchy. Signature kept compatible with the old call sites:
-   * `call` receives the per-invocation options (the caller's signal).
+   * `call` receives the per-invocation options.
    */
   async invoke<T>(
     call: (options: RpcCallOptions) => Promise<T>,
-    options?: { timeoutMs?: number; signal?: AbortSignal },
+    options?: { timeoutMs?: number },
   ): Promise<T> {
     if (!this.isConnected) throw new NotConnectedError();
-    return call({ signal: options?.signal, timeoutMs: options?.timeoutMs });
+    return call({ timeoutMs: options?.timeoutMs });
   }
 
   /**

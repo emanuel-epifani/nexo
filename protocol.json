@@ -159,6 +159,8 @@
     "RenewLeasesResponse": {
       "renewed": "u32"
     },
+    "StopWaitingRequest": {},
+    "StopWaitingResponse": {},
     "QueueExistsRequest": {
       "queue": "string"
     },
@@ -496,6 +498,11 @@
       "id": 32,
       "req": "RenewLeasesRequest",
       "res": "RenewLeasesResponse"
+    },
+    "stop_waiting": {
+      "id": 33,
+      "req": "StopWaitingRequest",
+      "res": "StopWaitingResponse"
     },
     "publish": {
       "id": 40,

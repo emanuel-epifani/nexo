@@ -3,6 +3,7 @@
 //! the matching response payload.
 
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::brokers::pub_sub::PubSubMessage;
@@ -22,6 +23,9 @@ use crate::NexoEngine;
 pub struct ConnState {
     pub session: ConnSession,
     pub push_tx: tokio::sync::mpsc::Sender<Arc<PubSubMessage>>,
+    /// Ends the waits of the consumes read so far: each spawned op holds the
+    /// token that was current when its frame arrived.
+    pub stop_waiting: CancellationToken,
 }
 
 // --- errors ---------------------------------------------------------------
@@ -91,6 +95,7 @@ fn is_inline(op: &Op) -> bool {
             | Op::MapClearAll(_)
             | Op::MapClearPrefix(_)
             | Op::QueueExists(_)
+            | Op::StopWaiting(_)
             | Op::Publish(_)
             | Op::Subscribe(_)
             | Op::Unsubscribe(_)
@@ -106,7 +111,7 @@ pub fn is_inline_op(op: &Op) -> bool {
 pub async fn dispatch(
     engine: &NexoEngine,
     sessions: &SessionRegistry,
-    conn: &ConnState,
+    conn: &mut ConnState,
     op: Op,
 ) -> (u8, bytes::Bytes) {
     match run(engine, sessions, conn, op).await {
@@ -140,7 +145,7 @@ fn identity(
 async fn run(
     engine: &NexoEngine,
     sessions: &SessionRegistry,
-    conn: &ConnState,
+    conn: &mut ConnState,
     op: Op,
 ) -> Result<Payload, ErrorDetail> {
     match op {
@@ -236,7 +241,12 @@ async fn run(
         Op::Consume(req) => {
             let messages = engine
                 .queue
-                .consume_batch(req.queue, Some(req.batch_size as usize), Some(req.wait_ms as u64))
+                .consume_batch_until(
+                    req.queue,
+                    Some(req.batch_size as usize),
+                    Some(req.wait_ms as u64),
+                    &conn.stop_waiting,
+                )
                 .await
                 .map_err(detail)?;
             let messages = messages
@@ -273,6 +283,10 @@ async fn run(
                 .await
                 .map_err(detail)?;
             Ok(Payload::Nack(NackResponse { found }))
+        }
+        Op::StopWaiting(_) => {
+            std::mem::take(&mut conn.stop_waiting).cancel();
+            Ok(Payload::StopWaiting(StopWaitingResponse {}))
         }
         Op::RenewLeases(req) => {
             let leases = req

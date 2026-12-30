@@ -329,6 +329,19 @@ impl QueueManager {
         max: Option<usize>,
         wait_ms: Option<u64>,
     ) -> Result<Vec<Message>, BrokerError> {
+        self.consume_batch_until(queue_name, max, wait_ms, &CancellationToken::new())
+            .await
+    }
+
+    /// `consume_batch` whose wait also ends when `stop` is cancelled. Messages
+    /// already leased by then are still returned.
+    pub async fn consume_batch_until(
+        &self,
+        queue_name: String,
+        max: Option<usize>,
+        wait_ms: Option<u64>,
+        stop: &CancellationToken,
+    ) -> Result<Vec<Message>, BrokerError> {
         let max_val = max.unwrap_or(self.config.default_batch_size);
         let wait_val = wait_ms.unwrap_or(self.config.default_wait_ms);
         if max_val == 0 {
@@ -370,6 +383,7 @@ impl QueueManager {
                 // the resubmission then fails NOT_FOUND.
                 _ = watcher.changed() => continue,
                 _ = tokio::time::sleep(remaining) => return Ok(Vec::new()),
+                _ = stop.cancelled() => return Ok(Vec::new()),
             }
         }
     }

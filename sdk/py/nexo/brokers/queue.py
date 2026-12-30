@@ -264,6 +264,14 @@ class QueueCommands:
         )
 
     @staticmethod
+    def stop_waiting(session: NexoSession) -> None:
+        """End every waiting consume of this connection: subscriptions still
+        active just ask again."""
+        session.invoke_fire_and_forget(
+            session.queue.StopWaiting, wire_codec.StopWaitingRequest()
+        )
+
+    @staticmethod
     async def peek_dlq(
         session: NexoSession,
         name: str,
@@ -404,7 +412,6 @@ class QueueSubscription(Generic[T]):
         self._renew_interval = max(1, visibility_timeout_ms // 3) / 1000.0
         self._active = False
         self._loop_task: asyncio.Task[None] | None = None
-        self._consume_task: asyncio.Task[list[dict[str, Any]]] | None = None
         self._terminal_error: BaseException | None = None
         self._callbacks: set[asyncio.Task[None]] = set()
         self._slot_freed = asyncio.Event()
@@ -437,8 +444,8 @@ class QueueSubscription(Generic[T]):
 
     async def stop(self) -> None:
         self._active = False
-        if self._consume_task is not None and not self._consume_task.done():
-            self._consume_task.cancel()
+        # The last request is awaited, not dropped: it may already carry messages.
+        QueueCommands.stop_waiting(self._session)
         if self._loop_task is None:
             return
         stop_timeout_ms = self._limits.stop_timeout_ms
@@ -466,7 +473,6 @@ class QueueSubscription(Generic[T]):
                 await self._wait_for_slot()
         finally:
             self._active = False
-            self._consume_task = None
             renewal.cancel()
             for callback in self._callbacks:
                 callback.cancel()
@@ -490,24 +496,16 @@ class QueueSubscription(Generic[T]):
                 continue
 
             try:
-                self._consume_task = asyncio.create_task(
-                    QueueCommands.consume(
-                        self._session,
-                        self._queue_name,
-                        free_slots,
-                        self._limits.wait_ms,
-                    )
+                messages = await QueueCommands.consume(
+                    self._session,
+                    self._queue_name,
+                    free_slots,
+                    self._limits.wait_ms,
                 )
-                messages = await self._consume_task
-                self._consume_task = None
                 for message in messages:
                     task = asyncio.create_task(self._process(message))
                     self._callbacks.add(task)
                     task.add_done_callback(self._free_slot)
-            except asyncio.CancelledError:
-                if not self._active:
-                    break
-                raise
             except (
                 ConnectionClosedError,
                 NotConnectedError,

@@ -106,6 +106,9 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `queue_redelivery_after_callback_failure` - A callback failure must cause redelivery to the same live subscription.
 - `queue_stop_cancels_long_poll` - stop() must return quickly even while long-polling an empty queue.
 - `queue_stop_after_last_callback` - stop() called as soon as the last callback ends must not leave a new long poll behind.
+- `queue_stop_leaves_no_waiter` - After stop() the next message must reach another consumer at once, not a request left waiting on the server.
+- `queue_stop_under_load_delays_nothing` - Messages already handed over when stop() arrives must be processed, so none waits for its visibility timeout.
+- `queue_stop_spares_other_subscriptions` - Stopping a subscription must not stop the others on the same connection.
 - `queue_slow_callback_runs_once` - A callback longer than the visibility timeout must run once and never reach the DLQ.
 - `queue_slow_callback_leaves_others_running` - A slow callback must take only its own slot while the other messages go on.
 - `queue_stuck_callback_gives_message_back` - A callback over the time limit must stop renewing its lease, so the message is delivered again.
@@ -421,4 +424,5 @@ Each active row must have exactly one Rust integration test.
 
 ### Connection
 
+- `conn_stop_waiting_ends_long_polls` - StopWaiting must answer the waiting consumes of its connection, which then take no message.
 - `conn_answered_requests_free_memory` - A long-lived connection must not keep memory for requests it has already answered.

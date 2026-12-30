@@ -158,6 +158,60 @@ it('queue_stop_after_last_callback', async () => {
     await nexo.queue.delete(qName);
 });
 
+it('queue_stop_leaves_no_waiter', async () => {
+    const qName = `queue-stop-waiter-${randomUUID()}`;
+    const q = await createQueue(qName);
+    const idle = await q.subscribe(() => { });
+    await new Promise(r => setTimeout(r, 200));
+    await idle.stop();
+
+    await q.push('next');
+    const received: string[] = [];
+    const sub = await q.subscribe(data => { received.push(data); });
+    await waitFor(() => expect(received).toEqual(['next']), { timeout: 2000 });
+    await sub.stop();
+    await nexo.queue.delete(qName);
+});
+
+it('queue_stop_under_load_delays_nothing', async () => {
+    const qName = `queue-stop-load-${randomUUID()}`;
+    const q = await createQueue(qName);
+    await q.pushBatch(Array.from({ length: 1000 }, (_, i) => ({ data: i })));
+
+    const received: number[] = [];
+    const work = async (i: number) => {
+        await new Promise(r => setTimeout(r, 1));
+        received.push(i);
+    };
+    for (let round = 1; round <= 10; round++) {
+        const sub = await q.subscribe(work);
+        await waitFor(() => expect(received.length).toBeGreaterThan(round * 40), { interval: 1 });
+        await sub.stop();
+    }
+    const last = await q.subscribe(work);
+    await waitFor(() => expect(new Set(received).size).toBe(1000), { timeout: 5000 });
+    await last.stop();
+
+    expect(received.length).toBe(1000);
+    await nexo.queue.delete(qName);
+});
+
+it('queue_stop_spares_other_subscriptions', async () => {
+    const qName = `queue-stop-spares-${randomUUID()}`;
+    const q = await createQueue(qName);
+    const received: string[] = [];
+    const kept = await q.subscribe(data => { received.push(data); });
+    const stopped = await q.subscribe(() => { });
+    await new Promise(r => setTimeout(r, 200));
+    await stopped.stop();
+
+    await q.push('still here');
+    await waitFor(() => expect(received).toEqual(['still here']), { timeout: 2000 });
+    expect(kept.active).toBe(true);
+    await kept.stop();
+    await nexo.queue.delete(qName);
+});
+
 it('queue_slow_callback_runs_once', async () => {
     const qName = `queue-slow-callback-${randomUUID()}`;
     const q = await createQueue(qName, { visibilityTimeoutMs: 600, maxDeliveries: 1 });

@@ -6,7 +6,6 @@ import uuid
 from nexo import (
     NexoClient,
 )
-from tests.utils.limits import subscribe_queue_with_limits
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
@@ -74,22 +73,15 @@ async def test_queue_dlq_workflow(nexo: NexoClient):
     await q.push({"order": "order3"})
 
     received: list = []
-    OLD_CONSUME_WAIT_MS = 100
 
     async def fail_cb(msg):
         received.append(msg)
         raise Exception("Simulated processing error")
 
-    sub = await subscribe_queue_with_limits(
-        q,
-        fail_cb,
-        wait_ms=OLD_CONSUME_WAIT_MS,
-    )
+    sub = await q.subscribe(fail_cb)
 
     await wait_for(lambda: len(received) == 3)
     await sub.stop()
-
-    await asyncio.sleep((OLD_CONSUME_WAIT_MS + 100) / 1000.0)
 
     async def check_dlq():
         dlq_result = await q.dlq.peek(limit=10)

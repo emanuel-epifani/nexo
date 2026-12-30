@@ -91,6 +91,7 @@ _QUEUE_METHODS = {
     "Ack": "ack",
     "Nack": "nack",
     "RenewLeases": "renew_leases",
+    "StopWaiting": "stop_waiting",
     "QueueExists": "queue_exists",
     "DescribeQueue": "describe_queue",
     "DeleteQueue": "delete_queue",

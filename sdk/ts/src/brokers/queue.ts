@@ -1,7 +1,7 @@
 import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { DEFAULT_CONFIG } from '../config';
-import { ConnectionClosedError, ProtocolError, RequestTimeoutError, RequestCancelledError } from '../errors';
+import { ConnectionClosedError, ProtocolError, RequestTimeoutError } from '../errors';
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
 import { decodeData, encodeData } from '../data';
@@ -124,12 +124,12 @@ const QueueCommands = {
       items: items.map(item => ({ payload: encodeData(item.data), priority: item.options?.priority })),
     }, o)),
 
-  consume: async <T>(session: NexoSession, name: string, batchSize: number, waitMs: number, signal?: AbortSignal): Promise<QueueDelivery<T>[]> => {
+  consume: async <T>(session: NexoSession, name: string, batchSize: number, waitMs: number): Promise<QueueDelivery<T>[]> => {
     const res = await session.invoke(o => session.clients.queue.consume({
       queue: name,
       batchSize,
       waitMs,
-    }, o), { timeoutMs: waitMs + CONSUME_TIMEOUT_MARGIN_MS, signal });
+    }, o), { timeoutMs: waitMs + CONSUME_TIMEOUT_MARGIN_MS });
     return res.messages.map(m => ({
       id: hexId(m.id),
       deliveryToken: m.deliveryToken,
@@ -157,6 +157,10 @@ const QueueCommands = {
       queue: name,
       leases: leases.map(lease => ({ id: unhexId(lease.id), deliveryToken: lease.deliveryToken })),
     }, o)),
+
+  /** Ends every waiting consume of this connection: subscriptions still active just ask again. */
+  stopWaiting: (session: NexoSession) =>
+    session.invokeFireAndForget(o => session.clients.queue.stopWaiting({}, o)),
 
   peekDLQ: async <T>(session: NexoSession, name: string, limit: number, offset: number): Promise<{ total: number, items: { id: string, data: T, attempts: number, failureReason: string }[] }> => {
     const res = await session.invoke(o => session.clients.queue.peekDlq({
@@ -266,7 +270,6 @@ interface RenewedLease extends QueueLease {
 class QueueSubscription<T> {
   active = false;
   private loopPromise: Promise<void> = Promise.resolve();
-  private abortController: AbortController | null = null;
   private terminalError: unknown = null;
   private runningCallbacks = 0;
   private onSlotFreed: (() => void) | null = null;
@@ -304,7 +307,8 @@ class QueueSubscription<T> {
 
   async stop(): Promise<void> {
     this.active = false;
-    this.abortController?.abort();
+    // The last request is awaited, not dropped: it may already carry messages.
+    QueueCommands.stopWaiting(this.session);
     const { stopTimeoutMs } = this.limits;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -340,14 +344,10 @@ class QueueSubscription<T> {
       }
 
       try {
-        this.abortController = new AbortController();
-        const messages = await QueueCommands.consume<T>(this.session, this.queueName, freeSlots, this.limits.waitMs, this.abortController.signal);
-        this.abortController = null;
+        const messages = await QueueCommands.consume<T>(this.session, this.queueName, freeSlots, this.limits.waitMs);
         for (const message of messages) void this.process(message);
       } catch (e: any) {
-        this.abortController = null;
         if (!this.active) break;
-        if (e instanceof RequestCancelledError) break;
         if (!this.session.isConnected || e instanceof ConnectionClosedError || e instanceof RequestTimeoutError || e.code === 'ECONNRESET') {
           await new Promise(r => setTimeout(r, DEFAULT_CONFIG.connection.backoff.short));
           continue;

@@ -1,6 +1,5 @@
 import { it, expect } from 'vitest';
 import { createQueue, nexo } from '../../nexo';
-import { subscribeQueueWithLimits } from '../../utils/limits';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
@@ -76,21 +75,14 @@ it('queue_dlq_workflow', async () => {
     await q.push({ order: 'order3' });
 
     // Consume messages but don't ack (simulate failure)
-    const OLD_CONSUME_WAIT_MS = 100;
-
     const received: any[] = [];
-    const sub = await subscribeQueueWithLimits(q, async (msg) => {
+    const sub = await q.subscribe(async (msg) => {
         received.push(msg);
         throw new Error('Simulated processing error');
-    }, { waitMs: OLD_CONSUME_WAIT_MS });
+    });
 
     await waitFor(() => expect(received.length).toBe(3));
     await sub.stop();
-
-    // Wait for old consume(waitMs=100) to expire on server before proceeding.
-    // Calculated delay: waitMs + margin. Not arbitrary — prevents old waiter from
-    // stealing the replayed message and NACKing it back to DLQ.
-    await new Promise(r => setTimeout(r, OLD_CONSUME_WAIT_MS + 100));
 
     // 1. Peek DLQ - should have 3 messages
     let dlqResult;

@@ -198,7 +198,7 @@ A stuck callback keeps its slot until it returns, because the SDK cannot kill it
 Synchronous code that blocks the process for longer than `visibilityTimeoutMs` also blocks the SDK, so the message is delivered again while you are still working on it. Move that work to a worker thread or process.
 :::
 
-`stop()` takes no new messages and waits up to 5 seconds for the callbacks already running. If one does not finish in time, `stop()` fails visibly.
+`stop()` asks for no more messages and waits up to 5 seconds for the callbacks to finish, including those for messages the server was already sending. If one does not finish in time, `stop()` fails visibly.
 
 Delivery is **at-least-once**: after a crash the same message can arrive twice, so make callbacks safe to repeat.
 

@@ -369,6 +369,18 @@
     "wire": "ee6b2800"
   },
   {
+    "name": "StopWaitingRequest",
+    "type": "StopWaitingRequest",
+    "json": {},
+    "wire": ""
+  },
+  {
+    "name": "StopWaitingResponse",
+    "type": "StopWaitingResponse",
+    "json": {},
+    "wire": ""
+  },
+  {
     "name": "QueueExistsRequest",
     "type": "QueueExistsRequest",
     "json": {

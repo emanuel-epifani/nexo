@@ -366,6 +366,14 @@ class RenewLeasesResponse:
     renewed: int = 0
 
 @dataclass
+class StopWaitingRequest:
+    pass
+
+@dataclass
+class StopWaitingResponse:
+    pass
+
+@dataclass
 class QueueExistsRequest:
     queue: str = ""
 
@@ -1005,6 +1013,18 @@ def decode_renew_leases_response(c: Cursor) -> RenewLeasesResponse:
     return RenewLeasesResponse(
         renewed=c.read_u32(),
     )
+
+def encode_stop_waiting_request(w: Writer, v: StopWaitingRequest) -> None:
+    return
+
+def decode_stop_waiting_request(c: Cursor) -> StopWaitingRequest:
+    return StopWaitingRequest()
+
+def encode_stop_waiting_response(w: Writer, v: StopWaitingResponse) -> None:
+    return
+
+def decode_stop_waiting_response(c: Cursor) -> StopWaitingResponse:
+    return StopWaitingResponse()
 
 def encode_queue_exists_request(w: Writer, v: QueueExistsRequest) -> None:
     w.put_string(v.queue)
@@ -1679,6 +1699,7 @@ OP_IDS = {
     "delete_dlq": 30,
     "purge_dlq": 31,
     "renew_leases": 32,
+    "stop_waiting": 33,
     "publish": 40,
     "subscribe": 41,
     "unsubscribe": 42,
@@ -1720,6 +1741,7 @@ RES_DECODERS = {
     "delete_dlq": decode_delete_dlq_response,
     "purge_dlq": decode_purge_dlq_response,
     "renew_leases": decode_renew_leases_response,
+    "stop_waiting": decode_stop_waiting_response,
     "publish": decode_publish_response,
     "subscribe": decode_subscribe_response,
     "unsubscribe": decode_unsubscribe_response,
@@ -1773,6 +1795,8 @@ TYPE_DECODERS: dict[str, Callable[[Cursor], Any]] = {
     "QueueLease": decode_queue_lease,
     "RenewLeasesRequest": decode_renew_leases_request,
     "RenewLeasesResponse": decode_renew_leases_response,
+    "StopWaitingRequest": decode_stop_waiting_request,
+    "StopWaitingResponse": decode_stop_waiting_response,
     "QueueExistsRequest": decode_queue_exists_request,
     "QueueExistsResponse": decode_queue_exists_response,
     "DescribeQueueRequest": decode_describe_queue_request,
@@ -1869,6 +1893,8 @@ TYPE_ENCODERS: dict[str, Callable[[Writer, Any], None]] = {
     "QueueLease": encode_queue_lease,
     "RenewLeasesRequest": encode_renew_leases_request,
     "RenewLeasesResponse": encode_renew_leases_response,
+    "StopWaitingRequest": encode_stop_waiting_request,
+    "StopWaitingResponse": encode_stop_waiting_response,
     "QueueExistsRequest": encode_queue_exists_request,
     "QueueExistsResponse": encode_queue_exists_response,
     "DescribeQueueRequest": encode_describe_queue_request,

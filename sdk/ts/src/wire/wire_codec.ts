@@ -923,6 +923,48 @@ export function encodeRenewLeasesResponse(v: RenewLeasesResponse): Buffer {
   return w.finish();
 }
 
+export interface StopWaitingRequest {
+  // empty message
+}
+
+export function writeStopWaitingRequest(w: Writer, v: StopWaitingRequest): void {
+  void w; void v;
+}
+
+export function decodeStopWaitingRequest(c: Cursor): StopWaitingRequest {
+  void c;
+  return {
+
+  };
+}
+
+export function encodeStopWaitingRequest(v: StopWaitingRequest): Buffer {
+  const w = new Writer();
+  writeStopWaitingRequest(w, v);
+  return w.finish();
+}
+
+export interface StopWaitingResponse {
+  // empty message
+}
+
+export function writeStopWaitingResponse(w: Writer, v: StopWaitingResponse): void {
+  void w; void v;
+}
+
+export function decodeStopWaitingResponse(c: Cursor): StopWaitingResponse {
+  void c;
+  return {
+
+  };
+}
+
+export function encodeStopWaitingResponse(v: StopWaitingResponse): Buffer {
+  const w = new Writer();
+  writeStopWaitingResponse(w, v);
+  return w.finish();
+}
+
 export interface QueueExistsRequest {
   queue: string;
 }
@@ -2394,6 +2436,7 @@ export const OP_IDS = {
   deleteDlq: 30,
   purgeDlq: 31,
   renewLeases: 32,
+  stopWaiting: 33,
   publish: 40,
   subscribe: 41,
   unsubscribe: 42,
@@ -2437,6 +2480,7 @@ export const RES_DECODERS = {
   deleteDlq: decodeDeleteDlqResponse,
   purgeDlq: decodePurgeDlqResponse,
   renewLeases: decodeRenewLeasesResponse,
+  stopWaiting: decodeStopWaitingResponse,
   publish: decodePublishResponse,
   subscribe: decodeSubscribeResponse,
   unsubscribe: decodeUnsubscribeResponse,
@@ -2490,6 +2534,8 @@ export const TYPE_DECODERS = {
   QueueLease: decodeQueueLease,
   RenewLeasesRequest: decodeRenewLeasesRequest,
   RenewLeasesResponse: decodeRenewLeasesResponse,
+  StopWaitingRequest: decodeStopWaitingRequest,
+  StopWaitingResponse: decodeStopWaitingResponse,
   QueueExistsRequest: decodeQueueExistsRequest,
   QueueExistsResponse: decodeQueueExistsResponse,
   DescribeQueueRequest: decodeDescribeQueueRequest,
@@ -2586,6 +2632,8 @@ export const TYPE_WRITERS = {
   QueueLease: writeQueueLease,
   RenewLeasesRequest: writeRenewLeasesRequest,
   RenewLeasesResponse: writeRenewLeasesResponse,
+  StopWaitingRequest: writeStopWaitingRequest,
+  StopWaitingResponse: writeStopWaitingResponse,
   QueueExistsRequest: writeQueueExistsRequest,
   QueueExistsResponse: writeQueueExistsResponse,
   DescribeQueueRequest: writeDescribeQueueRequest,

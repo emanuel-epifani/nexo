@@ -43,7 +43,12 @@ impl TestConnection {
     }
 
     /// Send `count` copies of a request at once and wait for every response.
-    async fn request_many(&mut self, op: u8, body: &[u8], count: usize) {
+    async fn request_many(&mut self, op: u8, body: &[u8], count: usize) -> Vec<Vec<u8>> {
+        self.send_many(op, body, count).await;
+        self.receive_many(count).await
+    }
+
+    async fn send_many(&mut self, op: u8, body: &[u8], count: usize) {
         let mut frames = Vec::new();
         for id in 0..count {
             let mut header = PayloadWriter::with_capacity(FRAME_HEADER_SIZE);
@@ -58,7 +63,10 @@ impl TestConnection {
             frames.extend_from_slice(body);
         }
         self.socket.write_all(&frames).await.expect("send requests");
+    }
 
+    async fn receive_many(&mut self, count: usize) -> Vec<Vec<u8>> {
+        let mut bodies = Vec::with_capacity(count);
         for _ in 0..count {
             let mut header = [0; FRAME_HEADER_SIZE];
             self.socket.read_exact(&mut header).await.expect("response header");
@@ -66,8 +74,11 @@ impl TestConnection {
             let len = u32::from_be_bytes([header[7], header[8], header[9], header[10]]);
             let mut body = vec![0; len as usize];
             self.socket.read_exact(&mut body).await.expect("response body");
+            bodies.push(body);
         }
+        bodies
     }
 }
 
 mod memory;
+mod stop_waiting;

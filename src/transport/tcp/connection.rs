@@ -9,6 +9,7 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
+use tokio_util::sync::CancellationToken;
 
 use crate::brokers::pub_sub::PubSubMessage;
 use crate::config::ServerConfig;
@@ -70,9 +71,10 @@ pub async fn handle_connection(
         }
     });
 
-    let conn = ConnState {
+    let mut conn = ConnState {
         session: ConnSession::default(),
         push_tx,
+        stop_waiting: CancellationToken::new(),
     };
     let mut request_set = tokio::task::JoinSet::new();
     let mut result = Ok(());
@@ -117,7 +119,7 @@ pub async fn handle_connection(
 
                 if inline {
                     let (meta, body) =
-                        dispatch(&engine, &sessions, &conn, op).await;
+                        dispatch(&engine, &sessions, &mut conn, op).await;
                     if outbound_tx
                         .send(OutboundFrame::Response { id, meta, body })
                         .await
@@ -129,11 +131,11 @@ pub async fn handle_connection(
                     let outbound_tx = outbound_tx.clone();
                     let engine = Arc::clone(&engine);
                     let sessions = Arc::clone(&sessions);
-                    let conn = conn.clone();
+                    let mut conn = conn.clone();
                     // A finished task keeps its memory until it is joined.
                     while request_set.try_join_next().is_some() {}
                     request_set.spawn(async move {
-                        let (meta, body) = dispatch(&engine, &sessions, &conn, op).await;
+                        let (meta, body) = dispatch(&engine, &sessions, &mut conn, op).await;
                         let _ = outbound_tx
                             .send(OutboundFrame::Response { id, meta, body })
                             .await;

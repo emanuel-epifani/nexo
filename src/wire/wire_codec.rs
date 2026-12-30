@@ -912,6 +912,32 @@ pub fn decode_renew_leases_response(c: &mut PayloadCursor) -> Result<RenewLeases
 }
 
 #[derive(Debug, Clone)]
+pub struct StopWaitingRequest {
+}
+
+pub fn encode_stop_waiting_request(w: &mut PayloadWriter, v: &StopWaitingRequest) {
+    let _ = (w, v);
+}
+
+pub fn decode_stop_waiting_request(c: &mut PayloadCursor) -> Result<StopWaitingRequest, ParseError> {
+    let _ = c;
+    Ok(StopWaitingRequest {})
+}
+
+#[derive(Debug, Clone)]
+pub struct StopWaitingResponse {
+}
+
+pub fn encode_stop_waiting_response(w: &mut PayloadWriter, v: &StopWaitingResponse) {
+    let _ = (w, v);
+}
+
+pub fn decode_stop_waiting_response(c: &mut PayloadCursor) -> Result<StopWaitingResponse, ParseError> {
+    let _ = c;
+    Ok(StopWaitingResponse {})
+}
+
+#[derive(Debug, Clone)]
 pub struct QueueExistsRequest {
     pub queue: String,
 }
@@ -2136,6 +2162,7 @@ pub enum Op {
     DeleteDlq(DeleteDlqRequest),
     PurgeDlq(PurgeDlqRequest),
     RenewLeases(RenewLeasesRequest),
+    StopWaiting(StopWaitingRequest),
     Publish(PublishRequest),
     Subscribe(SubscribeRequest),
     Unsubscribe(UnsubscribeRequest),
@@ -2177,6 +2204,7 @@ pub enum ResPayload {
     DeleteDlq(DeleteDlqResponse),
     PurgeDlq(PurgeDlqResponse),
     RenewLeases(RenewLeasesResponse),
+    StopWaiting(StopWaitingResponse),
     Publish(PublishResponse),
     Subscribe(SubscribeResponse),
     Unsubscribe(UnsubscribeResponse),
@@ -2220,6 +2248,7 @@ pub fn decode_op(opcode: u8, payload: Bytes) -> Result<Op, ParseError> {
         30 => Ok(Op::DeleteDlq(decode_delete_dlq_request(&mut c)?)),
         31 => Ok(Op::PurgeDlq(decode_purge_dlq_request(&mut c)?)),
         32 => Ok(Op::RenewLeases(decode_renew_leases_request(&mut c)?)),
+        33 => Ok(Op::StopWaiting(decode_stop_waiting_request(&mut c)?)),
         40 => Ok(Op::Publish(decode_publish_request(&mut c)?)),
         41 => Ok(Op::Subscribe(decode_subscribe_request(&mut c)?)),
         42 => Ok(Op::Unsubscribe(decode_unsubscribe_request(&mut c)?)),
@@ -2266,6 +2295,7 @@ pub fn encode_res(p: &ResPayload) -> Bytes {
         ResPayload::DeleteDlq(v) => encode_delete_dlq_response(&mut w, v),
         ResPayload::PurgeDlq(v) => encode_purge_dlq_response(&mut w, v),
         ResPayload::RenewLeases(v) => encode_renew_leases_response(&mut w, v),
+        ResPayload::StopWaiting(v) => encode_stop_waiting_response(&mut w, v),
         ResPayload::Publish(v) => encode_publish_response(&mut w, v),
         ResPayload::Subscribe(v) => encode_subscribe_response(&mut w, v),
         ResPayload::Unsubscribe(v) => encode_unsubscribe_response(&mut w, v),
@@ -2326,6 +2356,8 @@ pub fn fixture_roundtrip(name: &str, data: &[u8]) -> Option<Vec<u8>> {
         "QueueLease" => encode_queue_lease(&mut w, &decode_queue_lease(&mut c).ok()?),
         "RenewLeasesRequest" => encode_renew_leases_request(&mut w, &decode_renew_leases_request(&mut c).ok()?),
         "RenewLeasesResponse" => encode_renew_leases_response(&mut w, &decode_renew_leases_response(&mut c).ok()?),
+        "StopWaitingRequest" => encode_stop_waiting_request(&mut w, &decode_stop_waiting_request(&mut c).ok()?),
+        "StopWaitingResponse" => encode_stop_waiting_response(&mut w, &decode_stop_waiting_response(&mut c).ok()?),
         "QueueExistsRequest" => encode_queue_exists_request(&mut w, &decode_queue_exists_request(&mut c).ok()?),
         "QueueExistsResponse" => encode_queue_exists_response(&mut w, &decode_queue_exists_response(&mut c).ok()?),
         "DescribeQueueRequest" => encode_describe_queue_request(&mut w, &decode_describe_queue_request(&mut c).ok()?),
