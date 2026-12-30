@@ -14,7 +14,7 @@ pub struct SystemStreamConfig {
     /// the engine is assembled.
     pub fetch_response_bytes: usize,
     /// Memory for recent blocks, shared by all streams. Groups that fall
-    /// further behind read from disk.
+    /// further behind read from disk. Not an env variable: only tests change it.
     pub block_cache_bytes: usize,
     /// Periodic retention pass interval.
     pub retention_check_interval_ms: u64,
@@ -68,10 +68,7 @@ impl SystemStreamConfig {
                 "STREAM_FETCH_RESPONSE_BYTES",
                 default.fetch_response_bytes,
             ),
-            block_cache_bytes: crate::config::get_env(
-                "STREAM_BLOCK_CACHE_BYTES",
-                default.block_cache_bytes,
-            ),
+            block_cache_bytes: default.block_cache_bytes,
             retention_check_interval_ms: crate::config::get_env(
                 "STREAM_RETENTION_CHECK_MS",
                 default.retention_check_interval_ms,

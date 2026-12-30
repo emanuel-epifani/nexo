@@ -78,5 +78,4 @@ docker run -p 7654:7654 -e MAX_PAYLOAD_SIZE=52428800 emanuelepifani/nexo  # 50MB
 | `QUEUE_ROOT_PERSISTENCE_PATH` | `./data/queues` | Queue data directory |
 | `STREAM_ROOT_PERSISTENCE_PATH` | `./data/streams` | Stream data directory |
 | `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands per shard before publish backpressure |
-| `STREAM_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Memory for recent stream events |
 | `PUBSUB_ROOT_PERSISTENCE_PATH` | `./data/pubsub` | Pub/Sub data directory |

@@ -526,7 +526,7 @@ Who is working on what — leases, members, ready keys — lives in memory, so a
 
 ### Memory
 
-- **Recent events** are served from a cache shared by all streams (`STREAM_BLOCK_CACHE_BYTES`). A group that falls further behind reads from disk through a separate read-only connection of its shard, so publishers do not wait for its reads. Each group reads ahead by about 8 MB, so when many groups lag at different points of large streams, a bigger cache saves repeated disk reads.
+- **Recent events** are served from a 64 MiB cache shared by all streams. A group that falls further behind reads from disk through a separate read-only connection of its shard, so publishers do not wait for its reads.
 - **Unresolved events** take 16–32 bytes each in every group that has read past them: events being processed, plus those queued behind a key that is busy, waiting for a retry or parked in the DLS. A key left parked under heavy traffic therefore keeps growing until its events are replayed, deleted or removed by retention.
 - A group stops reading ahead at 65,536 keys with unresolved events and resumes as they are confirmed. Parked keys do not count.
 
@@ -562,7 +562,6 @@ Global, set at server startup.
 | `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands per shard before publishers wait for capacity |
 | `STREAM_STORAGE_QUEUE_MAX_BYTES` | `268435456` (256MB) | Byte bound on queued command payloads, split evenly over the shards |
 | `STREAM_FETCH_RESPONSE_BYTES` | `10485760` (10MB) | Max encoded size of one FETCH response |
-| `STREAM_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Memory for recent events, shared by all streams |
 | `STREAM_RETENTION_CHECK_MS` | `600000` (10min) | Retention task interval |
 | `STREAM_DEFAULT_RETENTION_BYTES` | `1073741824` (1GB) | Default `maxBytes` if SDK omits it |
 | `STREAM_DEFAULT_RETENTION_AGE_MS` | `604800000` (7 days) | Default `maxAgeMs` if SDK omits it |
