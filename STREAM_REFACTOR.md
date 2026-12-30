@@ -660,7 +660,8 @@ differenze, specialmente per il publish che non invia ACK di consumo.
 
 ## 13. Log a blocchi e stato dei gruppi in memoria
 
-Sostituisce il modello D. SQLite, WAL NORMAL e un solo writer restano. Protocollo
+Sostituisce il modello D. SQLite e WAL NORMAL restano; il writer unico è diventato
+uno per shard (§14). Protocollo
 e API pubbliche invariati. **Schema incompatibile**: il database porta un numero
 di versione e il broker si rifiuta di partire se non corrisponde.
 
@@ -775,3 +776,54 @@ nessun sorpasso dentro una chiave.
 
 Resta da fare, su una macchina con Docker: il confronto con NATS e Queen in
 `benches/`.
+
+## 14. Quattro database per stream e code
+
+SQLite ammette un solo writer per file, e quel writer era il collo di bottiglia
+di entrambi i broker. Ora il nome della risorsa sceglie uno di quattro file.
+
+```
+ STREAM  shard-N ─┬─ writer   publish, ack
+                  └─ lettore  solo ciò che non è più in cache
+
+ CODA    shard-N ─── writer   push, consume, ack: sono tutte scritture
+```
+
+La cache dei blocchi resta una sola per tutti gli shard. Gli id del database si
+ripetono da un file all'altro, quindi la cache usa un id proprio di ogni log e
+le connessioni ricordano i gruppi per nome.
+
+### Quanti shard
+
+Docker su MacBook M4 Pro, 30 dicembre 2026, broker su 4 CPU, nomi realistici
+diversi a ogni prova, mediana di 5, migliaia di messaggi al secondo. La colonna
+"1" è `da34a32`, cioè prima anche delle altre ottimizzazioni dello stesso giorno.
+
+| carico | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| 8 code, solo push | 396 | 907 | 916 | 1.047 |
+| 8 code, ciclo completo | 86 | 188 | 202 | 224 |
+| 64 code, ciclo completo | 91 | 211 | 237 | 254 |
+| 8 stream, solo publish | 850 | 1.962 | 2.047 | 2.333 |
+| 8 stream, 1 gruppo | 636 | 1.084 | 1.120 | 1.129 |
+| 8 stream, 3 gruppi | 487 | 726 | 698 | 739 |
+
+Quattro è il punto oltre il quale si guadagna poco; su macOS otto è più lento di
+quattro. Con due sole CPU quattro shard non peggiorano nessun carico. Cambiare
+numero sposta le risorse in altri file: serve una nuova versione dello schema.
+
+Uno stream che riceve 1,5 milioni di eventi non rallenta più un publish su un
+altro shard: mediana da 2,27 a 0,11 ms, p99 da 29,5 a 1,0 ms.
+
+### Un lettore separato dentro lo shard
+
+Prove con quattro shard, una connessione contro writer + lettore.
+
+- **Stream: sì, ma conta poco.** Otto stream che rileggono arretrato dal disco
+  passano da 386 a 457 mila eventi al secondo, e il p99 di chi pubblica nel
+  frattempo da 1,19 a 0,83 ms. Con uno stream solo, o quando anche le
+  pubblicazioni sono al massimo, è un pareggio. Più lettori per shard non
+  aggiungono nulla.
+- **Code: no.** Consumare è già una scrittura. La sola ricerca dei messaggi
+  occupa tra il 4 e il 9% del tempo del writer: è il massimo che si potrebbe
+  togliere.

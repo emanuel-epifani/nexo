@@ -267,10 +267,14 @@ async fn stream_partial_block_retention_survives_restart() {
 }
 
 async fn wait_until_rows(dir: &tempfile::TempDir, table: &str, expected: i64) {
-    let db = database(dir);
     let count = || -> i64 {
-        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap()
+        let rows_in = |shard| -> i64 {
+            rusqlite::Connection::open(shard_database(dir, shard))
+                .unwrap()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .unwrap()
+        };
+        (0..SHARDS).map(rows_in).sum()
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     while count() != expected {
@@ -305,7 +309,7 @@ async fn stream_expired_blocks_are_reclaimed() {
     drop(manager);
 
     // As left by a crash right after a delete committed.
-    database(&temp_dir)
+    database(&temp_dir, "crashed")
         .execute("UPDATE streams SET name = NULL WHERE name = 'crashed'", [])
         .unwrap();
     let manager = build_manager(config).await;

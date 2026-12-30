@@ -371,3 +371,24 @@ async fn stream_disconnect_redelivery_stress() {
     let seqs2: Vec<u64> = msgs2.iter().map(|m| m.seq).collect();
     assert_eq!(seqs1, seqs2);
 }
+
+#[tokio::test]
+async fn stream_disconnect_releases_every_shard() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = build_manager(get_test_config(temp_dir.path().to_str())).await;
+    let streams = one_stream_per_shard();
+    for name in &streams {
+        manager.create_stream(name.clone(), StreamCreateOptions::default()).await.unwrap();
+        manager.publish(name, Bytes::from("key"), Bytes::from("event")).await.unwrap();
+        let leaving = join_session(&manager, "g", name, "leaving").await;
+        assert_eq!(fetch_messages(&manager, "g", name, &leaving, 1, 0).await.len(), 1);
+    }
+
+    manager.disconnect("leaving").await;
+
+    for name in &streams {
+        let staying = join_session(&manager, "g", name, "staying").await;
+        let released = fetch_messages(&manager, "g", name, &staying, 1, 0).await;
+        assert_eq!(released.len(), 1, "{name} is still leased to the lost connection");
+    }
+}

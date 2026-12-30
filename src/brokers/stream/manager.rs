@@ -2,22 +2,23 @@
 //!
 //! Consumers never wait for the database: fetches and acks work on the
 //! group's state in memory, on the caller's task. Whatever must be durable
-//! (publishes, acks, catalog changes) is then submitted to the writer thread
-//! (`worker.rs`) and answered after its commit.
+//! (publishes, acks, catalog changes) is then submitted to a writer thread
+//! (`worker.rs`) and answered after its commit. Streams are split over a few
+//! shards by name, each with its own database and writer.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use dashmap::DashMap;
+use futures_util::future::join_all;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::brokers::durable::{Command, EngineHandle, Store};
+use crate::brokers::durable::{Command, EngineHandle, SHARDS, Stats, Store, shard_dirs, shard_of};
 use crate::brokers::stream::config::SystemStreamConfig;
 use crate::brokers::stream::domain::block::LaneId;
 use crate::brokers::stream::domain::catalog::{Catalog, Stream};
@@ -52,38 +53,47 @@ pub struct JoinGroupResult {
 }
 
 pub struct StreamManager {
-    engine: EngineHandle<StreamDomain>,
+    shards: Vec<Shard>,
     config: Arc<SystemStreamConfig>,
-    catalog: Arc<Catalog>,
-    /// Groups joined by each connection, by group id.
-    connections: DashMap<String, HashMap<i64, Arc<Group>>>,
+    /// Groups joined by each connection, by stream and group name.
+    connections: DashMap<String, HashMap<(String, String), Arc<Group>>>,
     cancel: CancellationToken,
 }
 
+struct Shard {
+    engine: EngineHandle<StreamDomain>,
+    catalog: Arc<Catalog>,
+}
+
 impl StreamManager {
-    /// Open the shared database (fail-closed on any layout/schema error),
-    /// load the catalog, and start the writer + maintenance timers.
+    /// Open every shard (fail-closed on any layout/schema error), load their
+    /// catalogs, and start the writers + maintenance timers.
     pub async fn new(config: Arc<SystemStreamConfig>) -> Result<Self, BrokerError> {
         let root = PathBuf::from(&config.persistence_path);
         let cache = Arc::new(BlockCache::new(config.block_cache_bytes));
-        let (store, domain, reclaims) = tokio::task::spawn_blocking(move || open(&root, cache))
-            .await
-            .map_err(|e| BrokerError::storage(format!("Stream storage startup failed: {e}")))??;
-        let catalog = Arc::clone(&domain.catalog);
+        let opened = tokio::task::spawn_blocking(move || {
+            shard_dirs(&root, SPEC.kind)?
+                .iter()
+                .map(|dir| open(dir, Arc::clone(&cache)))
+                .collect::<Result<Vec<_>, BrokerError>>()
+        })
+        .await
+        .map_err(|e| BrokerError::storage(format!("Stream storage startup failed: {e}")))??;
 
-        let engine = EngineHandle::start(
-            SPEC.kind,
-            domain,
-            store,
-            reclaims,
-            config.storage_queue_capacity,
-            config.storage_queue_max_bytes,
-        );
-
+        let shards = opened.into_iter().map(|(store, domain, reclaims)| Shard {
+            catalog: Arc::clone(&domain.catalog),
+            engine: EngineHandle::start(
+                SPEC.kind,
+                domain,
+                store,
+                reclaims,
+                config.storage_queue_capacity,
+                config.storage_queue_max_bytes / SHARDS,
+            ),
+        });
         let manager = Self {
-            engine,
+            shards: shards.collect(),
             config,
-            catalog,
             connections: DashMap::new(),
             cancel: CancellationToken::new(),
         };
@@ -96,38 +106,34 @@ impl StreamManager {
     }
 
     /// Diagnostics for benchmarks: `(sql statements, writer batches, exec ns,
-    /// commit ns)` for this engine. Snapshot and diff around a workload.
+    /// commit ns)` over all shards. Snapshot and diff around a workload.
     #[doc(hidden)]
     pub fn sql_stats(&self) -> (u64, u64, u64, u64) {
-        let stats = self.engine.stats();
-        (
-            stats.sql_stmts.load(Ordering::Relaxed),
-            stats.batches.load(Ordering::Relaxed),
-            stats.exec_ns.load(Ordering::Relaxed),
-            stats.commit_ns.load(Ordering::Relaxed),
-        )
+        Stats::sum(self.shards.iter().map(|shard| shard.engine.stats()))
     }
 
     fn spawn_timers(&self) {
-        let (tx, catalog) = (self.engine.sender(), Arc::clone(&self.catalog));
-        self.spawn_timer(DEADLINE_SWEEP, move || {
-            for group in catalog.iter().flat_map(|stream| groups_of(&stream)) {
-                let failed = group.with_loaded(|delivery| {
-                    delivery
-                        .sweep_deadlines(Instant::now())
-                        .then(|| delivery.epoch())
-                });
-                if let Some(epoch) = failed.flatten() {
-                    group.notify();
-                    let _ = tx.try_send(unanswered(StreamRequest::Save { group, epoch }));
+        let retention = Duration::from_millis(self.config.retention_check_interval_ms.max(100));
+        for shard in &self.shards {
+            let (tx, catalog) = (shard.engine.sender(), Arc::clone(&shard.catalog));
+            self.spawn_timer(DEADLINE_SWEEP, move || {
+                for group in catalog.iter().flat_map(|stream| groups_of(&stream)) {
+                    let failed = group.with_loaded(|delivery| {
+                        delivery
+                            .sweep_deadlines(Instant::now())
+                            .then(|| delivery.epoch())
+                    });
+                    if let Some(epoch) = failed.flatten() {
+                        group.notify();
+                        let _ = tx.try_send(unanswered(StreamRequest::Save { group, epoch }));
+                    }
                 }
-            }
-        });
-        let tx = self.engine.sender();
-        let interval = Duration::from_millis(self.config.retention_check_interval_ms.max(100));
-        self.spawn_timer(interval, move || {
-            let _ = tx.try_send(unanswered(StreamRequest::Retain));
-        });
+            });
+            let tx = shard.engine.sender();
+            self.spawn_timer(retention, move || {
+                let _ = tx.try_send(unanswered(StreamRequest::Retain));
+            });
+        }
     }
 
     fn spawn_timer(&self, period: Duration, mut tick: impl FnMut() + Send + 'static) {
@@ -144,18 +150,28 @@ impl StreamManager {
         });
     }
 
+    fn shard(&self, stream: &str) -> &Shard {
+        &self.shards[shard_of(stream)]
+    }
+
     async fn write(
         &self,
+        stream: &str,
         request: StreamRequest,
         bytes: usize,
     ) -> Result<StreamReply, BrokerError> {
-        self.engine.submit(request, bytes).await?.wait().await
+        let engine = &self.shard(stream).engine;
+        engine.submit(request, bytes).await?.wait().await
     }
 
     fn stream(&self, name: &str) -> Result<Arc<Stream>, BrokerError> {
         validate_resource_name("stream", name)?;
         self.check_open()?;
-        let stream = self.catalog.get(name).map(|stream| Arc::clone(&stream));
+        let stream = self
+            .shard(name)
+            .catalog
+            .get(name)
+            .map(|stream| Arc::clone(&stream));
         stream.ok_or_else(|| BrokerError::not_found(format!("Stream '{name}' not found")))
     }
 
@@ -167,7 +183,7 @@ impl StreamManager {
     }
 
     fn check_open(&self) -> Result<(), BrokerError> {
-        if self.engine.is_closed() {
+        if self.cancel.is_cancelled() {
             return Err(BrokerError::storage("Stream storage is shut down"));
         }
         Ok(())
@@ -177,13 +193,15 @@ impl StreamManager {
     /// change that fails has not touched anything.
     async fn change<T>(
         &self,
+        stream: &str,
         group: Arc<Group>,
         change: impl FnOnce(&mut Delivery) -> Result<T, BrokerError>,
     ) -> Result<T, BrokerError> {
         let changed = group.with(|delivery| change(delivery).map(|out| (out, delivery.epoch())));
         let (out, epoch) = changed.await??;
         group.notify();
-        self.write(StreamRequest::Save { group, epoch }, 0).await?;
+        self.write(stream, StreamRequest::Save { group, epoch }, 0)
+            .await?;
         Ok(out)
     }
 
@@ -204,10 +222,11 @@ impl StreamManager {
                 i64::MAX
             )));
         }
-        match self
-            .write(StreamRequest::CreateStream { name, config }, 0)
-            .await?
-        {
+        let request = StreamRequest::CreateStream {
+            name: name.clone(),
+            config,
+        };
+        match self.write(&name, request, 0).await? {
             StreamReply::Provisioned(result) => Ok(result),
             _ => Err(unexpected_reply()),
         }
@@ -216,14 +235,15 @@ impl StreamManager {
     /// Idempotent: deleting a missing stream succeeds.
     pub async fn delete_stream(&self, name: String) -> Result<(), BrokerError> {
         validate_resource_name("stream", &name)?;
-        self.write(StreamRequest::DeleteStream { name }, 0).await?;
+        let request = StreamRequest::DeleteStream { name: name.clone() };
+        self.write(&name, request, 0).await?;
         Ok(())
     }
 
     /// Invalid names report `false` (the resource cannot exist).
     pub async fn exists(&self, name: &str) -> Result<bool, BrokerError> {
         self.check_open()?;
-        Ok(self.catalog.contains_key(name))
+        Ok(self.shard(name).catalog.contains_key(name))
     }
 
     pub async fn describe(&self, name: &str) -> Result<StreamDefinition, BrokerError> {
@@ -264,7 +284,7 @@ impl StreamManager {
             .map(|item| 38 + item.key.len() + item.payload.len())
             .sum();
         match self
-            .write(StreamRequest::Publish { stream, items }, bytes)
+            .write(name, StreamRequest::Publish { stream, items }, bytes)
             .await?
         {
             StreamReply::Published(seqs) => Ok(seqs.collect()),
@@ -337,6 +357,15 @@ impl StreamManager {
     // Consumer groups
     // ------------------------------------------------------------------
 
+    async fn create_group(&self, stream: &str, group: &str) -> Result<(), BrokerError> {
+        let request = StreamRequest::CreateGroup {
+            stream: stream.to_string(),
+            name: group.to_string(),
+        };
+        self.write(stream, request, 0).await?;
+        Ok(())
+    }
+
     pub async fn join_group(
         &self,
         name: &str,
@@ -344,12 +373,10 @@ impl StreamManager {
         connection_id: &str,
     ) -> Result<JoinGroupResult, BrokerError> {
         if !self.stream(name)?.groups.contains_key(group) {
-            let (stream, name) = (name.to_string(), group.to_string());
-            self.write(StreamRequest::CreateGroup { stream, name }, 0)
-                .await?;
+            self.create_group(name, group).await?;
         }
-        let (_, group) = self.group(name, group)?;
-        let joined = group
+        let (_, joined) = self.group(name, group)?;
+        let result = joined
             .with(|delivery| JoinGroupResult {
                 ack_floor: delivery.ack_floor(),
                 consumer_id: delivery.join(connection_id).to_string(),
@@ -360,8 +387,8 @@ impl StreamManager {
             .connections
             .entry(connection_id.to_string())
             .or_default();
-        groups.insert(group.id, group);
-        Ok(joined)
+        groups.insert((name.to_string(), group.to_string()), joined);
+        Ok(result)
     }
 
     /// Fetch with long-poll: an empty page waits for a publish or a change in
@@ -419,7 +446,7 @@ impl StreamManager {
         update: BatchUpdate,
     ) -> Result<(), BrokerError> {
         let (_, group) = self.group(name, group)?;
-        self.change(group, |delivery| {
+        self.change(name, group, |delivery| {
             let consumer = delivery.member(identity)?;
             let updated = delivery.update(consumer, &update, Instant::now());
             updated.map_err(|kind| BrokerError::new(kind, "Batch update rejected"))
@@ -436,7 +463,7 @@ impl StreamManager {
         updates: Vec<BatchUpdate>,
     ) -> Result<Vec<([u8; 16], BrokerErrorKind)>, BrokerError> {
         let (_, group) = self.group(name, group)?;
-        self.change(group, |delivery| {
+        self.change(name, group, |delivery| {
             let consumer = delivery.member(identity)?;
             let now = Instant::now();
             let rejected = updates.iter().filter_map(|update| {
@@ -455,7 +482,7 @@ impl StreamManager {
         identity: &ConsumerIdentity,
     ) -> Result<(), BrokerError> {
         let (_, group) = self.group(name, group)?;
-        self.change(group, |delivery| {
+        self.change(name, group, |delivery| {
             let consumer = delivery.member(identity)?;
             delivery.leave(consumer);
             Ok(())
@@ -471,12 +498,10 @@ impl StreamManager {
         target: SeekTarget,
     ) -> Result<(), BrokerError> {
         if !self.stream(name)?.groups.contains_key(group) {
-            let (stream, name) = (name.to_string(), group.to_string());
-            self.write(StreamRequest::CreateGroup { stream, name }, 0)
-                .await?;
+            self.create_group(name, group).await?;
         }
         let (stream, group) = self.group(name, group)?;
-        self.change(group, |delivery| {
+        self.change(name, group, |delivery| {
             delivery.seek(match target {
                 SeekTarget::Beginning => stream.log.retained_after(),
                 SeekTarget::End => stream.log.last_seq(),
@@ -491,7 +516,7 @@ impl StreamManager {
         let Some((_, groups)) = self.connections.remove(connection_id) else {
             return;
         };
-        for group in groups.into_values() {
+        for ((stream, _), group) in groups {
             let left = group.with_loaded(|delivery| {
                 delivery.disconnect(connection_id).then(|| delivery.epoch())
             });
@@ -499,7 +524,10 @@ impl StreamManager {
                 continue;
             };
             group.notify();
-            if let Err(e) = self.write(StreamRequest::Save { group, epoch }, 0).await {
+            if let Err(e) = self
+                .write(&stream, StreamRequest::Save { group, epoch }, 0)
+                .await
+            {
                 warn!("Stream disconnect cleanup failed for {connection_id}: {e}");
             }
         }
@@ -567,7 +595,7 @@ impl StreamManager {
         let (stream, group) = self.group(name, group)?;
         let block = stream.log.block(seq).await?.ok_or_else(not_parked)?;
         let lane = block.event(seq).lane;
-        self.change(group, |delivery| {
+        self.change(name, group, |delivery| {
             settle(delivery, lane, seq)
                 .then_some(())
                 .ok_or_else(not_parked)
@@ -578,7 +606,7 @@ impl StreamManager {
     /// Remove every parked event of the group. Returns how many there were.
     pub async fn purge_dls(&self, name: &str, group: &str) -> Result<usize, BrokerError> {
         let (_, group) = self.group(name, group)?;
-        self.change(group, |delivery| Ok(delivery.purge_parked()))
+        self.change(name, group, |delivery| Ok(delivery.purge_parked()))
             .await
     }
 
@@ -588,7 +616,11 @@ impl StreamManager {
 
     pub async fn shutdown(&self) {
         self.cancel.cancel();
-        self.engine.shutdown(StreamRequest::Shutdown).await;
+        let shutdowns = self
+            .shards
+            .iter()
+            .map(|shard| shard.engine.shutdown(StreamRequest::Shutdown));
+        join_all(shutdowns).await;
     }
 }
 

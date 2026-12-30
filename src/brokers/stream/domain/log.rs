@@ -21,13 +21,15 @@ use crate::brokers::stream::domain::storage;
 /// Recent blocks of all streams, evicted oldest-inserted first.
 pub struct BlockCache {
     capacity_bytes: usize,
+    logs: AtomicU64,
     inner: RwLock<CachedBlocks>,
 }
 
 #[derive(Default)]
 struct CachedBlocks {
-    blocks: BTreeMap<(i64, u64), Arc<Block>>,
-    insertion_order: VecDeque<(i64, u64)>,
+    /// By log and first event.
+    blocks: BTreeMap<(u64, u64), Arc<Block>>,
+    insertion_order: VecDeque<(u64, u64)>,
     bytes: usize,
 }
 
@@ -35,22 +37,25 @@ impl BlockCache {
     pub fn new(capacity_bytes: usize) -> Self {
         Self {
             capacity_bytes,
+            logs: AtomicU64::new(0),
             inner: RwLock::default(),
         }
     }
 
-    fn get(&self, stream: i64, seq: u64) -> Option<Arc<Block>> {
+    /// Stream ids are unique within a shard only, so logs get their own.
+    fn new_log_id(&self) -> u64 {
+        self.logs.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn get(&self, log: u64, seq: u64) -> Option<Arc<Block>> {
         let inner = self.inner.read();
-        let (_, block) = inner
-            .blocks
-            .range((stream, 0)..=(stream, seq))
-            .next_back()?;
+        let (_, block) = inner.blocks.range((log, 0)..=(log, seq)).next_back()?;
         block.contains(seq).then(|| Arc::clone(block))
     }
 
-    fn insert(&self, stream: i64, block: Arc<Block>) {
+    fn insert(&self, log: u64, block: Arc<Block>) {
         let mut inner = self.inner.write();
-        let key = (stream, block.first_seq);
+        let key = (log, block.first_seq);
         let bytes = block.memory_bytes();
         if inner.blocks.insert(key, block).is_some() {
             return;
@@ -68,7 +73,7 @@ impl BlockCache {
     }
 }
 
-/// The read-only connection. Jobs run one at a time on the blocking pool.
+/// The read-only connection of a shard. Jobs run one at a time on the blocking pool.
 #[derive(Clone)]
 pub struct Reader(Arc<Mutex<Connection>>);
 
@@ -106,6 +111,7 @@ pub struct Log {
     logical_bytes: AtomicU64,
     published: watch::Sender<()>,
     cache: Arc<BlockCache>,
+    cache_id: u64,
     pub reader: Reader,
 }
 
@@ -125,6 +131,7 @@ impl Log {
             retained_after: at.retained_after.into(),
             logical_bytes: at.logical_bytes.into(),
             published: watch::channel(()).0,
+            cache_id: cache.new_log_id(),
             cache,
             reader,
         }
@@ -161,7 +168,7 @@ impl Log {
             return;
         };
         for block in blocks {
-            self.cache.insert(self.stream_id, block);
+            self.cache.insert(self.cache_id, block);
         }
         self.logical_bytes
             .fetch_add(logical_bytes, Ordering::Relaxed);
@@ -177,7 +184,7 @@ impl Log {
     }
 
     pub fn cached(&self, seq: u64) -> Option<Arc<Block>> {
-        self.cache.get(self.stream_id, seq)
+        self.cache.get(self.cache_id, seq)
     }
 
     /// The block holding `seq`, or `None` when that event is not retained.
@@ -218,7 +225,7 @@ impl Log {
         let blocks = storage::read_blocks(conn, self.stream_id, seq, read_ahead)?;
         let wanted = blocks.first().filter(|block| block.contains(seq)).cloned();
         for block in blocks {
-            self.cache.insert(self.stream_id, block);
+            self.cache.insert(self.cache_id, block);
         }
         if wanted.is_none() && seq > self.retained_after() {
             return Err(CmdError::Fatal(BrokerError::storage(format!(
@@ -235,7 +242,7 @@ mod tests {
     use crate::brokers::stream::domain::block::tests::block;
 
     #[test]
-    fn cache_finds_blocks_by_stream_and_evicts_the_oldest() {
+    fn cache_finds_blocks_by_log_and_evicts_the_oldest() {
         let one = Arc::new(block(1, &[("a", "x"), ("a", "y")]));
         let cache = BlockCache::new(one.memory_bytes() * 2);
         cache.insert(1, Arc::clone(&one));

@@ -112,7 +112,7 @@ async fn stream_corrupt_db_fails_closed() {
 
     // Corrupt the database header (the WAL is checkpointed away on
     // shutdown, so the main file must parse).
-    let db = temp_dir.path().join("streams.sqlite3");
+    let db = shard_database(&temp_dir, shard_of("s"));
     let mut data = std::fs::read(&db).unwrap();
     for (i, b) in data.iter_mut().take(64).enumerate() {
         *b = (i as u8).wrapping_add(0xA5);
@@ -378,7 +378,8 @@ async fn stream_schema_version_mismatch_fails_closed() {
     let config = get_test_config(temp_dir.path().to_str());
     build_manager(config.clone()).await.shutdown().await;
 
-    let changed = database(&temp_dir)
+    let changed = rusqlite::Connection::open(shard_database(&temp_dir, 0))
+        .unwrap()
         .execute("UPDATE schema_meta SET schema_version = schema_version + 1", [])
         .unwrap();
     assert_eq!(changed, 1);
@@ -401,7 +402,7 @@ async fn stream_failed_publish_commit_exposes_nothing() {
         .await
         .unwrap();
 
-    let db = database(&temp_dir);
+    let db = database(&temp_dir, name);
     db.execute_batch(
         "CREATE TRIGGER fail BEFORE INSERT ON blocks BEGIN SELECT RAISE(ABORT, 'injected'); END",
     )
@@ -442,7 +443,7 @@ async fn stream_failed_ack_commit_redelivers() {
     let consumer = join_session(&manager, group, name, "client").await;
     let first = fetch_deliveries(&manager, group, name, &consumer, 1, 0).await;
 
-    let db = database(&temp_dir);
+    let db = database(&temp_dir, name);
     db.execute_batch(
         "CREATE TRIGGER fail BEFORE UPDATE ON groups BEGIN SELECT RAISE(ABORT, 'injected'); END",
     )
@@ -584,4 +585,38 @@ async fn stream_lagging_group_reads_beyond_cache() {
         }
         assert_eq!(received, 2000);
     }
+}
+
+#[tokio::test]
+async fn stream_database_without_shards_is_refused() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(temp_dir.path().join("streams.sqlite3"), b"").unwrap();
+
+    let config = Arc::new(get_test_config(temp_dir.path().to_str()));
+    let error = StreamManager::new(config).await.err().expect("startup refused");
+    assert!(error.message.contains("streams.sqlite3"), "{error}");
+}
+
+#[tokio::test]
+async fn stream_shards_keep_streams_apart() {
+    async fn assert_own_events(manager: &StreamManager, streams: &[String]) {
+        for name in streams {
+            let events = manager.read(name, 1, 10).await.unwrap();
+            let payloads: Vec<Bytes> = events.into_iter().map(|event| event.payload).collect();
+            assert_eq!(payloads, [Bytes::from(name.clone())]);
+        }
+    }
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config = get_test_config(temp_dir.path().to_str());
+    let streams = one_stream_per_shard();
+
+    let manager = build_manager(config.clone()).await;
+    for name in &streams {
+        manager.create_stream(name.clone(), StreamCreateOptions::default()).await.unwrap();
+        manager.publish(name, Bytes::new(), Bytes::from(name.clone())).await.unwrap();
+    }
+    assert_own_events(&manager, &streams).await;
+    manager.shutdown().await;
+
+    assert_own_events(&*build_manager(config).await, &streams).await;
 }

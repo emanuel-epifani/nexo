@@ -340,6 +340,7 @@ Each active row must have exactly one Rust integration test.
 - `stream_leave_cancels_inflight_fetch` - Leaving a group must cancel its in-flight fetch immediately.
 - `stream_multi_consumer_parallel_fetch` - Multiple consumers in one group must fetch in parallel without duplicate leases.
 - `stream_disconnect_redelivers_inflight_to_another_consumer` - A disconnecting consumer's in-flight messages must be redelivered to another member.
+- `stream_disconnect_releases_every_shard` - A disconnecting consumer must leave its groups in all shards, not just in one.
 - `stream_stale_receipt_ack_is_fenced` - An ack carrying a stale receipt must be fenced off.
 - `stream_fetch_without_join` - Fetching without joining the group must be rejected.
 - `stream_epoch_fencing_old_epoch_rejected` - Requests carrying an old epoch must be rejected after rejoin.
@@ -349,6 +350,8 @@ Each active row must have exactly one Rust integration test.
 - `stream_ack_floor_persistence` - The group ack floor must survive a restart.
 - `stream_corrupt_db_fails_closed` - A corrupted database must fail startup closed instead of starting empty.
 - `stream_legacy_layout_fails_closed` - An unrecognized legacy storage layout must fail closed instead of being silently adopted.
+- `stream_database_without_shards_is_refused` - A database left by a version without shards must stop the startup instead of being ignored.
+- `stream_shards_keep_streams_apart` - Streams must spread over every shard, and each must give back only its own events, before and after a restart.
 - `stream_schema_version_mismatch_fails_closed` - A database stamped with another schema version must stop startup.
 - `stream_failed_publish_commit_exposes_nothing` - A publish whose commit fails must return an error, stay invisible and not consume sequences.
 - `stream_failed_ack_commit_redelivers` - An ack whose commit fails must return an error and leave its events deliverable in order.

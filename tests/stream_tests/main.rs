@@ -3,8 +3,10 @@ use nexo::brokers::stream::options::{RetentionOptions, StreamCreateOptions};
 use nexo::brokers::stream::{
     BatchDisposition, BatchUpdate, ConsumerIdentity, FetchLimits, Message, PubItem,
 };
+use nexo::brokers::durable::{shard_of, SHARDS};
 use nexo::brokers::{BrokerErrorKind, ProvisionOutcome};
 use nexo::config::Config;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use nexo::brokers::stream::manager::JoinGroupResult;
@@ -153,8 +155,23 @@ fn item(key: Bytes, payload: Bytes) -> PubItem {
     PubItem { key, payload }
 }
 
-fn database(dir: &tempfile::TempDir) -> rusqlite::Connection {
-    rusqlite::Connection::open(dir.path().join("streams.sqlite3")).unwrap()
+fn shard_database(dir: &tempfile::TempDir, shard: usize) -> PathBuf {
+    dir.path().join(format!("shard-{shard}")).join("streams.sqlite3")
+}
+
+/// The database holding `stream`.
+fn database(dir: &tempfile::TempDir, stream: &str) -> rusqlite::Connection {
+    rusqlite::Connection::open(shard_database(dir, shard_of(stream))).unwrap()
+}
+
+/// Streams that are the first of their shard, so their database ids are equal.
+fn one_stream_per_shard() -> Vec<String> {
+    let mut names = vec![String::new(); SHARDS];
+    for name in (0..100).map(|i| format!("orders-{i}")) {
+        let shard = shard_of(&name);
+        names[shard] = name;
+    }
+    names
 }
 
 use nexo::brokers::stream::options::SeekTarget;

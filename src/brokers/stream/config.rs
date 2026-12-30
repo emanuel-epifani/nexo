@@ -1,13 +1,13 @@
 #[derive(Debug, Clone)]
 pub struct SystemStreamConfig {
-    /// Root directory containing the shared stream database (`streams.sqlite3`)
-    /// and the process-ownership lock file.
+    /// Root directory containing one directory per shard, each with its
+    /// database (`streams.sqlite3`) and process-ownership lock file.
     pub persistence_path: String,
-    /// Bounded command channel between submitters and the SQLite writer
-    /// (message-count bound).
+    /// Bounded command channel between submitters and the SQLite writer of
+    /// each shard (message-count bound).
     pub storage_queue_capacity: usize,
-    /// Byte bound on queued command payloads; submitters apply backpressure
-    /// once in-flight command bytes exceed this.
+    /// Byte bound on queued command payloads, split evenly over the shards;
+    /// submitters apply backpressure once their shard's part is used up.
     pub storage_queue_max_bytes: usize,
     /// Max encoded size of one FETCH response (sum of per-item wire bytes plus
     /// the 4-byte count header). Clamped to the server `max_payload_size` when

@@ -539,7 +539,9 @@ Parked events, their failure counts and pending replays are saved with the group
 
 ## Persistence
 
-Nexo stores every stream in a **single embedded SQLite database** (`streams.sqlite3` under the persistence directory, WAL mode). It holds two things:
+Streams are split over **four embedded SQLite databases** (`shard-0/streams.sqlite3` … `shard-3/streams.sqlite3` under the persistence directory, WAL mode), because SQLite allows one writer at a time per file. The stream name decides the shard, and one stream always lives in one shard. Streams on different shards commit in parallel, and a busy one does not slow down the others.
+
+Each database holds two things:
 
 ```
  publish ──► LOG        one block per commit, all keys together
@@ -556,11 +558,11 @@ Who is working on what — leases, members, ready keys — lives in memory, so a
 - **Batching**: Requests that arrive together share one commit. `publishBatch` is still the preferred API for high-throughput ingestion.
 - **Limits**: A publish batch may contain at most 65,536 messages and each encoded record may be at most 64 MiB. A record that can never fit inside a FETCH response is rejected at publish time. Limits are checked before allocation.
 - **Recovery**: After a restart every group resumes from its saved progress. Events that were delivered but not confirmed are delivered again; the interruption does not count as a failed attempt. Failures already counted, DLS entries and parked keys are kept.
-- **Fail-closed startup**: The persistence directory must contain only the SQLite database, its WAL files and the lock file. The database carries a schema version: a server built for a different version refuses to start instead of migrating it.
+- **Fail-closed startup**: The persistence directory must contain only the shard directories, each with its database, WAL files and lock file. Every database carries a schema version: a server built for a different version refuses to start instead of migrating it.
 
 ### Memory
 
-- **Recent events** are served from a cache shared by all streams (`STREAM_BLOCK_CACHE_BYTES`). A group that falls further behind reads from disk through a separate read-only connection, without slowing down publishers. Each group reads ahead by about 8 MB, so when many groups lag at different points of large streams, a bigger cache saves repeated disk reads.
+- **Recent events** are served from a cache shared by all streams (`STREAM_BLOCK_CACHE_BYTES`). A group that falls further behind reads from disk through a separate read-only connection of its shard, so publishers do not wait for its reads. Each group reads ahead by about 8 MB, so when many groups lag at different points of large streams, a bigger cache saves repeated disk reads.
 - **Unresolved events** take 16–32 bytes each in every group that has read past them: events being processed, plus those queued behind a key that is busy, waiting for a retry or parked in the DLS. A key left parked under heavy traffic therefore keeps growing until its events are replayed, deleted or removed by retention.
 - A group stops reading ahead at 65,536 keys with unresolved events and resumes as they are confirmed. Parked keys do not count.
 
@@ -570,7 +572,7 @@ In Nexo, creating a stream is as cheap and safe as writing a key in a database. 
 
 Stream names are 1–255 ASCII bytes and may contain letters, digits, `.`, `_`, and `-`. Path separators, whitespace, `.` and `..` are rejected.
 
-- **One row per stream**: All streams share a single SQLite database, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same database.
+- **One row per stream**: All streams share the same four databases, so creating a stream is a small transaction — no files to open, no per-stream handles to cache. A process-level lock file prevents two Nexo instances from opening the same databases.
 - **No cost per key**: A key exists only as part of its events. Millions of distinct keys leave nothing behind once their events are confirmed.
 
 ---
@@ -592,9 +594,9 @@ Global, set at server startup.
 
 | Variable | Default | Description |
 |:---|:---|:---|
-| `STREAM_ROOT_PERSISTENCE_PATH` | `./data/streams` | Directory containing `streams.sqlite3` and its lock file |
-| `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands before publishers wait for capacity |
-| `STREAM_STORAGE_QUEUE_MAX_BYTES` | `268435456` (256MB) | Byte bound on queued command payloads |
+| `STREAM_ROOT_PERSISTENCE_PATH` | `./data/streams` | Directory containing the shards, one database and lock file each |
+| `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands per shard before publishers wait for capacity |
+| `STREAM_STORAGE_QUEUE_MAX_BYTES` | `268435456` (256MB) | Byte bound on queued command payloads, split evenly over the shards |
 | `STREAM_FETCH_RESPONSE_BYTES` | `10485760` (10MB) | Max encoded size of one FETCH response |
 | `STREAM_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Memory for recent events, shared by all streams |
 | `STREAM_RETENTION_CHECK_MS` | `600000` (10min) | Retention task interval |

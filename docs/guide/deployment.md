@@ -7,7 +7,7 @@ Nexo stores all data under `./data/` by default:
 ```
 data/
 ├── queues/     ← Queue messages (four SQLite WAL databases)
-├── streams/    ← Stream log + group state (single SQLite WAL database)
+├── streams/    ← Stream log + group state (four SQLite WAL databases)
 └── pubsub/     ← Pub/Sub retained messages (redb)
 ```
 
@@ -77,6 +77,6 @@ docker run -p 7654:7654 -e MAX_PAYLOAD_SIZE=52428800 emanuelepifani/nexo  # 50MB
 | `MAX_PAYLOAD_SIZE` | `10485760` | Max request message size in bytes (10 MB) |
 | `QUEUE_ROOT_PERSISTENCE_PATH` | `./data/queues` | Queue data directory |
 | `STREAM_ROOT_PERSISTENCE_PATH` | `./data/streams` | Stream data directory |
-| `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands before publish backpressure |
+| `STREAM_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands per shard before publish backpressure |
 | `STREAM_BLOCK_CACHE_BYTES` | `67108864` (64 MiB) | Memory for recent stream events |
 | `PUBSUB_ROOT_PERSISTENCE_PATH` | `./data/pubsub` | Pub/Sub data directory |
