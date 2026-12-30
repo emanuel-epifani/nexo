@@ -86,14 +86,19 @@ impl Store {
         let conn = Connection::open(&db_path).map_err(|e| {
             BrokerError::storage(format!("Cannot open {} database: {e}", spec.kind))
         })?;
+        // EXCLUSIVE locking is safe (the process lock above is the only
+        // access gate) and, in WAL mode, keeps the wal-index in heap instead
+        // of a shared-memory file. mmap is off: the stress suite measured it
+        // consistently faster than the previous 256MB mapping.
         conn.execute_batch(&format!(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA locking_mode = EXCLUSIVE;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = {};
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
              PRAGMA cache_size = -64000;
              PRAGMA temp_store = MEMORY;
-             PRAGMA mmap_size = 268435456;
+             PRAGMA mmap_size = 0;
              PRAGMA wal_autocheckpoint = 4000;",
             spec.synchronous
         ))
@@ -143,6 +148,11 @@ impl Store {
             }
             (spec.validate)(&conn)?;
         }
+        // Long-lived connection: let SQLite refresh planner statistics when
+        // needed (bounded analysis); a no-op on fresh databases.
+        conn.execute_batch("PRAGMA optimize=0x10002;").map_err(|e| {
+            BrokerError::storage(format!("Cannot optimize {} database: {e}", spec.kind))
+        })?;
 
         Ok(Store {
             conn,
