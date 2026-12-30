@@ -61,7 +61,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 7. SDK surface: `sdk/ts/src/brokers/<broker>.ts`, `sdk/py/nexo/brokers/<broker>.py` (`stream/` is a package directory in both SDKs) — mirror the API shape of sibling ops.
 8. Tests (all three): Rust in `tests/<broker>_tests/<behavior>.rs` via `tests/common/` helpers; TS in `sdk/ts/tests/e2e/<broker>/<behavior>.test.ts`; Python in `sdk/py/tests/e2e/<broker>/test_<behavior>.py`. Happy path + edge + error paths. Regression tests for bugfixes live in the broker's own behavior module, never standalone. Mock/fake-based SDK tests live in `sdk/*/tests/unit/` and are not matrix-tracked.
 9. `docs/guide/<broker>.md` / `docs/reference/` if user-facing.
-10. Run the local gate `scripts/check.sh` (codegen sync, clippy, all test suites, SDK type checks). Perf-sensitive changes: before/after numbers from the three stress files.
+10. Run the local gate `scripts/check.sh` (codegen sync, clippy, all test suites except stress, SDK type checks). Perf-sensitive changes: before/after numbers from the three stress files.
 11. One conventional commit containing spec + generated + code + tests + docs.
 
 ## Where to look first
@@ -89,12 +89,14 @@ docs/                     # VitePress user docs (guide/, reference/)
 ## Commands
 
 ```bash
-scripts/check.sh                   # local gate: codegen sync + clippy + tests + SDK type checks
+scripts/check.sh                   # local gate: codegen sync + clippy + tests (no stress) + SDK type checks
 cargo run                          # local server on 127.0.0.1:7654 (env via .env, see config.rs)
 cargo clippy --all-targets -- -D warnings  # lint — must be clean
 cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, stress_tests, codec_fixtures)
 node scripts/check-test-parity.mjs # matrix ↔ test parity gate
-cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture
+cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture  # stress, Rust (skipped by plain `cargo test`)
+cd sdk/ts && npm test -- tests/stress -t '<name>'   # stress, TS
+cd sdk/py && uv run pytest -s tests/stress -k <name>  # stress, Python
 cd sdk/ts && npm test              # vitest: `unit` project (no server) + `server` project E2E/stress (spawns server on :7654)
 cd sdk/ts && npm run build
 cd sdk/py && uv run pytest         # pytest: tests/unit without server, tests/e2e + tests/stress spawn server on :7654

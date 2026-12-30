@@ -34,6 +34,12 @@ todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
 
+# Excluded from plain `cargo test`; run with `--test stress_tests`.
+[[test]]
+name = "stress_tests"
+path = "tests/stress_tests/main.rs"
+test = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
