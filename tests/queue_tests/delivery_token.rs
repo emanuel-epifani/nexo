@@ -149,7 +149,7 @@ async fn queue_ack_with_zero_token_on_inflight_is_stale() {
 async fn queue_ack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
     let (q, old) = short_lease(&manager).await;
-    wait_for_requeue(&manager).await;
+    wait_for_requeue(&manager, &q).await;
     assert!(!manager.ack(&q, old.id, old.delivery_token).await.unwrap());
 
     let again = next_delivery(&manager, &q).await;
@@ -160,7 +160,7 @@ async fn queue_ack_with_old_token_after_timeout_fails_before_repop() {
 async fn queue_nack_with_old_token_after_timeout_fails_before_repop() {
     let (manager, _tmp) = setup_queue_manager().await;
     let (q, old) = short_lease(&manager).await;
-    wait_for_requeue(&manager).await;
+    wait_for_requeue(&manager, &q).await;
     assert!(!manager
         .nack(&q, old.id, old.delivery_token, "stale".to_string())
         .await

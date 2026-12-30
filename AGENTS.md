@@ -16,7 +16,7 @@ src/
   lib.rs                  # NexoEngine: holds the 4 broker managers
   config.rs               # env config (dotenv), per-broker sub-configs
   brokers/mod.rs          # neutral types: BrokerError(+Kind), ProvisionOutcome/Result, name validation
-  brokers/durable/        # shared SQLite writer engine: Store+Spec, writer thread, Domain trait, submit handle
+  brokers/durable/        # shared SQLite writer engine: Store+Spec, writer thread, Domain trait, submit handle, shards
   brokers/<broker>/       # store | pub-sub | queue | stream — shape varies, see table below
   transport/tcp/          # codec.rs (frame) · session.rs (conn↔session_id) · dispatch.rs (op→manager) · connection.rs (loop, fanout)
   wire/wire_codec.rs      # GENERATED — never edit
@@ -37,7 +37,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 |---|---|---|
 | store | in-memory map | — |
 | pub-sub | in-memory radix tree | retained msgs only (redb via domain/persistence.rs) |
-| queue | manager.rs + worker.rs (Domain impl) | shared `brokers/durable/` + domain/: schema+recovery in storage.rs, tx in recipes.rs |
+| queue | manager.rs (routes each queue to its shard) + worker.rs (Domain impl) | shared `brokers/durable/` + domain/: schema+recovery in storage.rs, tx in recipes.rs |
 | stream | manager.rs (fetch/ack on the caller's task) + worker.rs (Domain impl, commits) | shared `brokers/durable/` + domain/: event log in block.rs · log.rs (cache, reader connection) · storage.rs; consumer state in delivery/ (in memory, no I/O) · group.rs · progress.rs (its rows) |
 
 **Dependency rule**: `manager.rs` never imports from `transport/` or any adapter — managers return `Result<_, BrokerError>` and neutral types; adapters depend on managers, never the reverse.

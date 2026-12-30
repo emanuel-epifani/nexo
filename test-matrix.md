@@ -300,6 +300,8 @@ Each active row must have exactly one Rust integration test.
 - `queue_ready_seq_persists_for_new_pushes` - The ready sequence must persist so post-restart pushes keep ordering.
 - `queue_ready_seq_order_with_timeout_requeue_after_restart` - Ready ordering must hold across timeout requeues after a restart.
 - `queue_shutdown_flushes_pending_messages` - Shutdown must flush pending messages to disk.
+- `queue_shards_survive_restart` - Queues must spread over every shard, and each must be found with its messages after a restart.
+- `queue_database_without_shards_is_refused` - A database left by a version without shards must stop the startup instead of being ignored.
 - `queue_create_rejects_path_traversal_names` - Names escaping the persistence directory must be rejected on create.
 - `queue_delete_rejects_path_traversal_names` - Names escaping the persistence directory must be rejected on delete.
 - `queue_exists_returns_false_for_invalid_names` - exists must report false for invalid names instead of erroring.

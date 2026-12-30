@@ -3,7 +3,9 @@
 use nexo::brokers::pub_sub::PubSubManager;
 use nexo::brokers::queue::QueueManager;
 use nexo::brokers::store::StoreManager;
+use nexo::brokers::BrokerError;
 use nexo::config::Config;
+use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -13,17 +15,14 @@ use tempfile::TempDir;
 
 pub(crate) async fn setup_queue_manager() -> (Arc<QueueManager>, TempDir) {
     let temp_dir = tempfile::tempdir().expect("create tempdir");
-    let path = temp_dir.path().to_str().expect("tempdir path is utf8").to_string();
+    let manager = open_queue_manager(temp_dir.path()).await.expect("queue manager");
+    (Arc::new(manager), temp_dir)
+}
 
+pub(crate) async fn open_queue_manager(root: &Path) -> Result<QueueManager, BrokerError> {
     let mut config = Config::global().queue.clone();
-    config.persistence_path = path;
-
-    let manager = Arc::new(
-        QueueManager::new(Arc::new(config))
-            .await
-            .expect("queue manager"),
-    );
-    (manager, temp_dir)
+    config.persistence_path = root.to_str().expect("path is utf8").to_string();
+    QueueManager::new(Arc::new(config)).await
 }
 
 pub(crate) async fn setup_pubsub_manager() -> (Arc<PubSubManager>, TempDir) {

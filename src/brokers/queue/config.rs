@@ -1,13 +1,13 @@
 #[derive(Debug, Clone)]
 pub struct SystemQueueConfig {
-    /// Root directory containing the shared queue database (`queues.sqlite3`)
-    /// and the process-ownership lock file.
+    /// Root directory containing one directory per shard, each with its
+    /// database (`queues.sqlite3`) and process-ownership lock file.
     pub persistence_path: String,
-    /// Bounded command channel between submitters and the SQLite writer
-    /// (message-count bound).
+    /// Bounded command channel between submitters and the SQLite writer of
+    /// each shard (message-count bound).
     pub storage_queue_capacity: usize,
-    /// Byte bound on queued command payloads; submitters apply backpressure
-    /// once in-flight command bytes exceed this.
+    /// Byte bound on queued command payloads, split evenly over the shards;
+    /// submitters apply backpressure once their shard's part is used up.
     pub storage_queue_max_bytes: usize,
     /// Defaults used when a `create_queue` omits the option. Persisted per
     /// queue at provision time; later default changes never rewrite existing

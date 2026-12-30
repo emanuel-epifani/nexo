@@ -345,9 +345,7 @@ async fn queue_corrupted_db_prevents_queue_registration() {
         manager.shutdown().await;
     }
 
-    // Corrupt the shared DB file
-    let db_path = std::path::PathBuf::from(&path).join("queues.sqlite3");
-    std::fs::write(&db_path, b"corrupted garbage data").unwrap();
+    std::fs::write(shard_database(&temp_dir, shard_of(&q)), b"corrupted garbage data").unwrap();
 
     // Phase 2: Restart must fail closed — the engine refuses to boot
     // over a damaged store rather than dropping the queue silently.
@@ -447,7 +445,7 @@ async fn queue_ready_seq_order_with_timeout_requeue_after_restart() {
         let msg = manager.pop(&q).await.unwrap().unwrap();
         assert_eq!(msg.payload, Bytes::from("first"));
 
-        wait_for_requeue(&manager).await;
+        wait_for_requeue(&manager, &q).await;
         manager
             .push(q.clone(), Bytes::from("second"), 0)
             .await
@@ -543,4 +541,42 @@ async fn queue_shutdown_flushes_pending_messages() {
             .expect("Message should survive shutdown flush");
         assert_eq!(msg.payload, Bytes::from("survivor"));
     }
+}
+
+fn shard_database(root: &TempDir, shard: usize) -> PathBuf {
+    root.path().join(format!("shard-{shard}")).join("queues.sqlite3")
+}
+
+#[tokio::test]
+async fn queue_shards_survive_restart() {
+    let (manager, temp_dir) = setup_queue_manager().await;
+    let queues: Vec<String> = (0..16).map(|i| format!("orders-{i}")).collect();
+    for queue in &queues {
+        manager.create_queue(queue.clone(), QueueCreateOptions::default()).await.unwrap();
+        manager.push(queue.clone(), Bytes::from(queue.clone()), 0).await.unwrap();
+    }
+    manager.shutdown().await;
+
+    for shard in 0..SHARDS {
+        let stored: i64 = rusqlite::Connection::open(shard_database(&temp_dir, shard))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        assert!(stored > 0, "shard {shard} holds nothing");
+    }
+
+    let restarted = open_queue_manager(temp_dir.path()).await.unwrap();
+    for queue in &queues {
+        let message = restarted.pop(queue).await.unwrap().expect("message lost");
+        assert_eq!(message.payload, Bytes::from(queue.clone()));
+    }
+}
+
+#[tokio::test]
+async fn queue_database_without_shards_is_refused() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    std::fs::write(temp_dir.path().join("queues.sqlite3"), b"").unwrap();
+
+    let error = open_queue_manager(temp_dir.path()).await.err().expect("startup refused");
+    assert!(error.message.contains("queues.sqlite3"), "{}", error.message);
 }

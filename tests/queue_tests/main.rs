@@ -1,13 +1,16 @@
 use bytes::Bytes;
 use nexo::brokers::queue::options::QueueCreateOptions;
 use nexo::brokers::queue::{DlqMessage, Message, QueueManager};
+use nexo::brokers::durable::{shard_of, SHARDS};
 use nexo::brokers::{BrokerErrorKind, ProvisionOutcome};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tempfile::TempDir;
 use uuid::Uuid;
 
 #[path = "../common/mod.rs"]
 mod common;
-use common::setup_queue_manager;
+use common::{open_queue_manager, setup_queue_manager};
 
 const SHORT_LEASE_MS: u64 = 50;
 
@@ -22,7 +25,10 @@ async fn next_delivery(manager: &QueueManager, queue: &str) -> Message {
 
 /// Lease a new message for `SHORT_LEASE_MS`, on a queue of its own.
 async fn short_lease(manager: &QueueManager) -> (String, Message) {
-    let queue = format!("short_lease_{}", Uuid::new_v4());
+    short_lease_on(manager, format!("short_lease_{}", Uuid::new_v4())).await
+}
+
+async fn short_lease_on(manager: &QueueManager, queue: String) -> (String, Message) {
     let config = QueueCreateOptions {
         visibility_timeout_ms: Some(SHORT_LEASE_MS),
         max_deliveries: Some(5),
@@ -37,11 +43,14 @@ async fn short_lease(manager: &QueueManager) -> (String, Message) {
     (queue, message)
 }
 
-/// Wait until the sweep has requeued every short lease taken before this call.
-/// It works in order of expiry: once a later lease is back, so are they.
-async fn wait_for_requeue(manager: &QueueManager) {
-    let (queue, _) = short_lease(manager).await;
-    next_delivery(manager, &queue).await;
+/// Wait until the sweep has requeued the short lease held on `queue`. Each shard
+/// works in order of expiry: once a later lease of that shard is back, so is this.
+async fn wait_for_requeue(manager: &QueueManager, queue: &str) {
+    let neighbour = std::iter::repeat_with(|| format!("neighbour_{}", Uuid::new_v4()))
+        .find(|name| shard_of(name) == shard_of(queue))
+        .unwrap();
+    let (neighbour, _) = short_lease_on(manager, neighbour).await;
+    next_delivery(manager, &neighbour).await;
 }
 
 /// Wait until the lease is over, whether or not the sweep has noticed.

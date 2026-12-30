@@ -10,6 +10,8 @@
 //! Refreshed 2026-12-20 (rust 1.100 + upgraded deps, medians of 3 runs): sequential 32,879,
 //! concurrent x16 175,523, batch 100 637,377, pubsub exact-match 10,497,200,
 //! wildcard 8,352,562.
+//! Queue, 2026-12-30, medians of 3 runs, one queue (so one of the four shards): sequential
+//! 38,297, concurrent x16 225,624, batch 100 694,247.
 //! Stream, 2026-12-30, single run, source events/s, b81095f -> block log with group state
 //! in memory: concurrent publish x16 211,094 -> 531,783; batch 100, 20,000 keys, 4 groups
 //! 238,973 -> 2,046,306; pipeline 64 keys, 4 groups 13,971 -> 98,728; keyless, 4 groups

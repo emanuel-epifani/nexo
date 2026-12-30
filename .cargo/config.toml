@@ -1,0 +1,4 @@
+[env]
+# SQLite memory statistics take a process-wide lock on every allocation, so
+# databases written in parallel would slow each other down.
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

@@ -6,7 +6,7 @@ Nexo stores all data under `./data/` by default:
 
 ```
 data/
-├── queues/     ← Queue messages (SQLite WAL)
+├── queues/     ← Queue messages (four SQLite WAL databases)
 ├── streams/    ← Stream log + group state (single SQLite WAL database)
 └── pubsub/     ← Pub/Sub retained messages (redb)
 ```

@@ -1,10 +1,12 @@
 //! QueueManager: the public, transport-agnostic API of the queue engine.
 //!
-//! Structure: submitters enqueue `QueueRequest`s on a bounded channel with a
-//! byte-budget admission gate; a dedicated writer thread (`worker.rs`) owns
-//! the shared SQLite database and replies over oneshot channels after commit.
-//! Runtime memory holds only watches (long-poll wakeups), the closed flag and
-//! the expiry timer — all durable state lives in SQLite.
+//! Structure: queues are split over a few shards by name, so that busy queues
+//! commit in parallel. Within a shard, submitters enqueue `QueueRequest`s on a
+//! bounded channel with a byte-budget admission gate; a dedicated writer thread
+//! (`worker.rs`) owns the shard's SQLite database and replies over oneshot
+//! channels after commit. Runtime memory holds only watches (long-poll
+//! wakeups), the closed flag and the expiry timer — all durable state lives in
+//! SQLite.
 //!
 //! Key flow: `submit()` validates, charges admission, sends the command, and
 //! returns a `PendingReply`; convenience methods (`push`, `consume_batch`,
@@ -18,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use futures_util::future::join_all;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -25,14 +28,16 @@ use uuid::Uuid;
 use crate::brokers::queue::config::SystemQueueConfig;
 use crate::brokers::queue::domain::definition::{QueueConfig, QueueDefinition};
 use crate::brokers::queue::domain::message::{DlqMessage, Message, PushItem};
-use crate::brokers::queue::domain::ops::{Command, QueueDomain, QueueReply, QueueRequest};
+use crate::brokers::queue::domain::ops::{
+    Command, Continuation, QueueDomain, QueueReply, QueueRequest,
+};
 use crate::brokers::queue::domain::storage::{self, SPEC};
 use crate::brokers::queue::options::QueueCreateOptions;
 use crate::brokers::{
     validate_resource_name, BrokerError, BrokerErrorKind, ProvisionResult,
 };
 use crate::brokers::queue::domain::types::QUEUE_MAX_PUSH_ITEMS;
-use crate::brokers::durable::{now_millis, EngineHandle, Store};
+use crate::brokers::durable::{now_millis, shard_dirs, shard_of, EngineHandle, Store, SHARDS};
 
 /// Visibility-expiry sweep cadence. Deadlines are evaluated against durable
 /// `visible_at` values inside the writer transaction, so this only bounds
@@ -47,82 +52,60 @@ const PUSH_ITEM_OVERHEAD: usize = 64;
 pub type PendingReply = crate::brokers::durable::PendingReply<QueueDomain>;
 
 pub struct QueueManager {
-    engine: EngineHandle<QueueDomain>,
+    shards: Vec<Shard>,
     config: Arc<SystemQueueConfig>,
     cancel: CancellationToken,
+}
+
+/// One database and its writer thread.
+struct Shard {
+    engine: EngineHandle<QueueDomain>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl QueueManager {
-    /// Open the shared database (fail-closed on any layout/schema error),
-    /// recover, and start the writer + expiry timer.
+    /// Open and recover every shard (fail-closed on any layout/schema error),
+    /// then start their writers and expiry timers.
     pub async fn new(config: Arc<SystemQueueConfig>) -> Result<Self, BrokerError> {
         let root = PathBuf::from(&config.persistence_path);
-        let (store, continuations) = tokio::task::spawn_blocking(move || {
-            let mut store = Store::open(&root, SPEC)?;
-            let conts = storage::recover(&mut store)?;
-            Ok::<_, BrokerError>((store, conts))
+        let stores = tokio::task::spawn_blocking(move || {
+            shard_dirs(&root, SPEC.kind)?
+                .iter()
+                .map(|dir| {
+                    let mut store = Store::open(dir, SPEC)?;
+                    let continuations = storage::recover(&mut store)?;
+                    Ok((store, continuations))
+                })
+                .collect::<Result<Vec<_>, BrokerError>>()
         })
         .await
         .map_err(|e| BrokerError::storage(format!("Queue storage startup failed: {e}")))??;
 
-        let (cmd_tx, rx) = mpsc::channel(config.storage_queue_capacity.max(1));
-        let engine =
-            EngineHandle::<QueueDomain>::new("Queue", cmd_tx, config.storage_queue_max_bytes);
-        let handle = crate::brokers::durable::spawn(
-            "queue",
-            QueueDomain,
-            store,
-            rx,
-            continuations,
-            &engine,
-        );
+        let cancel = CancellationToken::new();
+        let shards = stores
+            .into_iter()
+            .map(|(store, continuations)| Shard::start(store, continuations, &config, &cancel))
+            .collect();
+        Ok(Self { shards, config, cancel })
+    }
 
-        let manager = Self {
-            engine,
-            config,
-            cancel: CancellationToken::new(),
-            worker: Mutex::new(Some(handle)),
-        };
-        manager.spawn_timer();
-        Ok(manager)
+    fn shard(&self, queue: &str) -> &Shard {
+        &self.shards[shard_of(queue)]
     }
 
     /// Diagnostics for benchmarks: `(sql statements, writer batches, exec ns,
-    /// commit ns)` for this engine. Snapshot and diff around a workload.
+    /// commit ns)` over all shards. Snapshot and diff around a workload.
     #[doc(hidden)]
     pub fn sql_stats(&self) -> (u64, u64, u64, u64) {
-        let stats = self.engine.stats();
-        (
-            stats.sql_stmts.load(Ordering::Relaxed),
-            stats.batches.load(Ordering::Relaxed),
-            stats.exec_ns.load(Ordering::Relaxed),
-            stats.commit_ns.load(Ordering::Relaxed),
-        )
-    }
-
-    fn spawn_timer(&self) {
-        let tx = self.engine.sender();
-        let cancel = self.cancel.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_millis(EXPIRY_SWEEP_MS));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = tick.tick() => {
-                        // A full channel means the writer is saturated: skip
-                        // this tick instead of queueing maintenance behind
-                        // client work — expiry re-runs next tick.
-                        let _ = tx.try_send(Command {
-                            op: QueueRequest::ExpireLeases { now_ms: now_millis() },
-                            bytes: 0,
-                            reply: None,
-                        });
-                    }
-                    _ = cancel.cancelled() => break,
-                }
-            }
-        });
+        self.shards.iter().fold((0, 0, 0, 0), |sum, shard| {
+            let stats = shard.engine.stats();
+            (
+                sum.0 + stats.sql_stmts.load(Ordering::Relaxed),
+                sum.1 + stats.batches.load(Ordering::Relaxed),
+                sum.2 + stats.exec_ns.load(Ordering::Relaxed),
+                sum.3 + stats.commit_ns.load(Ordering::Relaxed),
+            )
+        })
     }
 
     // ------------------------------------------------------------------
@@ -132,22 +115,20 @@ impl QueueManager {
     /// Validate + admit + enqueue. Returns once the command is queued;
     /// the reply arrives on `PendingReply` after the commit.
     pub async fn submit(&self, request: QueueRequest) -> Result<PendingReply, BrokerError> {
-        if self.engine.is_closed() {
-            return Err(BrokerError::storage("Queue storage is shut down"));
-        }
-        Self::validate(&request)?;
+        let shard = self.shard(Self::validate(&request)?);
         let bytes = Self::admission_bytes(&request);
-        self.engine.submit(request, bytes).await
+        shard.engine.submit(request, bytes).await
     }
 
     /// Pre-queue validation: cheap checks that must fail before the command
-    /// consumes channel space.
-    fn validate(request: &QueueRequest) -> Result<(), BrokerError> {
+    /// consumes channel space. Returns the queue the request is for.
+    fn validate(request: &QueueRequest) -> Result<&str, BrokerError> {
         let name = match request {
             QueueRequest::CreateQueue { name, .. }
             | QueueRequest::DeleteQueue { name }
             | QueueRequest::QueueExists { name }
             | QueueRequest::DescribeQueue { name }
+            | QueueRequest::Push { name, .. }
             | QueueRequest::Consume { name, .. }
             | QueueRequest::Ack { name, .. }
             | QueueRequest::Nack { name, .. }
@@ -155,20 +136,21 @@ impl QueueManager {
             | QueueRequest::MoveToQueue { name, .. }
             | QueueRequest::DeleteDlq { name, .. }
             | QueueRequest::PurgeDlq { name } => name,
-            QueueRequest::Push { name, items } => {
-                validate_resource_name("queue", name)?;
-                if items.len() > QUEUE_MAX_PUSH_ITEMS {
-                    return Err(BrokerError::invalid_argument(format!(
-                        "Push batch too large: {} items (max: {})",
-                        items.len(),
-                        QUEUE_MAX_PUSH_ITEMS
-                    )));
-                }
-                return Ok(());
+            QueueRequest::ExpireLeases { .. } | QueueRequest::Shutdown => {
+                return Err(BrokerError::invalid_argument("Not a request for a queue"));
             }
-            _ => return Ok(()),
         };
-        validate_resource_name("queue", name)
+        validate_resource_name("queue", name)?;
+        if let QueueRequest::Push { items, .. } = request
+            && items.len() > QUEUE_MAX_PUSH_ITEMS
+        {
+            return Err(BrokerError::invalid_argument(format!(
+                "Push batch too large: {} items (max: {})",
+                items.len(),
+                QUEUE_MAX_PUSH_ITEMS
+            )));
+        }
+        Ok(name)
     }
 
     fn admission_bytes(request: &QueueRequest) -> usize {
@@ -189,7 +171,8 @@ impl QueueManager {
     }
 
     fn queue_watcher(&self, name: &str) -> watch::Receiver<u64> {
-        self.engine
+        self.shard(name)
+            .engine
             .watches()
             .entry(name.to_string())
             .or_insert_with(|| watch::channel(0u64).0)
@@ -494,15 +477,69 @@ impl QueueManager {
         }
     }
 
-    /// Stop the timer, drain admitted work, checkpoint the WAL and join the
-    /// writer thread. `closed` is set first so no new work is admitted while
-    /// the barrier command is in flight; the shutdown itself bypasses
-    /// `submit` (which rejects once closed).
+    /// Stop the timers, then drain and close every shard.
+    pub async fn shutdown(&self) {
+        self.cancel.cancel();
+        join_all(self.shards.iter().map(Shard::shutdown)).await;
+    }
+}
+
+impl Shard {
+    fn start(
+        store: Store,
+        continuations: Vec<Continuation>,
+        config: &SystemQueueConfig,
+        cancel: &CancellationToken,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel(config.storage_queue_capacity.max(1));
+        let engine = EngineHandle::new("Queue", tx, config.storage_queue_max_bytes / SHARDS);
+        let worker = crate::brokers::durable::spawn(
+            "queue",
+            QueueDomain,
+            store,
+            rx,
+            continuations,
+            &engine,
+        );
+        let shard = Self {
+            engine,
+            worker: Mutex::new(Some(worker)),
+        };
+        shard.spawn_timer(cancel.clone());
+        shard
+    }
+
+    fn spawn_timer(&self, cancel: CancellationToken) {
+        let tx = self.engine.sender();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(EXPIRY_SWEEP_MS));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        // A full channel means the writer is saturated: skip
+                        // this tick instead of queueing maintenance behind
+                        // client work — expiry re-runs next tick.
+                        let _ = tx.try_send(Command {
+                            op: QueueRequest::ExpireLeases { now_ms: now_millis() },
+                            bytes: 0,
+                            reply: None,
+                        });
+                    }
+                    _ = cancel.cancelled() => break,
+                }
+            }
+        });
+    }
+
+    /// Drain admitted work, checkpoint the WAL and join the writer thread.
+    /// `closed` is set first so no new work is admitted while the barrier
+    /// command is in flight; the shutdown itself bypasses `submit` (which
+    /// rejects once closed).
     pub async fn shutdown(&self) {
         if self.engine.mark_closed() {
             return;
         }
-        self.cancel.cancel();
         let (tx, rx) = oneshot::channel();
         if self
             .engine
