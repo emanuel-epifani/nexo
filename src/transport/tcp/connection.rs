@@ -147,10 +147,9 @@ pub async fn handle_connection(
         engine.stream.disconnect(id).await;
         sessions.unregister(id);
     }
-    request_set.abort_all();
     writer_task.abort();
     bridge_handle.abort();
-    let _ = request_set.join_all().await;
+    request_set.shutdown().await;
     result
 }
 
