@@ -20,6 +20,9 @@ use crate::transport::tcp::dispatch::{dispatch, is_inline_op, ConnState};
 use crate::transport::tcp::session::{ConnSession, SessionRegistry};
 use crate::NexoEngine;
 
+/// Frames already waiting share one flush, so one syscall.
+const MAX_FRAMES_PER_FLUSH: usize = 256;
+
 fn configure_socket(socket: &TcpStream) -> Result<(), String> {
     socket
         .set_nodelay(true)
@@ -161,9 +164,15 @@ async fn run_writer(
     max_payload_size: usize,
 ) {
     let mut framed = FramedWrite::new(writer, NexoCodec::new(max_payload_size));
-    while let Some(frame) = outbound_rx.recv().await {
-        if framed.send(frame).await.is_err() {
-            break;
+    let mut frames = Vec::with_capacity(MAX_FRAMES_PER_FLUSH);
+    while outbound_rx.recv_many(&mut frames, MAX_FRAMES_PER_FLUSH).await > 0 {
+        for frame in frames.drain(..) {
+            if framed.feed(frame).await.is_err() {
+                return;
+            }
+        }
+        if framed.flush().await.is_err() {
+            return;
         }
     }
 }
