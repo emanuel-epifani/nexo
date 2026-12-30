@@ -6,19 +6,12 @@ import { randomUUID } from 'crypto';
 
 import { ResourceNotFoundError } from '../../../src/errors';
 
-it('queue_reject_batch_size_zero', async () => {
-    const qName = `queue-batch-zero-${randomUUID()}`;
+it('queue_invalid_concurrency', async () => {
+    const qName = `queue-invalid-concurrency-${randomUUID()}`;
     const q = await createQueue(qName);
-
-    await expect(q.subscribe(async () => { }, { batchSize: 0 })).rejects.toThrow(/batchSize must be >= 1/);
-    await nexo.queue.delete(qName);
-});
-
-it('queue_reject_concurrency_zero', async () => {
-    const qName = `queue-conc-zero-${randomUUID()}`;
-    const q = await createQueue(qName);
-
-    await expect(q.subscribe(async () => { }, { concurrency: 0 })).rejects.toThrow(/concurrency must be >= 1/);
+    for (const concurrency of [0, -1, 1.5, NaN, Infinity]) {
+        await expect(q.subscribe(async () => { }, { concurrency })).rejects.toThrow('concurrency must be an integer');
+    }
     await nexo.queue.delete(qName);
 });
 
@@ -30,7 +23,7 @@ it('queue_stop_on_delete', async () => {
 
     const sub = await q.subscribe(async () => {
         await new Promise(r => setTimeout(r, 500));
-    }, { batchSize: 1, waitMs: 500, concurrency: 1 });
+    }, { concurrency: 1 });
 
     // Wait for consumer to be active
     await new Promise(r => setTimeout(r, 200));
@@ -52,7 +45,7 @@ it('queue_subscribe_missing', async () => {
     await nexo.queue.delete(qName);
 
     await expect(
-        q.subscribe(async () => { }, { batchSize: 1, waitMs: 100, concurrency: 1 })
+        q.subscribe(async () => { }, { concurrency: 1 })
     ).rejects.toBeInstanceOf(ResourceNotFoundError);
 });
 
@@ -73,7 +66,7 @@ it('queue_concurrency_serial', async () => {
         await new Promise(r => setTimeout(r, CALLBACK_DELAY));
         received.push(msg.i);
         inFlight--;
-    }, { batchSize: COUNT, concurrency: 1 });
+    }, { concurrency: 1 });
 
     for (let i = 0; i < COUNT; i++) await q.push({ i });
 
@@ -102,7 +95,7 @@ it('queue_concurrency_parallel', async () => {
         await new Promise(r => setTimeout(r, CALLBACK_DELAY));
         received.push(msg.i);
         inFlight--;
-    }, { batchSize: COUNT, concurrency: CONCURRENCY });
+    }, { concurrency: CONCURRENCY });
 
     for (let i = 0; i < COUNT; i++) await q.push({ i });
 
@@ -126,9 +119,8 @@ it('queue_multiple_subscribers', async () => {
 
     // Two independent consume loops on the same queue handle.
     // The server reserves each msg via visibility timeout so it can never be delivered twice.
-    // batchSize=1 forces per-message reservation so either loop can pick up any message.
-    const subA = await q.subscribe(async (msg: any) => { received.push(msg.i); }, { batchSize: 1, waitMs: 200, concurrency: 1 });
-    const subB = await q.subscribe(async (msg: any) => { received.push(msg.i); }, { batchSize: 1, waitMs: 200, concurrency: 1 });
+    const subA = await q.subscribe(async (msg: any) => { received.push(msg.i); }, { concurrency: 1 });
+    const subB = await q.subscribe(async (msg: any) => { received.push(msg.i); }, { concurrency: 1 });
 
     for (let i = 0; i < COUNT; i++) await q.push({ i });
 
@@ -139,6 +131,26 @@ it('queue_multiple_subscribers', async () => {
     // Every message processed exactly once across both subscribers (no duplication).
     const sorted = [...received].sort((a, b) => a - b);
     expect(sorted).toEqual(Array.from({ length: COUNT }, (_, i) => i));
+});
+
+it('queue_shared_between_consumers', async () => {
+    const qName = `queue-shared-${randomUUID()}`;
+    const q = await createQueue(qName);
+    await q.pushBatch(Array.from({ length: 20 }, (_, i) => ({ data: i })));
+
+    const handled = { a: 0, b: 0 };
+    const work = (consumer: 'a' | 'b') => async () => {
+        handled[consumer]++;
+        await new Promise(r => setTimeout(r, 100));
+    };
+    const subA = await q.subscribe(work('a'), { concurrency: 2 });
+    const subB = await q.subscribe(work('b'), { concurrency: 2 });
+
+    await waitFor(() => expect(handled.a + handled.b).toBe(20));
+    await Promise.all([subA.stop(), subB.stop()]);
+
+    expect(Math.min(handled.a, handled.b)).toBeGreaterThanOrEqual(8);
+    await nexo.queue.delete(qName);
 });
 
 it('queue_disconnect_closes_subscriptions', async () => {

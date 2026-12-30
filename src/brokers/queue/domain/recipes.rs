@@ -6,7 +6,7 @@
 //! Conventions:
 //! - `Expected` errors roll back only this command's savepoint and become the
 //!   command reply; `Fatal` errors abort the whole batch transaction.
-//! - Delivery fencing is enforced in SQL: ack/nack match `delivery_token`
+//! - Delivery fencing is enforced in SQL: ack/nack/renew match `delivery_token`
 //!   and a live lease (`state=1 AND visible_at > now`) in the WHERE clause;
 //!   zero affected rows means the delivery is stale — no separate read path.
 //! - Message ids are `BLOB(16)` UUIDs; counters live on the `queues` row and
@@ -192,6 +192,10 @@ pub fn execute(
             delivery_token,
             reason,
         } => nack(conn, name, id, *delivery_token, reason, ctx),
+        QueueRequest::RenewLeases { name, leases } => {
+            let renewed = renew_leases(conn, name, leases, ctx)?;
+            Ok((QueueReply::Count(renewed), Effects::default()))
+        }
         QueueRequest::PeekDlq { name, limit, offset } => peek_dlq(conn, name, *limit, *offset),
         QueueRequest::MoveToQueue { name, id } => move_to_queue(conn, name, id),
         QueueRequest::DeleteDlq { name, id } => delete_dlq(conn, name, id),
@@ -498,6 +502,39 @@ fn nack(
         effects.wake(&queue.name);
     }
     Ok((QueueReply::Bool(true), effects))
+}
+
+fn renew_leases(
+    conn: &Connection,
+    name: &str,
+    leases: &[(Uuid, u64)],
+    ctx: &ExecCtx,
+) -> R<usize> {
+    let Some(queue) = load_queue(conn, name)? else {
+        return Ok(0);
+    };
+    let now = ctx.now_ms as i64;
+    let mut renewed = 0;
+    for (id, delivery_token) in leases {
+        renewed += sql(
+            exec(
+                conn,
+                "UPDATE messages SET visible_at = ?1
+                 WHERE queue_id = ?2 AND id = ?3 AND state = ?4
+                       AND delivery_token = ?5 AND visible_at > ?6",
+                params![
+                    now + queue.visibility_timeout_ms,
+                    queue.id,
+                    id.as_bytes().as_slice(),
+                    MSG_INFLIGHT,
+                    *delivery_token as i64,
+                    now
+                ],
+            ),
+            "Cannot renew lease",
+        )?;
+    }
+    Ok(renewed)
 }
 
 /// Atomic move from `messages` to `dlq` inside the caller's savepoint.

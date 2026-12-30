@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Callable, Generic, TypeVar, TypedDict
@@ -17,7 +18,6 @@ from ..errors import (
 from ..data import decode_data, encode_data
 from ..session import NexoSession
 from ..subscription import Subscription
-from ..utils.concurrent import run_concurrent
 from ..utils.logger import Logger
 from ..wire import wire_codec
 
@@ -26,6 +26,8 @@ QUEUE_MAX_PUSH_ITEMS = 1024
 
 T = TypeVar("T")
 QueueHandler = Callable[[T], Any] | Callable[[T, "QueueMessageMeta"], Any]
+QueueLease = tuple[str, int]
+"""Message id and delivery token."""
 
 
 CONSUME_TIMEOUT_MARGIN_MS = 5000
@@ -242,6 +244,26 @@ class QueueCommands:
         )
 
     @staticmethod
+    def renew_leases(
+        session: NexoSession,
+        name: str,
+        leases: Sequence[QueueLease],
+    ) -> None:
+        session.invoke_fire_and_forget(
+            session.queue.RenewLeases,
+            wire_codec.RenewLeasesRequest(
+                queue=name,
+                leases=[
+                    wire_codec.QueueLease(
+                        id=bytes.fromhex(message_id),
+                        delivery_token=delivery_token,
+                    )
+                    for message_id, delivery_token in leases
+                ],
+            ),
+        )
+
+    @staticmethod
     async def peek_dlq(
         session: NexoSession,
         name: str,
@@ -351,31 +373,42 @@ class NexoDLQ:
         return await QueueCommands.purge_dlq(self._session, self._queue_name)
 
 
+@dataclass(frozen=True)
+class _ConsumerLimits:
+    concurrency: int = DEFAULT_CONFIG.queue.concurrency
+    wait_ms: int = DEFAULT_CONFIG.queue.wait_ms
+    stop_timeout_ms: int = DEFAULT_CONFIG.queue.stop_timeout_ms
+    callback_timeout_ms: int = DEFAULT_CONFIG.queue.callback_timeout_ms
+
+
 class QueueSubscription(Generic[T]):
+    """Holds only the messages it is working on: the others stay available to
+    other consumers."""
+
     def __init__(
         self,
         session: NexoSession,
         queue_name: str,
         logger: Logger,
         callback: QueueHandler[T],
-        batch_size: int,
-        wait_ms: int,
-        concurrency: int,
-        stop_timeout_ms: int,
+        limits: _ConsumerLimits,
+        visibility_timeout_ms: int,
     ) -> None:
         self._session = session
         self._queue_name = queue_name
         self._logger = logger
         self._callback: Callable[..., Any] = callback
         self._callback_wants_meta = _callback_accepts_meta(callback)
-        self._batch_size = batch_size
-        self._wait_ms = wait_ms
-        self._concurrency = concurrency
-        self._stop_timeout_ms = stop_timeout_ms
+        self._limits = limits
+        # Three attempts before the lease expires.
+        self._renew_interval = max(1, visibility_timeout_ms // 3) / 1000.0
         self._active = False
         self._loop_task: asyncio.Task[None] | None = None
         self._consume_task: asyncio.Task[list[dict[str, Any]]] | None = None
         self._terminal_error: BaseException | None = None
+        self._callbacks: set[asyncio.Task[None]] = set()
+        self._slot_freed = asyncio.Event()
+        self._renew_until: dict[QueueLease, float] = {}
 
     @property
     def completion(self) -> asyncio.Task[None]:
@@ -408,10 +441,11 @@ class QueueSubscription(Generic[T]):
             self._consume_task.cancel()
         if self._loop_task is None:
             return
+        stop_timeout_ms = self._limits.stop_timeout_ms
         try:
             await asyncio.wait_for(
                 asyncio.shield(self._loop_task),
-                timeout=self._stop_timeout_ms / 1000.0,
+                timeout=stop_timeout_ms / 1000.0,
             )
         except asyncio.TimeoutError as error:
             self._loop_task.cancel()
@@ -420,94 +454,126 @@ class QueueSubscription(Generic[T]):
             except asyncio.CancelledError:
                 pass
             raise TimeoutError(
-                f"Queue subscription stop timed out after {self._stop_timeout_ms}ms"
+                f"Queue subscription stop timed out after {stop_timeout_ms}ms"
             ) from error
 
     async def _loop(self) -> None:
+        renewal = asyncio.create_task(self._renew_leases())
         try:
-            while self._active:
-                if not self._session.is_connected:
-                    await asyncio.sleep(
-                        DEFAULT_CONFIG.connection.backoff_short_ms / 1000.0
-                    )
-                    continue
-                try:
-                    self._consume_task = asyncio.create_task(
-                        QueueCommands.consume(
-                            self._session,
-                            self._queue_name,
-                            self._batch_size,
-                            self._wait_ms,
-                        )
-                    )
-                    messages = await self._consume_task
-                    self._consume_task = None
-                    if not messages:
-                        continue
-
-                    async def process_message(message: dict[str, Any]) -> None:
-                        if not self._active:
-                            return
-                        try:
-                            if self._callback_wants_meta:
-                                result = self._callback(
-                                    message["data"],
-                                    {"id": message["id"]},
-                                )
-                            else:
-                                result = self._callback(message["data"])
-                            if asyncio.iscoroutine(result):
-                                await result
-                            QueueCommands.ack(
-                                self._session,
-                                self._queue_name,
-                                message["id"],
-                                message["delivery_token"],
-                            )
-                        except Exception as error:
-                            if not self._session.is_connected:
-                                return
-                            reason = str(error)
-                            self._logger.error(
-                                f"[Queue:{self._queue_name}] Consumer error, "
-                                f"sending NACK. Reason: {reason}"
-                            )
-                            QueueCommands.nack(
-                                self._session,
-                                self._queue_name,
-                                message["id"],
-                                message["delivery_token"],
-                                reason,
-                            )
-
-                    await run_concurrent(
-                        messages,
-                        self._concurrency,
-                        process_message,
-                    )
-                except asyncio.CancelledError:
-                    if not self._active:
-                        break
-                    raise
-                except (
-                    ConnectionClosedError,
-                    NotConnectedError,
-                    RequestTimeoutError,
-                ):
-                    if not self._active:
-                        break
-                    await asyncio.sleep(
-                        DEFAULT_CONFIG.connection.backoff_short_ms / 1000.0
-                    )
-                except Exception as error:
-                    self._terminal_error = error
-                    self._logger.error(
-                        f"[Queue:{self._queue_name}] Consumer stopping: {error}"
-                    )
-                    break
+            await self._consume_until_stopped()
+            self._active = False
+            while self._callbacks:
+                await self._wait_for_slot()
         finally:
             self._active = False
             self._consume_task = None
+            renewal.cancel()
+            for callback in self._callbacks:
+                callback.cancel()
+            await asyncio.gather(renewal, *self._callbacks, return_exceptions=True)
+
+    async def _consume_until_stopped(self) -> None:
+        while self._active:
+            if not self._session.is_connected:
+                await asyncio.sleep(
+                    DEFAULT_CONFIG.connection.backoff_short_ms / 1000.0
+                )
+                continue
+
+            # Callbacks that finish together free their slots for a single request.
+            await asyncio.sleep(0)
+            if not self._active:
+                break
+            free_slots = self._limits.concurrency - len(self._callbacks)
+            if free_slots == 0:
+                await self._wait_for_slot()
+                continue
+
+            try:
+                self._consume_task = asyncio.create_task(
+                    QueueCommands.consume(
+                        self._session,
+                        self._queue_name,
+                        free_slots,
+                        self._limits.wait_ms,
+                    )
+                )
+                messages = await self._consume_task
+                self._consume_task = None
+                for message in messages:
+                    task = asyncio.create_task(self._process(message))
+                    self._callbacks.add(task)
+                    task.add_done_callback(self._free_slot)
+            except asyncio.CancelledError:
+                if not self._active:
+                    break
+                raise
+            except (
+                ConnectionClosedError,
+                NotConnectedError,
+                RequestTimeoutError,
+            ):
+                if not self._active:
+                    break
+                await asyncio.sleep(
+                    DEFAULT_CONFIG.connection.backoff_short_ms / 1000.0
+                )
+            except Exception as error:
+                self._terminal_error = error
+                self._logger.error(
+                    f"[Queue:{self._queue_name}] Consumer stopping: {error}"
+                )
+                break
+
+    async def _process(self, message: dict[str, Any]) -> None:
+        lease = (message["id"], message["delivery_token"])
+        self._renew_until[lease] = (
+            time.monotonic() + self._limits.callback_timeout_ms / 1000.0
+        )
+        try:
+            if self._callback_wants_meta:
+                result = self._callback(message["data"], {"id": message["id"]})
+            else:
+                result = self._callback(message["data"])
+            if asyncio.iscoroutine(result):
+                await result
+            QueueCommands.ack(self._session, self._queue_name, *lease)
+        except Exception as error:
+            if not self._session.is_connected:
+                return
+            reason = str(error)
+            self._logger.error(
+                f"[Queue:{self._queue_name}] Consumer error, "
+                f"sending NACK. Reason: {reason}"
+            )
+            QueueCommands.nack(self._session, self._queue_name, *lease, reason)
+        finally:
+            self._renew_until.pop(lease, None)
+
+    def _free_slot(self, callback: asyncio.Task[None]) -> None:
+        self._callbacks.discard(callback)
+        self._slot_freed.set()
+
+    async def _wait_for_slot(self) -> None:
+        self._slot_freed.clear()
+        await self._slot_freed.wait()
+
+    async def _renew_leases(self) -> None:
+        while True:
+            await asyncio.sleep(self._renew_interval)
+            now = time.monotonic()
+            stuck = [lease for lease, until in self._renew_until.items() if until <= now]
+            for lease in stuck:
+                del self._renew_until[lease]
+                self._logger.error(
+                    f"[Queue:{self._queue_name}] Callback stuck for "
+                    f"{self._limits.callback_timeout_ms}ms on message {lease[0]}: "
+                    "giving the message back."
+                )
+            if self._renew_until:
+                QueueCommands.renew_leases(
+                    self._session, self._queue_name, list(self._renew_until)
+                )
 
 
 class NexoQueue(Generic[T]):
@@ -564,27 +630,30 @@ class NexoQueue(Generic[T]):
         self,
         callback: QueueHandler[T],
         *,
-        batch_size: int = DEFAULT_CONFIG.queue.batch_size,
-        wait_ms: int = DEFAULT_CONFIG.queue.wait_ms,
         concurrency: int = DEFAULT_CONFIG.queue.concurrency,
     ) -> Subscription[T]:
-        if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
-            raise ValueError(f"batch_size must be >= 1, got {batch_size}")
-        if not isinstance(wait_ms, int) or isinstance(wait_ms, bool) or wait_ms < 1:
-            raise ValueError(f"wait_ms must be >= 1, got {wait_ms}")
+        """Run `callback` for each message, up to `concurrency` at a time. Each
+        call is an independent consumer: the server splits the messages
+        between them."""
         if not isinstance(concurrency, int) or isinstance(concurrency, bool) or concurrency < 1:
-            raise ValueError(f"concurrency must be >= 1, got {concurrency}")
+            raise ValueError(f"concurrency must be an integer >= 1, got {concurrency}")
+        return await self._consume(callback, _ConsumerLimits(concurrency=concurrency))
 
-        await QueueCommands.describe(self._session, self.name)
+    async def _consume(
+        self,
+        callback: QueueHandler[T],
+        limits: _ConsumerLimits,
+    ) -> Subscription[T]:
+        """Apart from `concurrency`, the limits are ours to choose: only tests
+        set them."""
+        definition = await QueueCommands.describe(self._session, self.name)
         consumer = QueueSubscription[T](
             self._session,
             self.name,
             self._logger,
             callback,
-            batch_size,
-            wait_ms,
-            concurrency,
-            DEFAULT_CONFIG.queue.stop_timeout_ms,
+            limits,
+            definition.config.visibility_timeout_ms,
         )
         consumer.start()
         return self._session.track(

@@ -8,6 +8,7 @@ import { BatchDisposition } from '../../../../src/wire/wire_codec';
 import { ErrorCode } from '../../../../src/errors';
 
 import { FakeStreamConnection, page, group, RECEIPT_A, RECEIPT_B, RECEIPT_C } from './helpers';
+import { subscribeStreamWithLimits } from '../../../utils/limits';
 
 it('never exceeds buffered message and byte credits while callbacks are held', async () => {
     const fake = new FakeStreamConnection();
@@ -25,7 +26,7 @@ it('never exceeds buffered message and byte credits while callbacks are held', a
     let calls = 0;
     let releaseAll!: () => void;
     const gate = new Promise<void>(r => { releaseAll = r; });
-    const sub = await group(fake).subscribe(async () => {
+    const sub = await subscribeStreamWithLimits(group(fake), async () => {
         calls++;
         running++;
         maxRunning = Math.max(maxRunning, running);
@@ -73,7 +74,7 @@ it('reserves callback slots before starting runners', async () => {
     let maxRunning = 0;
     let releaseAll!: () => void;
     const gate = new Promise<void>(r => { releaseAll = r; });
-    const sub = await group(fake).subscribe(async () => {
+    const sub = await subscribeStreamWithLimits(group(fake), async () => {
         running++;
         maxRunning = Math.max(maxRunning, running);
         try { await gate; } finally { running--; }
@@ -106,7 +107,7 @@ it('does not fail the subscription when a timed-out callback cooperates with abo
     let signalAborted = false;
     let releaseA!: () => void;
     const gateA = new Promise<void>(r => { releaseA = r; });
-    const sub = await group(fake).subscribe(async (_d: any, meta: any) => {
+    const sub = await subscribeStreamWithLimits(group(fake), async (_d: any, meta: any) => {
         const key = Buffer.from(meta.key ?? []).toString();
         if (key === 'a') {
             await Promise.race([
@@ -161,7 +162,7 @@ it('fails on a duplicate outcome receipt in an update response', async () => {
     const releases: (() => void)[] = [];
     const sub = await group(fake).subscribe(async () => {
         await new Promise<void>(r => releases.push(r));
-    }, { concurrency: 2, callbackTimeoutMs: 60000 });
+    }, { concurrency: 2 });
 
     try {
         await waitFor(() => expect(fake.updates.length).toBe(1), { timeout: 3000 });
@@ -187,7 +188,7 @@ it('fails the subscription when timed-out callbacks never settle', async () => {
 
     const releases: (() => void)[] = [];
     let calls = 0;
-    const sub = await group(fake).subscribe(async () => {
+    const sub = await subscribeStreamWithLimits(group(fake), async () => {
         calls++;
         await new Promise<void>(r => releases.push(r));
     }, { concurrency: 2, callbackTimeoutMs: 40 });
@@ -234,7 +235,7 @@ it('keeps capacity accounting correct when an abort races callback settlement', 
         } else {
             got.push(Number(meta.seq));
         }
-    }, { concurrency: 1, callbackTimeoutMs: 60000 });
+    }, { concurrency: 1 });
 
     try {
         await waitFor(() => expect(fencedA).toBe(true), { timeout: 3000 });

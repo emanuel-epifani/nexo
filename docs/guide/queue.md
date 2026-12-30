@@ -74,7 +74,7 @@ Configure reliability and timeout settings:
 ```typescript
 const result = await client.queue.create('critical-tasks', {
   // RELIABILITY
-  visibilityTimeoutMs: 10000,  // Retry if not ACKed within 10s (default: 30s)
+  visibilityTimeoutMs: 10000,  // Retry 10s after a consumer dies (default: 30s)
   maxDeliveries: 5,            // Move to DLQ after 5 failed deliveries (default: 5)
 });
 console.log(result.status, result.definition.config);
@@ -83,7 +83,7 @@ console.log(result.status, result.definition.config);
 ```python
 result = await client.queue.create(
     "critical-tasks",
-    visibility_timeout_ms=10000,  # Retry if not ACKed within 10s (default: 30s)
+    visibility_timeout_ms=10000,  # Retry 10s after a consumer dies (default: 30s)
     max_deliveries=5,             # Move to DLQ after 5 failed deliveries (default: 5)
 )
 print(result.status, result.definition.config)
@@ -139,60 +139,68 @@ await mail_q.push_batch([
 
 Each item can have its own `priority`. The server processes all items atomically under a single lock, then notifies consumers once.
 
-## Consumer Tuning
+## Consuming
 
-Queues are **pull-based**: the SDK continuously polls the server for new messages in a loop, processes them, and polls again. The server never pushes messages to the client. Three parameters control this behavior:
+`subscribe()` keeps your callback busy: as soon as one call finishes, the SDK asks the server for another message. When the queue is empty, the request waits on the server and is answered as soon as a message arrives.
 
-### `batchSize` (default: 50)
+```
+ server                          consumer (concurrency = 3)
 
-How many messages the SDK fetches from the server **in a single network request**. Higher values reduce round-trips but increase memory usage per cycle.
+ ┌───┬───┬───┬───┬───┐            ┌──────────────────────┐
+ │ 8 │ 7 │ 6 │ 5 │ 4 │            │ slot 1: message 1    │
+ └───┴───┴───┴───┴───┘            │ slot 2: free ────────┼──► asks for 1 message, gets 4
+   available to every consumer    │ slot 3: message 3    │
+                                  └──────────────────────┘
+```
 
-::: tip Choosing batchSize vs concurrency
-The SDK fetches `batchSize` messages per request and processes them with `concurrency` parallel workers. If `batchSize` is much larger than `concurrency`, some messages may sit in the client's local buffer waiting for a worker. The server marks each delivered message with a visibility timeout (set at queue creation via `visibilityTimeoutMs`). If a message waits too long in the buffer, its timeout expires and the server redelivers it to another consumer — resulting in duplicate processing.
+A consumer holds only the messages it is working on. The others stay on the server, so another consumer can take them and an urgent message goes next.
 
-This is safe (Nexo guarantees at-least-once delivery), but wasteful. As a rule of thumb: if your callbacks are fast, `batchSize` can be much larger than `concurrency`. If your callbacks are slow or your visibility timeout is short, keep `batchSize` close to `concurrency`.
-:::
+### `concurrency` (default: 16)
 
-### `waitMs` (default: 20000)
-
-When the queue is **empty**, the server holds the connection open for up to `waitMs` milliseconds before responding with an empty result (long-polling). This avoids the client hammering the server with tight empty loops. If a message arrives during the wait, the server responds immediately.
-
-### `concurrency` (default: 5)
-
-How many messages are processed **in parallel** within a single batch. This is useful when your callback involves I/O (HTTP calls, DB writes) — Node.js is single-threaded for CPU, but can run multiple async I/O operations concurrently.
-
-::: tip FIFO Ordering
-With `concurrency: 1`, messages are processed **strictly in order** (true FIFO). With `concurrency > 1`, messages are still *fetched* in FIFO order, but since each callback may take a different amount of time, the **completion order is not guaranteed**. Use `concurrency: 1` when ordering matters.
-:::
+How many callbacks run at the same time. It is the only option. Raise it when callbacks spend their time waiting on I/O (HTTP calls, database writes).
 
 ::: code-group
 
 ```typescript
 await criticalQueue.subscribe(
   async (task) => { await processTask(task); },
-  {
-    batchSize: 100,    // Request up to 100 messages per network request
-    concurrency: 10,   // Process 10 messages concurrently (I/O-bound tasks)
-    waitMs: 5000       // If empty, wait 5s (server-side) before responding
-  }
+  { concurrency: 50 },
 );
 ```
 
 ```python
 async def handle_task(task: CriticalTask) -> None:
-    print(task)
+    await process_task(task)
 
-await critical_queue.subscribe(
-    handle_task,
-    {
-        "batch_size": 100,    # Request up to 100 messages per network request
-        "concurrency": 10,    # Process 10 messages concurrently (I/O-bound tasks)
-        "wait_ms": 5000       # If empty, wait 5s (server-side) before responding
-    }
-)
+await critical_queue.subscribe(handle_task, concurrency=50)
 ```
 
 :::
+
+::: tip FIFO Ordering
+Messages always *start* in order. With `concurrency` above 1 a later message can finish first: use `concurrency: 1` when the order of completion matters.
+:::
+
+### Slow callbacks
+
+A callback can take as long as it needs, up to 30 minutes. While it runs, the SDK keeps telling the server that the message is still being worked on, so nobody else receives it.
+
+| What happens | The message |
+|:---|:---|
+| The callback returns | is removed from the queue |
+| The callback throws | is delivered again at once, or moves to the DLQ after `maxDeliveries` |
+| The consumer crashes or loses the network | is delivered again after `visibilityTimeoutMs` |
+| The callback is stuck for 30 minutes | is delivered again after `visibilityTimeoutMs`, and the SDK logs an error |
+
+A stuck callback keeps its slot until it returns, because the SDK cannot kill it: set timeouts on the calls you make inside it.
+
+::: warning CPU-bound callbacks
+Synchronous code that blocks the process for longer than `visibilityTimeoutMs` also blocks the SDK, so the message is delivered again while you are still working on it. Move that work to a worker thread or process.
+:::
+
+`stop()` takes no new messages and waits up to 5 seconds for the callbacks already running. If one does not finish in time, `stop()` fails visibly.
+
+Delivery is **at-least-once**: after a crash the same message can arrive twice, so make callbacks safe to repeat.
 
 ## Dead Letter Queue (DLQ)
 
@@ -282,7 +290,7 @@ Global, set at server startup.
 | `QUEUE_ROOT_PERSISTENCE_PATH` | `./data/queues` | Directory containing the shards, one database and lock file each |
 | `QUEUE_STORAGE_QUEUE_CAPACITY` | `16384` | Pending storage commands per shard before producers wait for capacity |
 | `QUEUE_STORAGE_QUEUE_MAX_BYTES` | `268435456` (256MB) | Byte bound on queued command payloads, split evenly over the shards |
-| `QUEUE_VISIBILITY_MS` | `30000` (30s) | Default visibility timeout — how long before an unacked message is redelivered |
+| `QUEUE_VISIBILITY_MS` | `30000` (30s) | Default visibility timeout — how long after a consumer dies its messages are redelivered |
 | `QUEUE_MAX_DELIVERIES` | `5` | Default max delivery attempts before moving to DLQ |
 | `QUEUE_DEFAULT_BATCH_SIZE` | `10` | Default batch size for server-side consume |
 | `QUEUE_DEFAULT_WAIT_MS` | `0` | Default long-polling wait (ms) when queue is empty |

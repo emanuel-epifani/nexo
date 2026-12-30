@@ -34,7 +34,7 @@ it('queue_fifo_same_priority', async () => {
     const received: number[] = [];
     const sub = await q.subscribe(async (data: any) => {
         received.push(data.i);
-    }, { batchSize: 10, waitMs: 100, concurrency: 1 });
+    }, { concurrency: 1 });
 
     await waitFor(() => expect(received.length).toBe(10));
     for (let i = 0; i < 10; i++) {

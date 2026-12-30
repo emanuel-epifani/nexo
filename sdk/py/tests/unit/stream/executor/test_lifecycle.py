@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from nexo.errors import ErrorCode
+from tests.utils.limits import subscribe_stream_with_limits
 from tests.utils.wait_for import wait_for
 
 from tests.unit.stream.executor.helpers import _DISP_CHECKPOINT, _DISP_RELEASE, _FakeStreamConnection, _mock_group, _mock_page, EPOCH_2, RECEIPT_A, RECEIPT_B, RECEIPT_C
@@ -17,7 +18,8 @@ async def test_renews_held_batch_through_coalesced_updates():
     )
 
     held = asyncio.Event()
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         lambda _d: held.wait(), callback_timeout_ms=1000
     )
     try:
@@ -96,7 +98,7 @@ async def test_rejoins_with_new_epoch_after_session_fence():
         else:
             got_b.append(seq)
 
-    sub = await _mock_group(fake).subscribe(callback, callback_timeout_ms=5000)
+    sub = await _mock_group(fake).subscribe(callback)
     try:
         await wait_for(
             lambda: fake.joins == [fake.epoch, EPOCH_2], timeout=3.0
@@ -133,7 +135,8 @@ async def test_stop_during_pending_fetch_leaves_without_waiting_long_poll():
         got.append(meta["seq"])
         await held.wait()
 
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         callback, batch_size=4, wait_ms=20000
     )
     await wait_for(lambda: got == [1], timeout=3.0)
@@ -170,7 +173,7 @@ async def test_leaves_once_on_fatal_update_outcome_with_pending_fetch():
     fake.update_handler = update_handler
 
     sub = await _mock_group(fake).subscribe(
-        lambda _d: None, callback_timeout_ms=5000
+        lambda _d: None
     )
     await wait_for(
         lambda: sub.error is not None and "rejected" in str(sub.error),

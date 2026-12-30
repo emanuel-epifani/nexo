@@ -6,6 +6,7 @@ import uuid
 from nexo import (
     NexoClient,
 )
+from tests.utils.limits import subscribe_stream_with_limits
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
@@ -48,7 +49,8 @@ async def test_stream_parallel_concurrency(nexo: NexoClient):
         received.append(d["i"])
         in_flight -= 1
 
-    sub = await stream.group("concurrent-group").subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group("concurrent-group"),
         cb,
         batch_size=COUNT,
         concurrency=CONCURRENCY,
@@ -91,7 +93,8 @@ async def test_stream_incremental_ack(nexo: NexoClient):
             slow_started.set()
             await release_slow.wait()
 
-    first = await stream.group(group).subscribe(
+    first = await subscribe_stream_with_limits(
+        stream.group(group),
         first_callback,
         batch_size=2,
         concurrency=2,
@@ -105,7 +108,8 @@ async def test_stream_incremental_ack(nexo: NexoClient):
     client_b = await NexoClient.connect()
     received_by_second: list[int] = []
     try:
-        second = await (await client_b.stream.get(name)).group(group).subscribe(
+        second = await subscribe_stream_with_limits(
+            (await client_b.stream.get(name)).group(group),
             lambda data: received_by_second.append(data["id"]),
             batch_size=1,
         )
@@ -132,7 +136,8 @@ async def test_stream_blocked_prefix_refill(nexo: NexoClient):
         if d["i"] == 0:
             await gate.wait()
 
-    slow = await stream.group("g").subscribe(
+    slow = await subscribe_stream_with_limits(
+        stream.group("g"),
         slow_callback,
         batch_size=1,
         concurrency=1,
@@ -146,7 +151,8 @@ async def test_stream_blocked_prefix_refill(nexo: NexoClient):
             {"data": {"i": i + 1}, "key": "A"} for i in range(64)
         ])
         await stream.publish({"i": 65}, key="B")
-        fast = await (await client_b.stream.get(name)).group("g").subscribe(
+        fast = await subscribe_stream_with_limits(
+            (await client_b.stream.get(name)).group("g"),
             lambda d: fast_ids.append(d["i"]),
             batch_size=8,
             concurrency=2,
@@ -195,7 +201,8 @@ async def test_stream_per_key_ordering(nexo: NexoClient):
         # Block all callbacks so ACKs don't fire until we've verified
         await release_gate.wait()
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback,
         batch_size=10,
         concurrency=10,
@@ -241,7 +248,8 @@ async def test_stream_same_key_sequential(nexo: NexoClient):
         received.append(d["i"])
         in_flight -= 1
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback, batch_size=10, key_batch_size=10, concurrency=5
     )
 
@@ -268,7 +276,8 @@ async def test_stream_mid_batch_failure_prefix(nexo: NexoClient
             failed_once = True
             raise RuntimeError("boom")
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback, batch_size=10, key_batch_size=10
     )
 
@@ -346,7 +355,8 @@ async def test_stream_continuous_refill(nexo: NexoClient
         finally:
             in_flight -= 1
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback,
         batch_size=4,
         key_batch_size=2,
@@ -384,7 +394,8 @@ async def test_stream_interleaved_key_confirmations(nexo: NexoClient):
         if key == 0 and round_index == 0:
             await release_held.wait()
 
-    sub = await stream.group("interleaved-keys").subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group("interleaved-keys"),
         callback, batch_size=16, key_batch_size=1, concurrency=8
     )
     try:
@@ -440,7 +451,8 @@ async def test_stream_callback_timeout(nexo: NexoClient
         finally:
             in_flight -= 1
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback,
         batch_size=4,
         key_batch_size=2,
@@ -496,12 +508,12 @@ async def test_stream_key_gate_survives_seek(nexo: NexoClient
         else:
             done_b += 1
 
-    sub = await stream.group(group).subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group(group),
         callback,
         batch_size=4,
         key_batch_size=2,
         concurrency=2,
-        callback_timeout_ms=30000,
     )
     try:
         await asyncio.wait_for(started_a.wait(), timeout=10.0)

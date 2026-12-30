@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { createQueue, nexo } from '../../nexo';
+import { subscribeQueueWithLimits } from '../../utils/limits';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
@@ -13,28 +14,25 @@ it('queue_no_dlq_on_shutdown', async () => {
     await q.push('msg1');
     await q.push('msg2');
 
-    // Subscribe with slow callback + batchSize=2 + concurrency=1
-    // Both messages are consumed (in-flight) but only msg1 starts processing
+    // Only msg1 starts: msg2 stays on the server
     const sub = await q.subscribe(async () => {
         await new Promise(r => setTimeout(r, 1000));
-    }, { batchSize: 2, waitMs: 100, concurrency: 1 });
+    }, { concurrency: 1 });
 
-    // Wait for both messages to be consumed and msg1 to start processing
+    // Wait for msg1 to start processing
     await new Promise(r => setTimeout(r, 200));
 
-    // Graceful stop — waits for msg1 callback to finish, msg2 is skipped (no nack)
+    // Graceful stop — waits for msg1 callback to finish
     await sub.stop();
 
-    // By now visibility timeout (500ms) has expired for msg2, server requeued it
-    // maxDeliveries=3, attempts=1 → 1 < 3 → requeue, NOT DLQ
     const dlqResult = await q.dlq.peek({ limit: 10 });
     expect(dlqResult.total).toBe(0);
 
-    // msg2 should be re-delivered to a new consumer
+    // msg2 is delivered to a new consumer
     const received: string[] = [];
     const sub2 = await q.subscribe(async (data) => {
         received.push(data);
-    }, { batchSize: 5, waitMs: 500, concurrency: 1 });
+    }, { concurrency: 1 });
 
     await waitFor(() => expect(received).toContain('msg2'));
     await sub2.stop();
@@ -81,10 +79,10 @@ it('queue_dlq_workflow', async () => {
     const OLD_CONSUME_WAIT_MS = 100;
 
     const received: any[] = [];
-    const sub = await q.subscribe(async (msg) => {
+    const sub = await subscribeQueueWithLimits(q, async (msg) => {
         received.push(msg);
         throw new Error('Simulated processing error');
-    }, { batchSize: 10, waitMs: OLD_CONSUME_WAIT_MS });
+    }, { waitMs: OLD_CONSUME_WAIT_MS });
 
     await waitFor(() => expect(received.length).toBe(3));
     await sub.stop();
@@ -121,7 +119,7 @@ it('queue_dlq_workflow', async () => {
     const replayed: any[] = [];
     const sub2 = await q.subscribe(async (msg) => {
         replayed.push(msg);
-    }, { batchSize: 1, waitMs: 100, concurrency: 1 });
+    }, { concurrency: 1 });
 
     // 4. Verify it's received
     await waitFor(() => expect(replayed.length).toBe(1));

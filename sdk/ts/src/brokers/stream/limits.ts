@@ -1,6 +1,5 @@
 export const STREAM_MAX_PUBLISH_BATCH = 65_536;
 export const STREAM_MAX_FETCH_BATCH_SIZE = 65_536;
-export const STREAM_MAX_KEY_BATCH_SIZE = 1_024;
 export const STREAM_MAX_KEY_BYTES = 65_535;
 
 export const FETCH_MAX_BYTES = 10 * 1024 * 1024;

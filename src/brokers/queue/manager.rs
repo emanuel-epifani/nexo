@@ -155,6 +155,7 @@ impl QueueManager {
             | QueueRequest::Consume { name, .. }
             | QueueRequest::Ack { name, .. }
             | QueueRequest::Nack { name, .. }
+            | QueueRequest::RenewLeases { name, .. }
             | QueueRequest::PeekDlq { name, .. }
             | QueueRequest::MoveToQueue { name, .. }
             | QueueRequest::DeleteDlq { name, .. }
@@ -416,6 +417,27 @@ impl QueueManager {
             .await?
         {
             QueueReply::Bool(done) => Ok(done),
+            other => Err(Self::unexpected(other)),
+        }
+    }
+
+    /// Restart the visibility timeout of the given `(id, delivery_token)`
+    /// leases. Returns how many were still live.
+    pub async fn renew_leases(
+        &self,
+        queue_name: String,
+        leases: Vec<(Uuid, u64)>,
+    ) -> Result<usize, BrokerError> {
+        match self
+            .submit(QueueRequest::RenewLeases {
+                name: queue_name,
+                leases,
+            })
+            .await?
+            .wait()
+            .await?
+        {
+            QueueReply::Count(renewed) => Ok(renewed),
             other => Err(Self::unexpected(other)),
         }
     }

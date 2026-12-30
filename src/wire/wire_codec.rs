@@ -180,7 +180,7 @@ impl PayloadCursor {
     }
 }
 
-pub const PROTOCOL_VERSION: u8 = 13;
+pub const PROTOCOL_VERSION: u8 = 14;
 pub const FRAME_HEADER_SIZE: usize = 11;
 pub const META_OK: u8 = 0;
 pub const META_ERROR: u8 = 1;
@@ -849,6 +849,65 @@ pub fn encode_nack_response(w: &mut PayloadWriter, v: &NackResponse) {
 pub fn decode_nack_response(c: &mut PayloadCursor) -> Result<NackResponse, ParseError> {
     Ok(NackResponse {
         found: c.read_bool()?
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct QueueLease {
+    pub id: Bytes,
+    pub delivery_token: u64,
+}
+
+pub fn encode_queue_lease(w: &mut PayloadWriter, v: &QueueLease) {
+    w.put_bytes(&v.id);
+    w.put_u64(v.delivery_token);
+}
+
+pub fn decode_queue_lease(c: &mut PayloadCursor) -> Result<QueueLease, ParseError> {
+    Ok(QueueLease {
+        id: c.read_block()?,
+        delivery_token: c.read_u64()?
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct RenewLeasesRequest {
+    pub queue: String,
+    pub leases: Vec<QueueLease>,
+}
+
+pub fn encode_renew_leases_request(w: &mut PayloadWriter, v: &RenewLeasesRequest) {
+    w.put_str(&v.queue);
+    w.put_u32(v.leases.len() as u32);
+    for x in &v.leases {
+        encode_queue_lease(w, &x);
+    }
+}
+
+pub fn decode_renew_leases_request(c: &mut PayloadCursor) -> Result<RenewLeasesRequest, ParseError> {
+    Ok(RenewLeasesRequest {
+        queue: c.read_string()?,
+        leases: {
+            let n = c.read_u32()? as usize;
+            let mut out = Vec::with_capacity(n);
+            for _ in 0..n { out.push(decode_queue_lease(c)?); }
+            out
+        }
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct RenewLeasesResponse {
+    pub renewed: u32,
+}
+
+pub fn encode_renew_leases_response(w: &mut PayloadWriter, v: &RenewLeasesResponse) {
+    w.put_u32(v.renewed);
+}
+
+pub fn decode_renew_leases_response(c: &mut PayloadCursor) -> Result<RenewLeasesResponse, ParseError> {
+    Ok(RenewLeasesResponse {
+        renewed: c.read_u32()?
     })
 }
 
@@ -2076,6 +2135,7 @@ pub enum Op {
     MoveToQueue(MoveToQueueRequest),
     DeleteDlq(DeleteDlqRequest),
     PurgeDlq(PurgeDlqRequest),
+    RenewLeases(RenewLeasesRequest),
     Publish(PublishRequest),
     Subscribe(SubscribeRequest),
     Unsubscribe(UnsubscribeRequest),
@@ -2116,6 +2176,7 @@ pub enum ResPayload {
     MoveToQueue(MoveToQueueResponse),
     DeleteDlq(DeleteDlqResponse),
     PurgeDlq(PurgeDlqResponse),
+    RenewLeases(RenewLeasesResponse),
     Publish(PublishResponse),
     Subscribe(SubscribeResponse),
     Unsubscribe(UnsubscribeResponse),
@@ -2158,6 +2219,7 @@ pub fn decode_op(opcode: u8, payload: Bytes) -> Result<Op, ParseError> {
         29 => Ok(Op::MoveToQueue(decode_move_to_queue_request(&mut c)?)),
         30 => Ok(Op::DeleteDlq(decode_delete_dlq_request(&mut c)?)),
         31 => Ok(Op::PurgeDlq(decode_purge_dlq_request(&mut c)?)),
+        32 => Ok(Op::RenewLeases(decode_renew_leases_request(&mut c)?)),
         40 => Ok(Op::Publish(decode_publish_request(&mut c)?)),
         41 => Ok(Op::Subscribe(decode_subscribe_request(&mut c)?)),
         42 => Ok(Op::Unsubscribe(decode_unsubscribe_request(&mut c)?)),
@@ -2203,6 +2265,7 @@ pub fn encode_res(p: &ResPayload) -> Bytes {
         ResPayload::MoveToQueue(v) => encode_move_to_queue_response(&mut w, v),
         ResPayload::DeleteDlq(v) => encode_delete_dlq_response(&mut w, v),
         ResPayload::PurgeDlq(v) => encode_purge_dlq_response(&mut w, v),
+        ResPayload::RenewLeases(v) => encode_renew_leases_response(&mut w, v),
         ResPayload::Publish(v) => encode_publish_response(&mut w, v),
         ResPayload::Subscribe(v) => encode_subscribe_response(&mut w, v),
         ResPayload::Unsubscribe(v) => encode_unsubscribe_response(&mut w, v),
@@ -2260,6 +2323,9 @@ pub fn fixture_roundtrip(name: &str, data: &[u8]) -> Option<Vec<u8>> {
         "AckResponse" => encode_ack_response(&mut w, &decode_ack_response(&mut c).ok()?),
         "NackRequest" => encode_nack_request(&mut w, &decode_nack_request(&mut c).ok()?),
         "NackResponse" => encode_nack_response(&mut w, &decode_nack_response(&mut c).ok()?),
+        "QueueLease" => encode_queue_lease(&mut w, &decode_queue_lease(&mut c).ok()?),
+        "RenewLeasesRequest" => encode_renew_leases_request(&mut w, &decode_renew_leases_request(&mut c).ok()?),
+        "RenewLeasesResponse" => encode_renew_leases_response(&mut w, &decode_renew_leases_response(&mut c).ok()?),
         "QueueExistsRequest" => encode_queue_exists_request(&mut w, &decode_queue_exists_request(&mut c).ok()?),
         "QueueExistsResponse" => encode_queue_exists_response(&mut w, &decode_queue_exists_response(&mut c).ok()?),
         "DescribeQueueRequest" => encode_describe_queue_request(&mut w, &decode_describe_queue_request(&mut c).ok()?),

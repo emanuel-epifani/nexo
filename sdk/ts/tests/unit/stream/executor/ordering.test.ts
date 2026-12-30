@@ -25,7 +25,7 @@ it.each(['setImmediate', 'timer fallback'])('coalesces ready checkpoints while a
     const slow = new Promise<void>(resolve => { releaseSlow = resolve; });
     const sub = await group(fake).subscribe(async (_data, { seq }) => {
         if (seq === 4n) await slow;
-    }, { concurrency: 4, callbackTimeoutMs: 5000 });
+    }, { concurrency: 4 });
 
     try {
         await waitFor(() => expect(fake.updates.map(u => u.items)).toEqual([[
@@ -73,7 +73,7 @@ it('keeps other keys running when one batch is fenced', async () => {
         } else {
             gotB.push(seq);
         }
-    }, { callbackTimeoutMs: 5000 });
+    });
 
     try {
         await waitFor(() => expect(fencedA).toBe(true), { timeout: 3000 });
@@ -188,7 +188,7 @@ it('waits for an uncooperative prior callback before starting a regranted key', 
         } finally {
             inFlight -= 1;
         }
-    }, { concurrency: 2, callbackTimeoutMs: 5000 });
+    }, { concurrency: 2 });
     try {
         await waitFor(() => expect(signalA).not.toBeUndefined(), { timeout: 3000 });
         await waitFor(() => expect(gotB).toEqual([10]), { timeout: 3000 });
@@ -263,7 +263,7 @@ it('waits for an uncooperative prior callback before a regranted key across an e
         } else {
             gotB.push(Number(meta.seq));
         }
-    }, { concurrency: 2, callbackTimeoutMs: 5000 });
+    }, { concurrency: 2 });
     try {
         await waitFor(() => expect(fake.joins).toEqual([fake.epoch, EPOCH_2]), { timeout: 3000 });
         await waitFor(() => expect(gotB).toEqual([10]), { timeout: 3000 });
@@ -310,7 +310,7 @@ it('releases an unstarted blocked batch during stop without starting it', async 
                 await heldA;
             }
         }
-    }, { concurrency: 2, callbackTimeoutMs: 5000 });
+    }, { concurrency: 2 });
     try {
         await waitFor(() => expect(signalA).not.toBeUndefined(), { timeout: 3000 });
         releaseRegrant();

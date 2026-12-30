@@ -15,6 +15,9 @@ export interface NexoConnectionConfig {
   };
 }
 
+// Only tells a stuck callback from a slow one: no working callback should reach it.
+const CALLBACK_TIMEOUT_MS = 30 * 60 * 1000;
+
 // SDK runtime tuning — client-side behavior only.
 export const DEFAULT_CONFIG = {
   connection: {
@@ -26,22 +29,22 @@ export const DEFAULT_CONFIG = {
     },
   },
   queue: {
-    batchSize: 50,
     waitMs: 20000,
-    concurrency: 5,
+    concurrency: 16,
     stopTimeoutMs: 5000,
+    callbackTimeoutMs: CALLBACK_TIMEOUT_MS,
     peek: {
       limit: 10,
       offset: 0,
     },
   },
   stream: {
-    batchSize: 100,
+    minBatchSize: 100,
     keyBatchSize: 32,
     waitMs: 20000,
     concurrency: 16,
     stopTimeoutMs: 30000,
-    callbackTimeoutMs: 30000,
+    callbackTimeoutMs: CALLBACK_TIMEOUT_MS,
     maxBufferedBytes: 20 * 1024 * 1024,
   },
   pubsub: {

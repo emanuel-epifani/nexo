@@ -221,7 +221,6 @@ async def test_conn_stream_same_key_serial(nexo: NexoClient):
 
     sub = await stream.group(group).subscribe(
         cb,
-        batch_size=1,
         concurrency=1,
     )
 

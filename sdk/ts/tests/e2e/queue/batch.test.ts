@@ -16,7 +16,7 @@ it('queue_push_batch', async () => {
     const ids: string[] = [];
     const sub = await q.subscribe(async (_, meta) => {
         ids.push(meta.id);
-    }, { batchSize: 10, waitMs: 500, concurrency: 1 });
+    }, { concurrency: 1 });
 
     await waitFor(() => expect(ids.length).toBe(3));
     await sub.stop();
@@ -38,7 +38,7 @@ it('queue_push_batch_mixed_priority', async () => {
     const received: string[] = [];
     const sub = await q.subscribe(async (data) => {
         received.push(data);
-    }, { batchSize: 3, waitMs: 500, concurrency: 1 });
+    }, { concurrency: 1 });
 
     await waitFor(() => expect(received.length).toBe(3));
     expect(received[0]).toBe('high');

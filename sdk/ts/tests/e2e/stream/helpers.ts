@@ -1,6 +1,7 @@
 import { beforeAll, afterAll } from 'vitest';
 import { NexoClient } from '../../../src/client';
 import { nexo } from '../../nexo';
+import { subscribeStreamWithLimits } from '../../utils/limits';
 
 const streamHandles = new WeakMap<NexoClient, Map<string, Promise<any>>>();
 
@@ -29,6 +30,10 @@ export async function publishBatch(name: string, items: any[]) {
 
 export async function subscribe(client: NexoClient, name: string, group: string, callback: (...args: any[]) => any, options: any = {}) {
     return (await getStream(client, name)).group(group).subscribe(callback, options);
+}
+
+export async function subscribeWithLimits(client: NexoClient, name: string, group: string, callback: (...args: any[]) => any, limits: Parameters<typeof subscribeStreamWithLimits>[2]) {
+    return subscribeStreamWithLimits((await getStream(client, name)).group(group), callback, limits);
 }
 
 export async function seek(client: NexoClient, name: string, group: string, target: 'beginning' | 'end') {

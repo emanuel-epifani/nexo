@@ -42,6 +42,7 @@ import {
   encodeMoveToQueueRequest,
   encodeMoveToStreamRequest,
   encodeNackRequest,
+  encodeRenewLeasesRequest,
   encodePeekDlqRequest,
   encodePeekDlsRequest,
   encodePublishRequest,
@@ -101,6 +102,8 @@ import {
   type MoveToStreamResponse,
   type NackRequest,
   type NackResponse,
+  type RenewLeasesRequest,
+  type RenewLeasesResponse,
   type PeekDlqRequest,
   type PeekDlqResponse,
   type PeekDlsRequest,
@@ -187,6 +190,8 @@ export class NexoSession extends EventEmitter {
         this.rpc<AckResponse>(OP_IDS.ack, encodeAckRequest(r), RES_DECODERS.ack, o),
       nack: (r: NackRequest, o?: RpcCallOptions) =>
         this.rpc<NackResponse>(OP_IDS.nack, encodeNackRequest(r), RES_DECODERS.nack, o),
+      renewLeases: (r: RenewLeasesRequest, o?: RpcCallOptions) =>
+        this.rpc<RenewLeasesResponse>(OP_IDS.renewLeases, encodeRenewLeasesRequest(r), RES_DECODERS.renewLeases, o),
       queueExists: (r: QueueExistsRequest, o?: RpcCallOptions) =>
         this.rpc<QueueExistsResponse>(OP_IDS.queueExists, encodeQueueExistsRequest(r), RES_DECODERS.queueExists, o),
       describeQueue: (r: DescribeQueueRequest, o?: RpcCallOptions) =>

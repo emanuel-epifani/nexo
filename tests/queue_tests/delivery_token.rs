@@ -172,6 +172,65 @@ async fn queue_nack_with_old_token_after_timeout_fails_before_repop() {
 }
 
 #[tokio::test]
+async fn queue_renewed_lease_outlives_visibility_timeout() {
+    let (manager, _tmp) = setup_queue_manager().await;
+    let q = format!("renew_{}", Uuid::new_v4());
+    let config = QueueCreateOptions {
+        visibility_timeout_ms: Some(1_000),
+        max_deliveries: Some(5),
+        ..Default::default()
+    };
+    manager.create_queue(q.clone(), config).await.unwrap();
+    manager
+        .push(q.clone(), Bytes::from("msg"), 0)
+        .await
+        .unwrap();
+    let msg = manager.pop(&q).await.unwrap().unwrap();
+
+    let first_expiry = Instant::now() + Duration::from_millis(1_000);
+    while Instant::now() < first_expiry + Duration::from_millis(500) {
+        let renewed = manager
+            .renew_leases(q.clone(), vec![(msg.id, msg.delivery_token)])
+            .await
+            .unwrap();
+        assert_eq!(renewed, 1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    assert!(manager.pop(&q).await.unwrap().is_none(), "still leased");
+    assert!(manager.ack(&q, msg.id, msg.delivery_token).await.unwrap());
+}
+
+#[tokio::test]
+async fn queue_renew_skips_leases_no_longer_held() {
+    let (manager, _tmp) = setup_queue_manager().await;
+    let (q, old) = short_lease(&manager).await;
+    wait_for_expiry(&old).await;
+    let expired = vec![(old.id, old.delivery_token)];
+    assert_eq!(manager.renew_leases(q.clone(), expired).await.unwrap(), 0);
+
+    let again = next_delivery(&manager, &q).await;
+    assert_eq!((again.id, again.delivery_token), (old.id, 2));
+
+    let q = format!("renew_mixed_{}", Uuid::new_v4());
+    manager
+        .create_queue(q.clone(), QueueCreateOptions::default())
+        .await
+        .unwrap();
+    manager
+        .push(q.clone(), Bytes::from("msg"), 0)
+        .await
+        .unwrap();
+    let live = manager.pop(&q).await.unwrap().unwrap();
+    let leases = vec![
+        (live.id, live.delivery_token + 1),
+        (Uuid::new_v4(), live.delivery_token),
+        (live.id, live.delivery_token),
+    ];
+    assert_eq!(manager.renew_leases(q, leases).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn queue_ack_after_expired_lease_fails() {
     let (manager, _tmp) = setup_queue_manager().await;
     let (q, old) = short_lease(&manager).await;

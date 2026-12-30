@@ -5,6 +5,9 @@ from typing import Final
 DEFAULT_HOST: Final[str] = "127.0.0.1"
 DEFAULT_PORT: Final[int] = 7654
 
+# Only tells a stuck callback from a slow one: no working callback should reach it.
+CALLBACK_TIMEOUT_MS: Final[int] = 30 * 60 * 1000
+
 
 @dataclass(frozen=True)
 class NexoConnectionConfig:
@@ -18,22 +21,22 @@ class NexoConnectionConfig:
 
 @dataclass(frozen=True)
 class _QueueDefaults:
-    batch_size: int = 50
     wait_ms: int = 20000
-    concurrency: int = 5
+    concurrency: int = 16
     stop_timeout_ms: int = 5000
+    callback_timeout_ms: int = CALLBACK_TIMEOUT_MS
     peek_limit: int = 10
     peek_offset: int = 0
 
 
 @dataclass(frozen=True)
 class _StreamDefaults:
-    batch_size: int = 100
+    min_batch_size: int = 100
     key_batch_size: int = 32
     wait_ms: int = 20000
     concurrency: int = 16
     stop_timeout_ms: int = 30000
-    callback_timeout_ms: int = 30000
+    callback_timeout_ms: int = CALLBACK_TIMEOUT_MS
     max_buffered_bytes: int = 20 * 1024 * 1024
 
 

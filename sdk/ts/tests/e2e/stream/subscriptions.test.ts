@@ -105,61 +105,20 @@ it('stream_seek', async () => {
     await subStart.stop();
 });
 
-it('stream_invalid_runtime_options', async () => {
-    const name = `stream-invalid-options-${randomUUID()}`;
+it('stream_invalid_seek_target', async () => {
+    const name = `stream-invalid-seek-${randomUUID()}`;
     await nexo.stream.create(name);
     const group = (await getStream(nexo, name)).group('group');
     await expect(group.seek('invalid' as any)).rejects.toThrow('Invalid seek target');
-    await expect(group.subscribe(() => { }, { batchSize: 0 }))
-        .rejects.toThrow('batchSize must be an integer between');
-    await expect(group.subscribe(() => { }, { waitMs: 0 }))
-        .rejects.toThrow('waitMs must be a positive integer');
-    await expect(group.subscribe(() => { }, { stopTimeoutMs: 0 }))
-        .rejects.toThrow('stopTimeoutMs must be a positive integer');
     await nexo.stream.delete(name);
 });
 
-it('stream_invalid_executor_options', async () => {
-    const name = `stream-opt-validation-${randomUUID()}`;
+it('stream_invalid_concurrency', async () => {
+    const name = `stream-invalid-concurrency-${randomUUID()}`;
     await nexo.stream.create(name);
     const group = (await getStream(nexo, name)).group('group');
-
-    for (const v of [0, -1, 1.5, NaN, Infinity] as any[]) {
-        await expect(group.subscribe(() => { }, { concurrency: v }))
-            .rejects.toThrow('concurrency');
-        await expect(group.subscribe(() => { }, { batchSize: v }))
-            .rejects.toThrow('batchSize');
-        await expect(group.subscribe(() => { }, { keyBatchSize: v }))
-            .rejects.toThrow('keyBatchSize');
-        await expect(group.subscribe(() => { }, { waitMs: v }))
-            .rejects.toThrow('waitMs');
-        await expect(group.subscribe(() => { }, { stopTimeoutMs: v }))
-            .rejects.toThrow('stopTimeoutMs');
-        await expect(group.subscribe(() => { }, { callbackTimeoutMs: v }))
-            .rejects.toThrow('callbackTimeoutMs');
-        await expect(group.subscribe(() => { }, { maxBufferedMessages: v }))
-            .rejects.toThrow('maxBufferedMessages');
-        await expect(group.subscribe(() => { }, { maxBufferedBytes: v }))
-            .rejects.toThrow('maxBufferedBytes');
+    for (const concurrency of [0, -1, 1.5, NaN, Infinity, 65537]) {
+        await expect(group.subscribe(() => { }, { concurrency })).rejects.toThrow('concurrency must be an integer');
     }
-
-    await expect(group.subscribe(() => { }, { waitMs: 0x80000000 }))
-        .rejects.toThrow('waitMs');
-    await expect(group.subscribe(() => { }, { stopTimeoutMs: 0x80000000 }))
-        .rejects.toThrow('stopTimeoutMs');
-    await expect(group.subscribe(() => { }, { callbackTimeoutMs: 0x80000000 }))
-        .rejects.toThrow('callbackTimeoutMs');
-    await expect(group.subscribe(() => { }, { concurrency: 65537 }))
-        .rejects.toThrow('concurrency');
-    await expect(group.subscribe(() => { }, { batchSize: 65537 }))
-        .rejects.toThrow('batchSize');
-    await expect(group.subscribe(() => { }, { keyBatchSize: 1025 }))
-        .rejects.toThrow('keyBatchSize');
-    await expect(group.subscribe(() => { }, { maxBufferedMessages: 131073 }))
-        .rejects.toThrow('maxBufferedMessages');
-    await expect(group.subscribe(() => { }, { maxBufferedBytes: 53 }))
-        .rejects.toThrow('maxBufferedBytes');
-    await expect(group.subscribe(() => { }, { maxBufferedBytes: 0x100000000 }))
-        .rejects.toThrow('maxBufferedBytes');
     await nexo.stream.delete(name);
 });

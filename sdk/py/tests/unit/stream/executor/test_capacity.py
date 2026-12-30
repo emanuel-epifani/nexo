@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from nexo.errors import ErrorCode
+from tests.utils.limits import subscribe_stream_with_limits
 from tests.utils.wait_for import wait_for
 
 from tests.unit.stream.executor.helpers import _DISP_RETRY, _FakeStreamConnection, _mock_group, _mock_page, RECEIPT_A, RECEIPT_B, RECEIPT_C, RECEIPT_D
@@ -41,7 +42,8 @@ async def test_never_exceeds_buffered_credits_while_callbacks_held():
         finally:
             running -= 1
 
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         callback,
         batch_size=4,
         key_batch_size=2,
@@ -97,7 +99,8 @@ async def test_reserves_callback_slots_before_starting_runners():
         finally:
             running -= 1
 
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         callback, concurrency=2, max_buffered_messages=8
     )
     try:
@@ -141,7 +144,8 @@ async def test_cooperative_cancel_does_not_fail_subscription():
         else:
             got_b.append(meta["seq"])
 
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         callback, concurrency=1, callback_timeout_ms=40
     )
     try:
@@ -199,7 +203,7 @@ async def test_fails_on_duplicate_outcome_receipt_in_update_response():
 
     gate = asyncio.Event()
     sub = await _mock_group(fake).subscribe(
-        lambda _d: gate.wait(), concurrency=2, callback_timeout_ms=60000
+        lambda _d: gate.wait(), concurrency=2
     )
     try:
         await wait_for(lambda: len(fake.updates) == 1, timeout=3.0)
@@ -238,7 +242,8 @@ async def test_fails_subscription_when_timed_out_callbacks_never_settle():
             except asyncio.CancelledError:
                 continue
 
-    sub = await _mock_group(fake).subscribe(
+    sub = await subscribe_stream_with_limits(
+        _mock_group(fake),
         callback, concurrency=2, callback_timeout_ms=40
     )
 
@@ -300,7 +305,7 @@ async def test_capacity_stays_balanced_when_abort_races_settlement():
             got.append(meta["seq"])
 
     sub = await _mock_group(fake).subscribe(
-        callback, concurrency=1, callback_timeout_ms=60000
+        callback, concurrency=1
     )
     try:
         await wait_for(lambda: fenced_a, timeout=3.0)
@@ -346,7 +351,8 @@ async def test_keyless_drain_uses_bounded_reusable_workers():
     previous_factory = loop.get_task_factory()
     loop.set_task_factory(factory)
     try:
-        sub = await _mock_group(fake).subscribe(
+        sub = await subscribe_stream_with_limits(
+            _mock_group(fake),
             callback,
             concurrency=1,
             batch_size=100,
@@ -386,7 +392,7 @@ async def test_released_batches_drop_payload_and_ready_references():
         started += 1
         await held.wait()
 
-    sub = await _mock_group(fake).subscribe(callback, batch_size=8)
+    sub = await subscribe_stream_with_limits(_mock_group(fake), callback, batch_size=8)
     inner = sub._stop_fn.__self__
     try:
         await wait_for(lambda: started == 8, timeout=3.0)

@@ -87,25 +87,30 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `queue_concurrency_serial` - concurrency=1 must serialize callback execution.
 - `queue_concurrency_parallel` - concurrency>1 must process messages in parallel.
 - `queue_multiple_subscribers` - Multiple parallel subscribers on one queue must scale in-process consumption.
-- `queue_no_dlq_on_shutdown` - A graceful shutdown must requeue in-flight messages instead of DLQing them.
+- `queue_no_dlq_on_shutdown` - A graceful shutdown must finish the running callback and leave the other messages to the next consumer, without DLQing them.
 - `queue_stop_on_delete` - A consumer must stop when its queue is deleted mid-subscription.
 - `queue_disconnect_closes_subscriptions` - Explicit client disconnect must close every active subscription.
 - `queue_subscribe_missing` - Subscribing to a missing queue must fail fast before starting any loop.
-- `queue_reject_batch_size_zero` - batchSize=0 in subscribe must be rejected.
-- `queue_reject_concurrency_zero` - concurrency=0 in subscribe must be rejected.
+- `queue_invalid_concurrency` - A concurrency that is not a positive integer must be rejected.
 - `queue_exists` - exists() must return true after create and false before.
 - `queue_create_idempotent` - Creating the same queue twice with equal config must report created then unchanged.
 - `queue_config_conflict_typed` - Recreating with drifted config must raise the typed conflict error with details.
 - `queue_get_missing` - Fail-fast get on an absent queue must raise the typed not-found error.
 - `queue_exists_transport_error` - exists must propagate connection errors instead of returning false.
-- `queue_empty_no_wait` - Consuming an empty queue without waiting must return immediately.
-- `queue_partial_batch` - A consume must return a partial batch when fewer messages than batchSize exist.
+- `queue_empty` - A subscriber on an empty queue must not receive anything.
+- `queue_fewer_messages_than_slots` - Messages must be delivered at once even when they are fewer than the free slots.
 - `queue_long_poll_wakeup` - A long-polling consumer must wake as soon as a message is pushed.
 - `queue_fifo_same_priority` - FIFO ordering must hold within one priority level.
 - `queue_push_deleted_fails` - Pushing to a deleted queue must fail.
 - `queue_subscribe_payload` - Subscribers receive the original payload through the callback.
 - `queue_redelivery_after_callback_failure` - A callback failure must cause redelivery to the same live subscription.
 - `queue_stop_cancels_long_poll` - stop() must return quickly even while long-polling an empty queue.
+- `queue_stop_after_last_callback` - stop() called as soon as the last callback ends must not leave a new long poll behind.
+- `queue_slow_callback_runs_once` - A callback longer than the visibility timeout must run once and never reach the DLQ.
+- `queue_slow_callback_leaves_others_running` - A slow callback must take only its own slot while the other messages go on.
+- `queue_stuck_callback_gives_message_back` - A callback over the time limit must stop renewing its lease, so the message is delivered again.
+- `queue_shared_between_consumers` - Two consumers with the same concurrency must split the backlog instead of one hoarding it.
+- `queue_urgent_message_goes_next` - A high priority message must take the first slot that frees up, ahead of the backlog.
 
 ### Stream
 
@@ -142,8 +147,8 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `stream_get_missing` - Fail-fast get on an absent stream must raise the typed not-found error.
 - `stream_exists_transport_error` - exists must propagate connection errors instead of returning false.
 - `stream_invalid_name` - Stream names that escape the persistence directory must be rejected.
-- `stream_invalid_runtime_options` - Invalid seek targets and zero polling options must be rejected.
-- `stream_invalid_executor_options` - Out-of-range executor options must be rejected before any JOIN.
+- `stream_invalid_seek_target` - An invalid seek target must be rejected.
+- `stream_invalid_concurrency` - An out-of-range concurrency must be rejected before any JOIN.
 - `stream_ops_after_delete_fail` - Operations on a deleted stream must fail.
 - `stream_peek_dls_empty` - Peeking an empty DLS must return an empty array.
 - `stream_purge_dls_empty` - Purging an empty DLS must return zero.
@@ -315,6 +320,8 @@ Each active row must have exactly one Rust integration test.
 - `queue_ack_with_old_token_after_timeout_fails_before_repop` - An ack with a pre-timeout token must fail even before the message is re-popped.
 - `queue_nack_with_old_token_after_timeout_fails_before_repop` - A nack with a pre-timeout token must fail even before the message is re-popped.
 - `queue_ack_after_expired_lease_fails` - An ack arriving after the lease expired must be refused.
+- `queue_renewed_lease_outlives_visibility_timeout` - A renewed lease must keep its message past the original visibility timeout.
+- `queue_renew_skips_leases_no_longer_held` - A renewal must ignore leases that were acked, expired or taken by another delivery.
 
 ### Stream
 

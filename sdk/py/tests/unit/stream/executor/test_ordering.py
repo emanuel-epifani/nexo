@@ -78,7 +78,7 @@ async def test_stale_batch_fenced_without_rejoin():
         else:
             got_b.append(seq)
 
-    sub = await _mock_group(fake).subscribe(callback, callback_timeout_ms=5000)
+    sub = await _mock_group(fake).subscribe(callback)
     try:
         await wait_for(lambda: fenced_a, timeout=3.0)
         await wait_for(lambda: sorted(got_b) == [10, 11, 12], timeout=3.0)
@@ -204,7 +204,7 @@ async def test_waits_for_uncooperative_callback_before_regranted_key():
             in_flight -= 1
 
     sub = await _mock_group(fake).subscribe(
-        callback, concurrency=2, callback_timeout_ms=5000
+        callback, concurrency=2
     )
     try:
         await wait_for(lambda: got_a == [1] and got_b == [10], timeout=3.0)
@@ -288,7 +288,7 @@ async def test_waits_for_uncooperative_callback_before_regranted_key_across_epoc
             got_b.append(meta["seq"])
 
     sub = await _mock_group(fake).subscribe(
-        callback, concurrency=2, callback_timeout_ms=5000
+        callback, concurrency=2
     )
     try:
         await wait_for(
@@ -343,7 +343,7 @@ async def test_releases_unstarted_blocked_batch_during_stop():
                         cancellation_seen.set()
 
     sub = await _mock_group(fake).subscribe(
-        callback, concurrency=2, callback_timeout_ms=5000
+        callback, concurrency=2
     )
     try:
         await wait_for(lambda: got_a == [1], timeout=3.0)

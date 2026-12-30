@@ -4,7 +4,7 @@ import { nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-import { getStream, publishBatch, publish, subscribe, seek, clientA, clientB } from './helpers';
+import { getStream, publishBatch, publish, subscribe, subscribeWithLimits, seek, clientA, clientB } from './helpers';
 
 it('stream_ordering_concurrency_1', async () => {
     const name = `stream-order-${randomUUID()}`;
@@ -38,7 +38,7 @@ it('stream_parallel_concurrency', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
 
-    const sub = await subscribe(clientA, name, 'concurrent-group', async (d: any) => {
+    const sub = await subscribeWithLimits(clientA, name, 'concurrent-group', async (d: any) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
         await new Promise(r => setTimeout(r, CALLBACK_DELAY));
@@ -84,7 +84,7 @@ it('stream_incremental_ack', async () => {
     const slowReleased = new Promise<void>(resolve => { releaseSlow = resolve; });
 
     const received: number[] = [];
-    const first = await subscribe(clientA, name, group, async (data: any) => {
+    const first = await subscribeWithLimits(clientA, name, group, async (data: any) => {
         received.push(data.id);
         if (data.id === 1) {
             signalFastFinished();
@@ -99,7 +99,7 @@ it('stream_incremental_ack', async () => {
     await Promise.all([fastFinished, slowStarted]);
 
     const receivedBySecond: number[] = [];
-    const second = await subscribe(clientB, name, group, (data: any) => {
+    const second = await subscribeWithLimits(clientB, name, group, (data: any) => {
         receivedBySecond.push(data.id);
     }, { batchSize: 1 });
 
@@ -120,7 +120,7 @@ it('stream_blocked_prefix_refill', async () => {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });
     await publish(name, { i: 0 }, { key: 'A' });
-    const slow = await subscribe(clientA, name, 'g', async (d: any) => {
+    const slow = await subscribeWithLimits(clientA, name, 'g', async (d: any) => {
         ids.push(d.i);
         if (d.i === 0) await gate;
     }, { batchSize: 1, concurrency: 1, maxBufferedMessages: 1 });
@@ -129,7 +129,7 @@ it('stream_blocked_prefix_refill', async () => {
         await waitFor(() => expect(ids).toEqual([0]), { timeout: 5000 });
         await publishBatch(name, Array.from({ length: 64 }, (_, i) => ({ data: { i: i + 1 }, key: 'A' })));
         await publish(name, { i: 65 }, { key: 'B' });
-        const fast = await subscribe(clientB, name, 'g', (d: any) => { fastIds.push(d.i); }, { batchSize: 8, concurrency: 2 });
+        const fast = await subscribeWithLimits(clientB, name, 'g', (d: any) => { fastIds.push(d.i); }, { batchSize: 8, concurrency: 2 });
         try {
             await waitFor(() => expect(fastIds).toEqual([65]), { timeout: 5000 });
         } finally {
@@ -169,7 +169,7 @@ it('stream_per_key_ordering', async () => {
     const gateReleased = new Promise<void>(r => { releaseGate = r; });
     let count = 0;
 
-    const sub = await subscribe(clientA, name, group, async (d: any, meta: { key?: Uint8Array }) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (d: any, meta: { key?: Uint8Array }) => {
         const key = meta.key ? Buffer.from(meta.key).toString('utf-8') : 'none';
         delivered.push({ key, i: d.i });
         count++;
@@ -207,7 +207,7 @@ it('stream_same_key_sequential', async () => {
 
     const received: number[] = [];
     let inFlight = 0;
-    const sub = await subscribe(clientA, name, group, async (d: any) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (d: any) => {
         inFlight++;
         expect(inFlight).toBe(1);
         await new Promise(r => setTimeout(r, 5));
@@ -229,7 +229,7 @@ it('stream_mid_batch_failure_prefix', async () => {
 
     const attempts: number[] = [];
     let failedOnce = false;
-    const sub = await subscribe(clientA, name, group, async (d: any) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (d: any) => {
         attempts.push(d.i);
         if (d.i === 2 && !failedOnce) {
             failedOnce = true;
@@ -295,7 +295,7 @@ it('stream_continuous_refill', async () => {
     let releaseA!: () => void;
     const gateA = new Promise<void>(r => { releaseA = r; });
 
-    const sub = await subscribe(clientA, name, group, async (d: any, meta: any) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (d: any, meta: any) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
         try {
@@ -336,7 +336,7 @@ it('stream_interleaved_key_confirmations', async () => {
     const received = keys.map(() => [] as number[]);
     let releaseHeld!: () => void;
     const held = new Promise<void>(resolve => { releaseHeld = resolve; });
-    const sub = await subscribe(clientA, name, 'interleaved-keys', async ({ key, round }: { key: number; round: number }) => {
+    const sub = await subscribeWithLimits(clientA, name, 'interleaved-keys', async ({ key, round }: { key: number; round: number }) => {
         received[key].push(round);
         if (key === 0 && round === 0) await held;
     }, { batchSize: 16, keyBatchSize: 1, concurrency: 8 });
@@ -381,7 +381,7 @@ it('stream_callback_timeout', async () => {
     let releaseA!: () => void;
     const gateA = new Promise<void>(r => { releaseA = r; });
 
-    const sub = await subscribe(clientA, name, group, async (d: any, meta: any) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (d: any, meta: any) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
         try {
@@ -431,7 +431,7 @@ it('stream_key_gate_survives_seek', async () => {
     let releaseA!: () => void;
     const gateA = new Promise<void>(r => { releaseA = r; });
 
-    const sub = await subscribe(clientA, name, group, async (_d: any, meta: any) => {
+    const sub = await subscribeWithLimits(clientA, name, group, async (_d: any, meta: any) => {
         if (Buffer.from(meta.key ?? []).toString() === 'key-A') {
             aInFlight++;
             aPeak = Math.max(aPeak, aInFlight);

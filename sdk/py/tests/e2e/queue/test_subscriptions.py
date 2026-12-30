@@ -12,26 +12,12 @@ from nexo import (
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
-async def test_queue_reject_batch_size_zero(nexo: NexoClient):
-    q_name = f"queue-batch-zero-{uuid.uuid4()}"
+async def test_queue_invalid_concurrency(nexo: NexoClient):
+    q_name = f"queue-invalid-concurrency-{uuid.uuid4()}"
     q = await create_queue(nexo, q_name)
-
-    async def _noop(_):
-        pass
-
-    with pytest.raises(ValueError, match="batch_size must be >= 1"):
-        await q.subscribe(_noop, batch_size=0)
-    await nexo.queue.delete(q_name)
-
-async def test_queue_reject_concurrency_zero(nexo: NexoClient):
-    q_name = f"queue-conc-zero-{uuid.uuid4()}"
-    q = await create_queue(nexo, q_name)
-
-    async def _noop2(_):
-        pass
-
-    with pytest.raises(ValueError, match="concurrency must be >= 1"):
-        await q.subscribe(_noop2, concurrency=0)
+    for concurrency in (0, -1, 1.5, float("nan"), float("inf"), True, "10"):
+        with pytest.raises(ValueError, match="concurrency must be an integer"):
+            await q.subscribe(lambda _: None, concurrency=concurrency)
     await nexo.queue.delete(q_name)
 
 async def test_queue_stop_on_delete(nexo: NexoClient):
@@ -45,7 +31,7 @@ async def test_queue_stop_on_delete(nexo: NexoClient):
 
     sub = await q.subscribe(
         _slow2,
-        batch_size=1, wait_ms=500, concurrency=1,
+        concurrency=1,
     )
 
     await asyncio.sleep(0.2)
@@ -62,8 +48,6 @@ async def test_queue_subscribe_missing(nexo: NexoClient):
     with pytest.raises(ResourceNotFoundError):
         await q.subscribe(
             lambda _: None,
-            batch_size=1,
-            wait_ms=100,
             concurrency=1,
         )
 
@@ -88,7 +72,7 @@ async def test_queue_concurrency_serial(nexo: NexoClient):
 
     sub = await q.subscribe(
         cb,
-        batch_size=COUNT, concurrency=1,
+        concurrency=1,
     )
 
     for i in range(COUNT):
@@ -122,7 +106,7 @@ async def test_queue_concurrency_parallel(nexo: NexoClient):
 
     sub = await q.subscribe(
         cb,
-        batch_size=COUNT, concurrency=CONCURRENCY,
+        concurrency=CONCURRENCY,
     )
 
     for i in range(COUNT):
@@ -146,11 +130,11 @@ async def test_queue_multiple_subscribers(nexo: NexoClient):
 
     sub_a = await q.subscribe(
         lambda msg: received.append(msg["i"]),
-        batch_size=1, wait_ms=200, concurrency=1,
+        concurrency=1,
     )
     sub_b = await q.subscribe(
         lambda msg: received.append(msg["i"]),
-        batch_size=1, wait_ms=200, concurrency=1,
+        concurrency=1,
     )
 
     for i in range(COUNT):
@@ -161,6 +145,28 @@ async def test_queue_multiple_subscribers(nexo: NexoClient):
     await sub_b.stop()
 
     assert sorted(received) == list(range(COUNT))
+
+
+async def test_queue_shared_between_consumers(nexo: NexoClient):
+    q_name = f"queue-shared-{uuid.uuid4()}"
+    q = await create_queue(nexo, q_name)
+    await q.push_batch([{"data": i} for i in range(20)])
+
+    handled = {"a": 0, "b": 0}
+
+    def work(consumer: str):
+        async def cb(_):
+            handled[consumer] += 1
+            await asyncio.sleep(0.1)
+        return cb
+
+    sub_a = await q.subscribe(work("a"), concurrency=2)
+    sub_b = await q.subscribe(work("b"), concurrency=2)
+    await wait_for(lambda: sum(handled.values()) == 20)
+    await asyncio.gather(sub_a.stop(), sub_b.stop())
+
+    assert min(handled.values()) >= 8
+    await nexo.queue.delete(q_name)
 
 
 async def test_queue_disconnect_closes_subscriptions(nexo: NexoClient):

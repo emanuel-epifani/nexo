@@ -90,6 +90,18 @@ class _FetchRequest:
     wait_ms: int
 
 
+@dataclass(frozen=True)
+class StreamConsumerLimits:
+    concurrency: int = DEFAULT_CONFIG.stream.concurrency
+    batch_size: int = DEFAULT_CONFIG.stream.min_batch_size
+    key_batch_size: int = DEFAULT_CONFIG.stream.key_batch_size
+    wait_ms: int = DEFAULT_CONFIG.stream.wait_ms
+    stop_timeout_ms: int = DEFAULT_CONFIG.stream.stop_timeout_ms
+    callback_timeout_ms: int = DEFAULT_CONFIG.stream.callback_timeout_ms
+    max_buffered_messages: int = 2 * DEFAULT_CONFIG.stream.min_batch_size
+    max_buffered_bytes: int = DEFAULT_CONFIG.stream.max_buffered_bytes
+
+
 class StreamSubscription(Generic[T]):
     def __init__(
         self,
@@ -98,14 +110,7 @@ class StreamSubscription(Generic[T]):
         group_name: str,
         logger: Logger,
         callback: StreamHandler[T],
-        batch_size: int,
-        key_batch_size: int,
-        wait_ms: int,
-        concurrency: int,
-        stop_timeout_ms: int,
-        callback_timeout_ms: int,
-        max_buffered_messages: int,
-        max_buffered_bytes: int,
+        limits: StreamConsumerLimits,
     ) -> None:
         self._conn = conn
         self._stream_name = stream_name
@@ -113,14 +118,7 @@ class StreamSubscription(Generic[T]):
         self._logger = logger
         self._callback: Callable[..., Any] = callback
         self._callback_wants_meta = _callback_accepts_meta(callback)
-        self._batch_size = batch_size
-        self._key_batch_size = key_batch_size
-        self._wait_ms = wait_ms
-        self._concurrency = concurrency
-        self._stop_timeout_ms = stop_timeout_ms
-        self._callback_timeout_ms = callback_timeout_ms
-        self._max_buffered_messages = max_buffered_messages
-        self._max_buffered_bytes = max_buffered_bytes
+        self._limits = limits
         self._active = False
         self._loop_task: asyncio.Task[None] | None = None
         self._renew_task: asyncio.Task[None] | None = None
@@ -203,7 +201,7 @@ class StreamSubscription(Generic[T]):
                     batch, _DISPOSITION_RELEASE, terminal=True
                 )
         drained_in_grace = await self._wait_drained_until(
-            time.monotonic() + self._stop_timeout_ms / 1000.0
+            time.monotonic() + self._limits.stop_timeout_ms / 1000.0
         )
         if not drained_in_grace:
             for batch in list(self._batches.values()):
@@ -232,7 +230,7 @@ class StreamSubscription(Generic[T]):
         if not drained_in_grace:
             raise TimeoutError(
                 "Stream subscription stop timed out after "
-                f"{self._stop_timeout_ms}ms"
+                f"{self._limits.stop_timeout_ms}ms"
             )
         if self._loop_task is not None:
             error = self._fatal_error
@@ -296,7 +294,7 @@ class StreamSubscription(Generic[T]):
     def _assess_capacity_soon(self) -> None:
         if (
             self._capacity_task is not None
-            or self._retired_invocations < self._concurrency
+            or self._retired_invocations < self._limits.concurrency
             or self._fatal_error is not None
             or self._stopped
         ):
@@ -305,7 +303,7 @@ class StreamSubscription(Generic[T]):
         async def assess() -> None:
             await asyncio.sleep(CANCELLATION_SETTLE_MS / 1000.0)
             if (
-                self._retired_invocations >= self._concurrency
+                self._retired_invocations >= self._limits.concurrency
                 and self._fatal_error is None
                 and not self._stopped
             ):
@@ -355,7 +353,7 @@ class StreamSubscription(Generic[T]):
     def _drive(self) -> None:
         if self._active and not self._stopping and self._fatal_error is None:
             self._ensure_session()
-            while self._running_workers < self._concurrency:
+            while self._running_workers < self._limits.concurrency:
                 batch = self._take_ready_batch()
                 if batch is None:
                     break
@@ -591,15 +589,15 @@ class StreamSubscription(Generic[T]):
         ):
             return
         free_messages = (
-            self._max_buffered_messages
+            self._limits.max_buffered_messages
             - self._buffered_messages
             - self._reserved_messages
         )
         free_bytes = (
-            self._max_buffered_bytes - self._buffered_bytes - self._reserved_bytes
+            self._limits.max_buffered_bytes - self._buffered_bytes - self._reserved_bytes
         )
         free_key_slots = (
-            self._concurrency - len(self._owned_keys) - self._reserved_key_slots
+            self._limits.concurrency - len(self._owned_keys) - self._reserved_key_slots
         )
         if (
             free_messages <= 0
@@ -608,22 +606,22 @@ class StreamSubscription(Generic[T]):
         ):
             return
         ready_empty = self._ready_head >= len(self._ready)
-        if free_messages < self._batch_size and not (
+        if free_messages < self._limits.batch_size and not (
             ready_empty
-            and self._running_workers < self._concurrency
+            and self._running_workers < self._limits.concurrency
         ):
             return
-        max_messages = min(self._batch_size, free_messages)
+        max_messages = min(self._limits.batch_size, free_messages)
         max_bytes = min(FETCH_MAX_BYTES, free_bytes)
         max_key_batches = min(free_key_slots, max_messages)
         max_key_messages = min(
-            self._key_batch_size, max(1, self._max_buffered_messages // 2)
+            self._limits.key_batch_size, max(1, self._limits.max_buffered_messages // 2)
         )
         work_active = len(self._batches) > 0 or self._running_workers > 0
         wait_ms = (
-            min(self._wait_ms, ACTIVE_FETCH_WAIT_MS)
+            min(self._limits.wait_ms, ACTIVE_FETCH_WAIT_MS)
             if work_active
-            else self._wait_ms
+            else self._limits.wait_ms
         )
         request = _FetchRequest(
             max_messages=max_messages,
@@ -1033,7 +1031,7 @@ class StreamSubscription(Generic[T]):
                 )
                 self._logger.error(
                     f"[{self._stream_name}:{self._group_name}] "
-                    f"Callback timed out after {self._callback_timeout_ms}ms "
+                    f"Callback timed out after {self._limits.callback_timeout_ms}ms "
                     f"at seq={message['seq']}."
                 )
             task.cancel()
@@ -1042,7 +1040,7 @@ class StreamSubscription(Generic[T]):
 
         batch.current_cancel = cancel
         timer = loop.call_later(
-            self._callback_timeout_ms / 1000.0, cancel, "timeout"
+            self._limits.callback_timeout_ms / 1000.0, cancel, "timeout"
         )
         try:
             if self._callback_wants_meta:
@@ -1073,7 +1071,7 @@ class StreamSubscription(Generic[T]):
                 batch.current_cancel = None
                 batch.current_task = None
             if (
-                self._retired_invocations < self._concurrency
+                self._retired_invocations < self._limits.concurrency
                 and self._capacity_task is not None
             ):
                 self._capacity_task.cancel()

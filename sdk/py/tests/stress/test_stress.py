@@ -4,11 +4,14 @@ Last full run: 2026-12-20 (rust 1.100 toolchain + upgraded deps: tokio 1.55,
 rusqlite 0.44, redb 5, parking_lot 0.13), median of 3 runs.
 MacBook Pro M4 Pro | Battery High Performance
 Queue and stream batch latency samples are amortized per event, not atomic-call
-or end-to-end latency. Stream consumption uses batch_size=100 and concurrency=10.
+or end-to-end latency. Queue and stream consumption use concurrency=10.
 Stream, 2026-12-30, median of 3 alternated runs, ops/s, b81095f -> block log with group
 state in memory: subscribe+ACK 72,862 -> 101,289; batch 419,616 -> 430,836; sequential
 publish 6,023 -> 6,871; concurrent publish 29,805 -> 29,495. Small round trips were
 slower on that day, on both builds: compare the pairs, not the rows below.
+Queue, 2026-12-30, Docker on 4 server cores, ops/s, batch loop -> one request per freed slot,
+concurrency=16: empty callback 41,154 -> 27,814; 5 ms callback 2,007 -> 2,105; 5 ms with 2%
+at 100 ms 488 -> 1,698; 20 consumers in 4 processes, 5 ms callback 36,033 -> 33,611.
 
 THROUGHPUT (50k ops, 50 concurrent workers):
   STORE SET             59,991 ops/sec | p50: 0.80ms | p99: 1.43ms | MAX: 3.22ms
@@ -27,9 +30,6 @@ LATENCY (100k sequential ops):
   QUEUE PUSH             8,490 ops/sec | p50: 0.11ms | p99: 0.21ms | MAX: 1.84ms
   STREAM PUBLISH         7,864 ops/sec | p50: 0.12ms | p99: 0.23ms | MAX: 6.99ms
   PUBSUB PUBLISH        13,040 ops/sec | p50: 0.07ms | p99: 0.15ms | MAX: 0.81ms
-
-UTILS:
-  run_concurrent     9,168,459 ops/sec
 """
 from __future__ import annotations
 
@@ -41,7 +41,6 @@ import pytest
 
 from nexo import NexoClient
 from tests.utils.benchmark_probe import BenchmarkProbe
-from nexo.utils.concurrent import run_concurrent
 
 @pytest.mark.asyncio
 class TestStressThroughput:
@@ -223,8 +222,6 @@ class TestStressThroughput:
 
         sub = await q.subscribe(
             cb,
-            batch_size=50,
-            wait_ms=100,
             concurrency=10,
         )
 
@@ -250,8 +247,6 @@ class TestStressThroughput:
 
         sub = await stream.group("bench-group").subscribe(
             lambda _data, _meta: consumed.__setitem__(0, consumed[0] + 1),
-            batch_size=100,
-            wait_ms=100,
             concurrency=10,
         )
 
@@ -341,36 +336,4 @@ class TestStressLatency:
             await topic.publish(payload)
             probe.record((time.perf_counter() - t0) * 1000)
 
-        probe.print_result()
-
-@pytest.mark.asyncio
-class TestStressUtils:
-    async def test_run_concurrent_correctness(self):
-        items = list(range(1000))
-        processed: list[int] = []
-        max_concurrent: list[int] = [0]
-        current: list[int] = [0]
-
-        async def fn(item: int):
-            current[0] += 1
-            max_concurrent[0] = max(max_concurrent[0], current[0])
-            await asyncio.sleep(0)
-            processed.append(item)
-            current[0] -= 1
-
-        await run_concurrent(items, 10, fn)
-
-        assert len(processed) == 1000
-        assert len(set(processed)) == 1000
-        assert max_concurrent[0] <= 10
-
-    async def test_run_concurrent_performance(self):
-        items = list(range(100_000))
-        probe = BenchmarkProbe("run_concurrent", len(items))
-        probe.start_timer()
-
-        async def fn(_: int):
-            probe.record(0)
-
-        await run_concurrent(items, 10, fn)
         probe.print_result()

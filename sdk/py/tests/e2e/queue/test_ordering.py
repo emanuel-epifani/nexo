@@ -36,7 +36,7 @@ async def test_queue_fifo_same_priority(nexo: NexoClient):
     received: list[int] = []
     sub = await q.subscribe(
         lambda data: received.append(data["i"]),
-        batch_size=10, wait_ms=100, concurrency=1,
+        concurrency=1,
     )
 
     await wait_for(lambda: len(received) == 10)

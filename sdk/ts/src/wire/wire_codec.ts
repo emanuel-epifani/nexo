@@ -144,7 +144,7 @@ export class Writer {
 }
 
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 export const FRAME_HEADER_SIZE = 11;
 export const META_OK = 0;
 export const META_ERROR = 1;
@@ -853,6 +853,73 @@ export function decodeNackResponse(c: Cursor): NackResponse {
 export function encodeNackResponse(v: NackResponse): Buffer {
   const w = new Writer();
   writeNackResponse(w, v);
+  return w.finish();
+}
+
+export interface QueueLease {
+  id: Uint8Array;
+  deliveryToken: bigint;
+}
+
+export function writeQueueLease(w: Writer, v: QueueLease): void {
+  w.block(v.id);
+  w.u64(v.deliveryToken);
+}
+
+export function decodeQueueLease(c: Cursor): QueueLease {
+  return {
+    id: c.block(),
+    deliveryToken: c.u64(),
+  };
+}
+
+export function encodeQueueLease(v: QueueLease): Buffer {
+  const w = new Writer();
+  writeQueueLease(w, v);
+  return w.finish();
+}
+
+export interface RenewLeasesRequest {
+  queue: string;
+  leases: QueueLease[];
+}
+
+export function writeRenewLeasesRequest(w: Writer, v: RenewLeasesRequest): void {
+  w.str(v.queue);
+  w.u32(v.leases.length);
+  for (const x of v.leases) { writeQueueLease(w, x); }
+}
+
+export function decodeRenewLeasesRequest(c: Cursor): RenewLeasesRequest {
+  return {
+    queue: c.str(),
+    leases: (() => { const n = c.u32(); const out = new Array(n); for (let i = 0; i < n; i++) out[i] = decodeQueueLease(c); return out; })(),
+  };
+}
+
+export function encodeRenewLeasesRequest(v: RenewLeasesRequest): Buffer {
+  const w = new Writer();
+  writeRenewLeasesRequest(w, v);
+  return w.finish();
+}
+
+export interface RenewLeasesResponse {
+  renewed: number;
+}
+
+export function writeRenewLeasesResponse(w: Writer, v: RenewLeasesResponse): void {
+  w.u32(v.renewed);
+}
+
+export function decodeRenewLeasesResponse(c: Cursor): RenewLeasesResponse {
+  return {
+    renewed: c.u32(),
+  };
+}
+
+export function encodeRenewLeasesResponse(v: RenewLeasesResponse): Buffer {
+  const w = new Writer();
+  writeRenewLeasesResponse(w, v);
   return w.finish();
 }
 
@@ -2326,6 +2393,7 @@ export const OP_IDS = {
   moveToQueue: 29,
   deleteDlq: 30,
   purgeDlq: 31,
+  renewLeases: 32,
   publish: 40,
   subscribe: 41,
   unsubscribe: 42,
@@ -2368,6 +2436,7 @@ export const RES_DECODERS = {
   moveToQueue: decodeMoveToQueueResponse,
   deleteDlq: decodeDeleteDlqResponse,
   purgeDlq: decodePurgeDlqResponse,
+  renewLeases: decodeRenewLeasesResponse,
   publish: decodePublishResponse,
   subscribe: decodeSubscribeResponse,
   unsubscribe: decodeUnsubscribeResponse,
@@ -2418,6 +2487,9 @@ export const TYPE_DECODERS = {
   AckResponse: decodeAckResponse,
   NackRequest: decodeNackRequest,
   NackResponse: decodeNackResponse,
+  QueueLease: decodeQueueLease,
+  RenewLeasesRequest: decodeRenewLeasesRequest,
+  RenewLeasesResponse: decodeRenewLeasesResponse,
   QueueExistsRequest: decodeQueueExistsRequest,
   QueueExistsResponse: decodeQueueExistsResponse,
   DescribeQueueRequest: decodeDescribeQueueRequest,
@@ -2511,6 +2583,9 @@ export const TYPE_WRITERS = {
   AckResponse: writeAckResponse,
   NackRequest: writeNackRequest,
   NackResponse: writeNackResponse,
+  QueueLease: writeQueueLease,
+  RenewLeasesRequest: writeRenewLeasesRequest,
+  RenewLeasesResponse: writeRenewLeasesResponse,
   QueueExistsRequest: writeQueueExistsRequest,
   QueueExistsResponse: writeQueueExistsResponse,
   DescribeQueueRequest: writeDescribeQueueRequest,

@@ -6,11 +6,14 @@
  * MacBook Pro M4 Pro | Battery High Performance
  * Historical codec-comparison rows retained below. Queue and stream batch latency samples
  * are amortized per event, not atomic-call or end-to-end latency.
- * Stream consumption uses batchSize=100 and concurrency=10.
+ * Queue and stream consumption use concurrency=10.
  * Stream, 2026-12-30, median of 3 alternated runs, ops/s, b81095f -> block log with group
  * state in memory: subscribe+ACK 119,824 -> 320,704; batch 1,095,363 -> 1,940,746;
  * sequential publish 9,316 -> 10,866; concurrent publish 37,715 -> 37,787. Small round
  * trips were slower on that day, on both builds: compare the pairs, not the rows below.
+ * Queue, 2026-12-30, Docker on 4 server cores, ops/s, batch loop -> one request per freed slot,
+ * concurrency=16: empty callback 68,806 -> 47,525; 5 ms callback 1,954 -> 2,209; 5 ms with 2%
+ * at 100 ms 475 -> 1,723; 100 consumers on one queue, 5 ms callback 98,530 -> 93,570.
  *
  * THROUGHPUT (50k ops, 50 concurrent workers):
  *   STORE SET            221,608 ops/sec | p50: 0.20ms | p99: 0.88ms | MAX: 2.59ms
@@ -31,14 +34,10 @@
  *   QUEUE PUSH            17,004 ops/sec | p50: 0.05ms | p99: 0.10ms | MAX: 1.75ms
  *   STREAM PUBLISH        14,905 ops/sec | p50: 0.06ms | p99: 0.12ms | MAX: 4.89ms
  *   PUBSUB PUBLISH        48,543 ops/sec | p50: 0.02ms | p99: 0.04ms | MAX: 0.62ms
- *
- * UTILS:
- *   runConcurrent     24,760,387 ops/sec
  */
 import { describe, expect, it } from "vitest";
 import { BenchmarkProbe } from "../utils/benchmark-misure";
 import { createQueue, createStream, nexo } from "../nexo";
-import { runConcurrent } from "../../src/utils/concurrent";
 
 describe('Stress test', () => {
 
@@ -229,7 +228,7 @@ describe('Stress test', () => {
 
             const sub = await q.subscribe(async () => {
                 consumed++;
-            }, { batchSize: 50, waitMs: 100, concurrency: 10 });
+            }, { concurrency: 10 });
 
             while (consumed < TOTAL) await new Promise(r => setTimeout(r, 50));
             await sub.stop();
@@ -253,7 +252,7 @@ describe('Stress test', () => {
 
             const sub = await stream.group('bench-group').subscribe(async () => {
                 consumed++;
-            }, { batchSize: 100, waitMs: 100, concurrency: 10 });
+            }, { concurrency: 10 });
 
             while (consumed < TOTAL) await new Promise(r => setTimeout(r, 50));
             await sub.stop();
@@ -344,39 +343,6 @@ describe('Stress test', () => {
                 await topic.publish(payload);
                 probe.record(performance.now() - t0);
             }
-
-            probe.printResult();
-        });
-    })
-
-    describe('UTILS', () => {
-        it('runConcurrent - correctness (all items processed, no duplicates)', async () => {
-            const items = Array.from({ length: 1000 }, (_, i) => i);
-            const processed: number[] = [];
-            let maxConcurrent = 0;
-            let current = 0;
-
-            await runConcurrent(items, 10, async (item) => {
-                current++;
-                maxConcurrent = Math.max(maxConcurrent, current);
-                await new Promise(r => setTimeout(r, 0));
-                processed.push(item);
-                current--;
-            });
-
-            expect(processed.length).toBe(1000);
-            expect(new Set(processed).size).toBe(1000);
-            expect(maxConcurrent).toBeLessThanOrEqual(10);
-        });
-
-        it('runConcurrent - performance (100k items, concurrency 10)', async () => {
-            const items = Array.from({ length: 100_000 }, (_, i) => i);
-            const probe = new BenchmarkProbe('runConcurrent', items.length);
-            probe.startTimer();
-
-            await runConcurrent(items, 10, async () => {
-                probe.record(0);
-            });
 
             probe.printResult();
         });

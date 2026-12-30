@@ -133,7 +133,7 @@ class Writer:
     def finish(self) -> bytes:
         return bytes(self.buf)
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 FRAME_HEADER_SIZE = 11
 META_OK = 0
 META_ERROR = 1
@@ -350,6 +350,20 @@ class NackRequest:
 @dataclass
 class NackResponse:
     found: bool = False
+
+@dataclass
+class QueueLease:
+    id: bytes = b""
+    delivery_token: int = 0
+
+@dataclass
+class RenewLeasesRequest:
+    queue: str = ""
+    leases: list["QueueLease"] = field(default_factory=list)
+
+@dataclass
+class RenewLeasesResponse:
+    renewed: int = 0
 
 @dataclass
 class QueueExistsRequest:
@@ -960,6 +974,36 @@ def encode_nack_response(w: Writer, v: NackResponse) -> None:
 def decode_nack_response(c: Cursor) -> NackResponse:
     return NackResponse(
         found=c.read_bool(),
+    )
+
+def encode_queue_lease(w: Writer, v: QueueLease) -> None:
+    w.put_bytes(v.id)
+    w.put_u64(v.delivery_token)
+
+def decode_queue_lease(c: Cursor) -> QueueLease:
+    return QueueLease(
+        id=c.read_block(),
+        delivery_token=c.read_u64(),
+    )
+
+def encode_renew_leases_request(w: Writer, v: RenewLeasesRequest) -> None:
+    w.put_string(v.queue)
+    w.put_u32(len(v.leases))
+    for x in v.leases:
+        encode_queue_lease(w, x)
+
+def decode_renew_leases_request(c: Cursor) -> RenewLeasesRequest:
+    return RenewLeasesRequest(
+        queue=c.read_string(),
+        leases=[decode_queue_lease(c) for _ in range(c.read_u32())],
+    )
+
+def encode_renew_leases_response(w: Writer, v: RenewLeasesResponse) -> None:
+    w.put_u32(v.renewed)
+
+def decode_renew_leases_response(c: Cursor) -> RenewLeasesResponse:
+    return RenewLeasesResponse(
+        renewed=c.read_u32(),
     )
 
 def encode_queue_exists_request(w: Writer, v: QueueExistsRequest) -> None:
@@ -1634,6 +1678,7 @@ OP_IDS = {
     "move_to_queue": 29,
     "delete_dlq": 30,
     "purge_dlq": 31,
+    "renew_leases": 32,
     "publish": 40,
     "subscribe": 41,
     "unsubscribe": 42,
@@ -1674,6 +1719,7 @@ RES_DECODERS = {
     "move_to_queue": decode_move_to_queue_response,
     "delete_dlq": decode_delete_dlq_response,
     "purge_dlq": decode_purge_dlq_response,
+    "renew_leases": decode_renew_leases_response,
     "publish": decode_publish_response,
     "subscribe": decode_subscribe_response,
     "unsubscribe": decode_unsubscribe_response,
@@ -1724,6 +1770,9 @@ TYPE_DECODERS: dict[str, Callable[[Cursor], Any]] = {
     "AckResponse": decode_ack_response,
     "NackRequest": decode_nack_request,
     "NackResponse": decode_nack_response,
+    "QueueLease": decode_queue_lease,
+    "RenewLeasesRequest": decode_renew_leases_request,
+    "RenewLeasesResponse": decode_renew_leases_response,
     "QueueExistsRequest": decode_queue_exists_request,
     "QueueExistsResponse": decode_queue_exists_response,
     "DescribeQueueRequest": decode_describe_queue_request,
@@ -1817,6 +1866,9 @@ TYPE_ENCODERS: dict[str, Callable[[Writer, Any], None]] = {
     "AckResponse": encode_ack_response,
     "NackRequest": encode_nack_request,
     "NackResponse": encode_nack_response,
+    "QueueLease": encode_queue_lease,
+    "RenewLeasesRequest": encode_renew_leases_request,
+    "RenewLeasesResponse": encode_renew_leases_response,
     "QueueExistsRequest": encode_queue_exists_request,
     "QueueExistsResponse": encode_queue_exists_response,
     "DescribeQueueRequest": encode_describe_queue_request,

@@ -8,6 +8,7 @@ import pytest
 from nexo import (
     NexoClient,
 )
+from tests.utils.limits import subscribe_stream_with_limits
 from tests.utils.wait_for import wait_for
 from tests.e2e.stream.helpers import create_stream
 
@@ -68,7 +69,8 @@ async def test_stream_stop_callback_timeout(nexo: NexoClient):
         started.set()
         await asyncio.Event().wait()
 
-    sub = await stream.group("stop-timeout-group").subscribe(
+    sub = await subscribe_stream_with_limits(
+        stream.group("stop-timeout-group"),
         callback,
         stop_timeout_ms=100,
     )
@@ -93,7 +95,7 @@ async def test_stream_stop_ack_failure(nexo: NexoClient):
         await release.wait()
 
     # One buffered message: no fetch is in flight to notice the seek first.
-    sub = await stream.group(group).subscribe(callback, max_buffered_messages=1)
+    sub = await subscribe_stream_with_limits(stream.group(group), callback, max_buffered_messages=1)
     await stream.publish({"id": 1})
     await asyncio.wait_for(started.wait(), timeout=2.0)
     await stream.group(group).seek("beginning")

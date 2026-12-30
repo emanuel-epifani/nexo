@@ -2,7 +2,6 @@ import { NexoSession } from '../session';
 import { Logger } from '../utils/logger';
 import { DEFAULT_CONFIG } from '../config';
 import { ConnectionClosedError, ProtocolError, RequestTimeoutError, RequestCancelledError } from '../errors';
-import { runConcurrent } from '../utils/concurrent';
 import { Subscription } from '../subscription';
 import { ProvisionOutcome, ProvisionResult } from '../provisioning';
 import { decodeData, encodeData } from '../data';
@@ -10,6 +9,7 @@ import { ProvisionOutcome as ProtoProvisionOutcome } from '../wire/wire_codec';
 import type { QueueDefinition as ProtoQueueDefinition } from '../wire/wire_codec';
 
 const CONSUME_TIMEOUT_MARGIN_MS = 5000;
+const MAX_TIMER_MS = 0x7fffffff;
 
 export interface QueueCreateOptions {
   visibilityTimeoutMs?: number;
@@ -27,8 +27,7 @@ export interface QueueDefinition {
 }
 
 export interface QueueSubscribeOptions {
-  batchSize?: number;
-  waitMs?: number;
+  /** Callbacks running at the same time. */
   concurrency?: number;
 }
 
@@ -45,6 +44,20 @@ export type QueueHandler<T> = (data: T, meta: QueueMessageMeta) => unknown | Pro
 export interface DlqPeekOptions {
   limit?: number;
   offset?: number;
+}
+
+interface QueueLease {
+  id: string;
+  deliveryToken: bigint;
+}
+
+interface QueueDelivery<T> extends QueueLease {
+  data: T;
+}
+
+/** Three attempts before the lease expires. */
+function renewIntervalMs(visibilityTimeoutMs: number): number {
+  return Math.min(Math.max(1, Math.floor(visibilityTimeoutMs / 3)), MAX_TIMER_MS);
 }
 
 function hexId(id: Uint8Array): string {
@@ -111,7 +124,7 @@ const QueueCommands = {
       items: items.map(item => ({ payload: encodeData(item.data), priority: item.options?.priority })),
     }, o)),
 
-  consume: async <T>(session: NexoSession, name: string, batchSize: number, waitMs: number, signal?: AbortSignal): Promise<{ id: string, deliveryToken: bigint, data: T }[]> => {
+  consume: async <T>(session: NexoSession, name: string, batchSize: number, waitMs: number, signal?: AbortSignal): Promise<QueueDelivery<T>[]> => {
     const res = await session.invoke(o => session.clients.queue.consume({
       queue: name,
       batchSize,
@@ -137,6 +150,12 @@ const QueueCommands = {
       id: unhexId(id),
       deliveryToken,
       reason,
+    }, o)),
+
+  renewLeases: (session: NexoSession, name: string, leases: QueueLease[]) =>
+    session.invokeFireAndForget(o => session.clients.queue.renewLeases({
+      queue: name,
+      leases: leases.map(lease => ({ id: unhexId(lease.id), deliveryToken: lease.deliveryToken })),
     }, o)),
 
   peekDLQ: async <T>(session: NexoSession, name: string, limit: number, offset: number): Promise<{ total: number, items: { id: string, data: T, attempts: number, failureReason: string }[] }> => {
@@ -232,21 +251,34 @@ export class NexoDLQ<T = any> {
   }
 }
 
+interface QueueConsumerLimits {
+  concurrency: number;
+  waitMs: number;
+  stopTimeoutMs: number;
+  callbackTimeoutMs: number;
+}
+
+interface RenewedLease extends QueueLease {
+  renewUntil: number;
+}
+
+/** Holds only the messages it is working on: the others stay available to other consumers. */
 class QueueSubscription<T> {
   active = false;
   private loopPromise: Promise<void> = Promise.resolve();
   private abortController: AbortController | null = null;
   private terminalError: unknown = null;
+  private runningCallbacks = 0;
+  private onSlotFreed: (() => void) | null = null;
+  private readonly leases = new Set<RenewedLease>();
 
   constructor(
     private readonly session: NexoSession,
     private readonly queueName: string,
     private readonly logger: Logger,
     private readonly callback: QueueHandler<T>,
-    private readonly batchSize: number,
-    private readonly waitMs: number,
-    private readonly concurrency: number,
-    private readonly stopTimeoutMs: number,
+    private readonly limits: QueueConsumerLimits,
+    private readonly visibilityTimeoutMs: number,
   ) { }
 
   get closed(): Promise<void> {
@@ -259,10 +291,13 @@ class QueueSubscription<T> {
 
   start(): void {
     this.active = true;
+    const renewal = setInterval(() => this.renewLeases(), renewIntervalMs(this.visibilityTimeoutMs));
+    renewal.unref();
     this.loopPromise = this.loop().catch(error => {
       this.terminalError = error;
       this.logger.error(`[CRITICAL] Queue loop crashed for ${this.queueName}`, error);
     }).finally(() => {
+      clearInterval(renewal);
       this.active = false;
     });
   }
@@ -270,12 +305,13 @@ class QueueSubscription<T> {
   async stop(): Promise<void> {
     this.active = false;
     this.abortController?.abort();
+    const { stopTimeoutMs } = this.limits;
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
         this.loopPromise,
         new Promise<void>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`stop() drain timeout after ${this.stopTimeoutMs}ms`)), this.stopTimeoutMs);
+          timer = setTimeout(() => reject(new Error(`stop() drain timeout after ${stopTimeoutMs}ms`)), stopTimeoutMs);
           timer.unref();
         }),
       ]);
@@ -294,28 +330,20 @@ class QueueSubscription<T> {
         continue;
       }
 
+      // Callbacks that finish together free their slots for a single request.
+      await new Promise(r => setImmediate(r));
+      if (!this.active) break;
+      const freeSlots = this.limits.concurrency - this.runningCallbacks;
+      if (freeSlots === 0) {
+        await this.slotFreed();
+        continue;
+      }
+
       try {
-        if (!this.session.isConnected) continue;
-
         this.abortController = new AbortController();
-        const messages = await QueueCommands.consume<T>(this.session, this.queueName, this.batchSize, this.waitMs, this.abortController.signal);
+        const messages = await QueueCommands.consume<T>(this.session, this.queueName, freeSlots, this.limits.waitMs, this.abortController.signal);
         this.abortController = null;
-
-        if (messages.length === 0) continue;
-
-        await runConcurrent(messages, this.concurrency, async (msg) => {
-          if (!this.active) return;
-          try {
-            await this.callback(msg.data, { id: msg.id });
-            QueueCommands.ack(this.session, this.queueName, msg.id, msg.deliveryToken);
-          } catch (e: any) {
-            if (!this.session.isConnected) return;
-            const reason = e instanceof Error ? e.message : String(e);
-            this.logger.error(`[Queue:${this.queueName}] Consumer error, sending NACK. Reason: ${reason}`);
-            QueueCommands.nack(this.session, this.queueName, msg.id, msg.deliveryToken, reason);
-          }
-        });
-
+        for (const message of messages) void this.process(message);
       } catch (e: any) {
         this.abortController = null;
         if (!this.active) break;
@@ -329,6 +357,41 @@ class QueueSubscription<T> {
         break;
       }
     }
+    this.active = false;
+    while (this.runningCallbacks > 0) await this.slotFreed();
+  }
+
+  private async process({ id, deliveryToken, data }: QueueDelivery<T>): Promise<void> {
+    const lease = { id, deliveryToken, renewUntil: performance.now() + this.limits.callbackTimeoutMs };
+    this.leases.add(lease);
+    this.runningCallbacks++;
+    try {
+      await this.callback(data, { id });
+      QueueCommands.ack(this.session, this.queueName, id, deliveryToken);
+    } catch (e: any) {
+      if (!this.session.isConnected) return;
+      const reason = e instanceof Error ? e.message : String(e);
+      this.logger.error(`[Queue:${this.queueName}] Consumer error, sending NACK. Reason: ${reason}`);
+      QueueCommands.nack(this.session, this.queueName, id, deliveryToken, reason);
+    } finally {
+      this.leases.delete(lease);
+      this.runningCallbacks--;
+      this.onSlotFreed?.();
+    }
+  }
+
+  private slotFreed(): Promise<void> {
+    return new Promise(resolve => { this.onSlotFreed = resolve; });
+  }
+
+  private renewLeases(): void {
+    const now = performance.now();
+    for (const lease of this.leases) {
+      if (lease.renewUntil > now) continue;
+      this.leases.delete(lease);
+      this.logger.error(`[Queue:${this.queueName}] Callback stuck for ${this.limits.callbackTimeoutMs}ms on message ${lease.id}: giving the message back.`);
+    }
+    if (this.leases.size > 0) QueueCommands.renewLeases(this.session, this.queueName, [...this.leases]);
   }
 }
 
@@ -361,20 +424,21 @@ export class NexoQueue<T = any> {
   }
 
   /**
-   * Start a consume loop for this queue. Each call spawns an independent loop;
-   * calling subscribe() N times produces N parallel consumers sharing the queue,
-   * with messages split between them by the server.
+   * Run `callback` for each message, up to `concurrency` at a time. Each call
+   * is an independent consumer: the server splits the messages between them.
    */
   async subscribe(callback: QueueHandler<T>, options: QueueSubscribeOptions = {}): Promise<Subscription> {
-    const batchSize = options.batchSize ?? DEFAULT_CONFIG.queue.batchSize;
-    const waitMs = options.waitMs ?? DEFAULT_CONFIG.queue.waitMs;
     const concurrency = options.concurrency ?? DEFAULT_CONFIG.queue.concurrency;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new Error(`concurrency must be an integer >= 1, got ${concurrency}`);
+    }
+    return this.consume(callback, { ...DEFAULT_CONFIG.queue, concurrency });
+  }
 
-    if (batchSize < 1) throw new Error(`batchSize must be >= 1, got ${batchSize}`);
-    if (concurrency < 1) throw new Error(`concurrency must be >= 1, got ${concurrency}`);
-
-    await QueueCommands.describe(this.session, this.name);
-    const sub = new QueueSubscription<T>(this.session, this.name, this.logger, callback, batchSize, waitMs, concurrency, DEFAULT_CONFIG.queue.stopTimeoutMs);
+  /** Apart from `concurrency`, the limits are ours to choose: only tests set them. */
+  private async consume(callback: QueueHandler<T>, limits: QueueConsumerLimits): Promise<Subscription> {
+    const { config } = await QueueCommands.describe(this.session, this.name);
+    const sub = new QueueSubscription<T>(this.session, this.name, this.logger, callback, limits, config.visibilityTimeoutMs);
     sub.start();
 
     return this.session.track(new Subscription(

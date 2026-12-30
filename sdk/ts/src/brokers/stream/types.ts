@@ -26,14 +26,8 @@ export interface StreamDefinition {
 }
 
 export interface StreamSubscribeOptions {
-  batchSize?: number;
-  keyBatchSize?: number;
-  waitMs?: number;
+  /** Callbacks running at the same time. */
   concurrency?: number;
-  stopTimeoutMs?: number;
-  callbackTimeoutMs?: number;
-  maxBufferedMessages?: number;
-  maxBufferedBytes?: number;
 }
 
 export interface StreamPublishOptions {

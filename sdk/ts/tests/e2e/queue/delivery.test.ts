@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { createQueue, nexo } from '../../nexo';
+import { subscribeQueueWithLimits } from '../../utils/limits';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
@@ -20,24 +21,23 @@ it('queue_full_lifecycle', async () => {
     await sub.stop();
 });
 
-it('queue_empty_no_wait', async () => {
-    const qName = `queue-empty-nowait-${randomUUID()}`;
+it('queue_empty', async () => {
+    const qName = `queue-empty-${randomUUID()}`;
     const q = await createQueue(qName);
 
     const received: any[] = [];
     const sub = await q.subscribe(async (data) => {
         received.push(data);
-    }, { batchSize: 5, waitMs: 50, concurrency: 1 });
+    }, { concurrency: 1 });
 
-    // Wait beyond the consume waitMs to confirm no messages arrive
     await new Promise(r => setTimeout(r, 200));
     expect(received).toEqual([]);
     await sub.stop();
     await nexo.queue.delete(qName);
 });
 
-it('queue_partial_batch', async () => {
-    const qName = `queue-partial-batch-${randomUUID()}`;
+it('queue_fewer_messages_than_slots', async () => {
+    const qName = `queue-few-${randomUUID()}`;
     const q = await createQueue(qName);
 
     await q.push('a');
@@ -47,7 +47,7 @@ it('queue_partial_batch', async () => {
     const received: string[] = [];
     const sub = await q.subscribe(async (data) => {
         received.push(data);
-    }, { batchSize: 10, waitMs: 100, concurrency: 1 });
+    }, { concurrency: 10 });
 
     await waitFor(() => expect(received.length).toBe(3));
     expect(received).toEqual(['a', 'b', 'c']);
@@ -62,7 +62,7 @@ it('queue_long_poll_wakeup', async () => {
     const received: any[] = [];
     const sub = await q.subscribe(async (data) => {
         received.push(data);
-    }, { batchSize: 1, waitMs: 5000, concurrency: 1 });
+    }, { concurrency: 1 });
 
     // Wait for consumer to enter long-poll
     await new Promise(r => setTimeout(r, 200));
@@ -113,7 +113,7 @@ it('queue_redelivery_after_callback_failure', async () => {
         if (payloads.length === 1) {
             throw new Error('fail first');
         }
-    }, { batchSize: 1, waitMs: 200, concurrency: 1 });
+    }, { concurrency: 1 });
 
     // Wait for at least 2 deliveries (first fails, second succeeds)
     await waitFor(() => expect(payloads.length).toBeGreaterThanOrEqual(2));
@@ -127,8 +127,6 @@ it('queue_stop_cancels_long_poll', async () => {
     const q = await createQueue(qName);
 
     const sub = await q.subscribe(async () => { }, {
-        batchSize: 1,
-        waitMs: 10000, // 10s long-poll
         concurrency: 1,
     });
 
@@ -140,7 +138,105 @@ it('queue_stop_cancels_long_poll', async () => {
     const stopElapsed = Date.now() - stopStart;
 
     // stop() should cancel the in-flight long-poll and return within stopTimeoutMs
-    // Without cancellation, stop() would block for 10s
     expect(stopElapsed).toBeLessThan(2000);
+    await nexo.queue.delete(qName);
+});
+
+it('queue_stop_after_last_callback', async () => {
+    const qName = `queue-stop-last-${randomUUID()}`;
+    const q = await createQueue(qName);
+    await q.push('last');
+
+    let finish!: () => void;
+    const finished = new Promise<void>(r => { finish = r; });
+    const sub = await q.subscribe(() => finish());
+    await finished;
+
+    const start = Date.now();
+    await sub.stop();
+    expect(Date.now() - start).toBeLessThan(1000);
+    await nexo.queue.delete(qName);
+});
+
+it('queue_slow_callback_runs_once', async () => {
+    const qName = `queue-slow-callback-${randomUUID()}`;
+    const q = await createQueue(qName, { visibilityTimeoutMs: 600, maxDeliveries: 1 });
+    await q.push('slow');
+
+    let calls = 0;
+    let finished = false;
+    const sub = await q.subscribe(async () => {
+        calls++;
+        await new Promise(r => setTimeout(r, 2000));
+        finished = true;
+    });
+    await waitFor(() => expect(finished).toBe(true), { timeout: 5000 });
+    // Past another visibility timeout: a lost ack would show up as a second call.
+    await new Promise(r => setTimeout(r, 1000));
+    await sub.stop();
+
+    expect(calls).toBe(1);
+    expect((await q.dlq.peek()).total).toBe(0);
+    await nexo.queue.delete(qName);
+});
+
+it('queue_slow_callback_leaves_others_running', async () => {
+    const qName = `queue-slow-others-${randomUUID()}`;
+    const q = await createQueue(qName);
+    await q.pushBatch(Array.from({ length: 50 }, (_, i) => ({ data: i })));
+
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const finished: number[] = [];
+    const sub = await q.subscribe(async (i) => {
+        if (i === 0) await held;
+        finished.push(i);
+    }, { concurrency: 2 });
+
+    await waitFor(() => expect(finished.length).toBe(49));
+    release();
+    await waitFor(() => expect(finished.at(-1)).toBe(0));
+    await sub.stop();
+    await nexo.queue.delete(qName);
+});
+
+it('queue_urgent_message_goes_next', async () => {
+    const qName = `queue-urgent-${randomUUID()}`;
+    const q = await createQueue(qName);
+    await q.pushBatch(Array.from({ length: 20 }, () => ({ data: 'normal' })));
+
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const started: string[] = [];
+    const sub = await q.subscribe(async (data) => {
+        started.push(data);
+        await held;
+    }, { concurrency: 2 });
+    await waitFor(() => expect(started.length).toBe(2));
+
+    await q.push('urgent', { priority: 255 });
+    release();
+    await waitFor(() => expect(started.length).toBe(21));
+    expect(started.indexOf('urgent')).toBe(2);
+    await sub.stop();
+    await nexo.queue.delete(qName);
+});
+
+it('queue_stuck_callback_gives_message_back', async () => {
+    const qName = `queue-stuck-${randomUUID()}`;
+    const q = await createQueue(qName, { visibilityTimeoutMs: 300 });
+    await q.push('stuck');
+
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    let calls = 0;
+    const sub = await subscribeQueueWithLimits(q, async () => {
+        if (++calls === 1) await held;
+    }, { concurrency: 2, callbackTimeoutMs: 600 });
+
+    await waitFor(() => expect(calls).toBe(2), { timeout: 5000 });
+    release();
+    await sub.stop();
+    expect((await q.dlq.peek()).total).toBe(0);
     await nexo.queue.delete(qName);
 });

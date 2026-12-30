@@ -325,6 +325,50 @@
     "wire": "01"
   },
   {
+    "name": "QueueLease",
+    "type": "QueueLease",
+    "json": {
+      "id": "00ff107f",
+      "delivery_token": "18446744073709551615"
+    },
+    "wire": "0000000400ff107fffffffffffffffff"
+  },
+  {
+    "name": "RenewLeasesRequest",
+    "type": "RenewLeasesRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "leases": [
+        {
+          "id": "00ff107f",
+          "delivery_token": "18446744073709551615"
+        },
+        {
+          "id": "00ff107f",
+          "delivery_token": "18446744073709551615"
+        }
+      ]
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c93000000020000000400ff107fffffffffffffffff0000000400ff107fffffffffffffffff"
+  },
+  {
+    "name": "RenewLeasesRequest (sparse)",
+    "type": "RenewLeasesRequest",
+    "json": {
+      "queue": "héllo ✓",
+      "leases": []
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c9300000000"
+  },
+  {
+    "name": "RenewLeasesResponse",
+    "type": "RenewLeasesResponse",
+    "json": {
+      "renewed": "4000000000"
+    },
+    "wire": "ee6b2800"
+  },
+  {
     "name": "QueueExistsRequest",
     "type": "QueueExistsRequest",
     "json": {

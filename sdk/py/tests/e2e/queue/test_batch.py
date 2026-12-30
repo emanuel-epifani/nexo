@@ -21,7 +21,7 @@ async def test_queue_push_batch(nexo: NexoClient):
     ids: list[str] = []
     sub = await q.subscribe(
         lambda _, meta: ids.append(meta["id"]),
-        batch_size=10, wait_ms=500, concurrency=1,
+        concurrency=1,
     )
 
     await wait_for(lambda: len(ids) == 3)
@@ -43,7 +43,7 @@ async def test_queue_push_batch_mixed_priority(nexo: NexoClient):
     received: list[str] = []
     sub = await q.subscribe(
         lambda data: received.append(data),
-        batch_size=3, wait_ms=500, concurrency=1,
+        concurrency=1,
     )
 
     await wait_for(lambda: len(received) == 3)

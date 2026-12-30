@@ -5,7 +5,7 @@ import { nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
 
-import { getStream, publish, subscribe, seek, clientA } from './helpers';
+import { getStream, publish, subscribe, subscribeWithLimits, seek, clientA } from './helpers';
 
 it('stream_stop_quickly', async () => {
     const name = `stream-fast-stop-${randomUUID()}`;
@@ -65,7 +65,7 @@ it('stream_stop_callback_timeout', async () => {
     let releaseCallback!: () => void;
     const started = new Promise<void>(resolve => { signalStarted = resolve; });
     const released = new Promise<void>(resolve => { releaseCallback = resolve; });
-    const sub = await subscribe(clientA, name, 'stop-timeout-group', async () => {
+    const sub = await subscribeWithLimits(clientA, name, 'stop-timeout-group', async () => {
         signalStarted();
         await released;
     }, { stopTimeoutMs: 100 });
@@ -90,7 +90,7 @@ it('stream_stop_ack_failure', async () => {
     const started = new Promise<void>(resolve => { signalStarted = resolve; });
     const released = new Promise<void>(resolve => { releaseCallback = resolve; });
     // One buffered message: no fetch is in flight to notice the seek first.
-    const sub = await subscribe(clientA, name, group, async () => {
+    const sub = await subscribeWithLimits(clientA, name, group, async () => {
         signalStarted();
         await released;
     }, { maxBufferedMessages: 1 });

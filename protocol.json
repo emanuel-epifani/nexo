@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "constants": {
     "META_OK": 0,
     "META_ERROR": 1
@@ -147,6 +147,17 @@
     },
     "NackResponse": {
       "found": "bool"
+    },
+    "QueueLease": {
+      "id": "bytes",
+      "delivery_token": "u64"
+    },
+    "RenewLeasesRequest": {
+      "queue": "string",
+      "leases": "QueueLease[]"
+    },
+    "RenewLeasesResponse": {
+      "renewed": "u32"
     },
     "QueueExistsRequest": {
       "queue": "string"
@@ -480,6 +491,11 @@
       "id": 31,
       "req": "PurgeDlqRequest",
       "res": "PurgeDlqResponse"
+    },
+    "renew_leases": {
+      "id": 32,
+      "req": "RenewLeasesRequest",
+      "res": "RenewLeasesResponse"
     },
     "publish": {
       "id": 40,

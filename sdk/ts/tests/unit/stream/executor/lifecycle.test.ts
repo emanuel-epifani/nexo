@@ -9,6 +9,7 @@ import { BatchDisposition } from '../../../../src/wire/wire_codec';
 import { ErrorCode } from '../../../../src/errors';
 
 import { FakeStreamConnection, page, group, RECEIPT_A, RECEIPT_B, RECEIPT_C, EPOCH_2 } from './helpers';
+import { subscribeStreamWithLimits } from '../../../utils/limits';
 
 it('renews a held batch lease through the coalesced update channel', async () => {
     const fake = new FakeStreamConnection();
@@ -16,7 +17,7 @@ it('renews a held batch lease through the coalesced update channel', async () =>
 
     let release!: () => void;
     const held = new Promise<void>(r => { release = r; });
-    const sub = await group(fake).subscribe(async () => { await held; }, {
+    const sub = await subscribeStreamWithLimits(group(fake), async () => { await held; }, {
         callbackTimeoutMs: 1000,
     });
 
@@ -72,7 +73,7 @@ it('rejoins under a new epoch when the session is fenced', async () => {
         } else {
             gotB.push(seq);
         }
-    }, { callbackTimeoutMs: 5000 });
+    });
 
     try {
         await waitFor(() => expect(fake.joins).toEqual([fake.epoch, EPOCH_2]), { timeout: 3000 });
@@ -98,7 +99,7 @@ it('leaves without waiting out the long poll when stopping during a pending fetc
     const got: number[] = [];
     let release!: () => void;
     const held = new Promise<void>(r => { release = r; });
-    const sub = await group(fake).subscribe(async (_d: any, meta: any) => {
+    const sub = await subscribeStreamWithLimits(group(fake), async (_d: any, meta: any) => {
         got.push(Number(meta.seq));
         await held;
     }, { batchSize: 4, waitMs: 20000 });
@@ -130,7 +131,7 @@ it('leaves exactly once and settles closed on a fatal update outcome with a pend
         return items.map((f) => ({ receipt: f.receipt, code: ErrorCode.INVALID_ARGUMENT }));
     };
 
-    const sub = await group(fake).subscribe(async () => { }, { callbackTimeoutMs: 5000 });
+    const sub = await group(fake).subscribe(async () => { });
 
     await waitFor(() => {
         expect(sub.error).toBeTruthy();

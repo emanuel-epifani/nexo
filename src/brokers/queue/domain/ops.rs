@@ -54,6 +54,12 @@ pub enum QueueRequest {
         delivery_token: u64,
         reason: String,
     },
+    /// Restart the visibility timeout of the `(id, delivery_token)` leases
+    /// that are still live.
+    RenewLeases {
+        name: String,
+        leases: Vec<(Uuid, u64)>,
+    },
     PeekDlq {
         name: String,
         limit: usize,

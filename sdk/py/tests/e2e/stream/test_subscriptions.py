@@ -105,56 +105,18 @@ async def test_stream_seek(nexo: NexoClient):
 
     await sub_start.stop()
 
-async def test_stream_invalid_runtime_options(nexo: NexoClient):
-    name = f"stream-invalid-options-{uuid.uuid4()}"
+async def test_stream_invalid_seek_target(nexo: NexoClient):
+    name = f"stream-invalid-seek-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
-    group = stream.group("group")
     with pytest.raises(ValueError, match="Invalid seek target"):
-        await group.seek("invalid")
-    with pytest.raises(ValueError, match="batch_size must be an integer between"):
-        await group.subscribe(lambda _: None, batch_size=0)
-    with pytest.raises(ValueError, match="wait_ms must be a positive integer"):
-        await group.subscribe(lambda _: None, wait_ms=0)
-    with pytest.raises(ValueError, match="stop_timeout_ms must be a positive integer"):
-        await group.subscribe(lambda _: None, stop_timeout_ms=0)
+        await stream.group("group").seek("invalid")
     await nexo.stream.delete(name)
 
-async def test_stream_invalid_executor_options(nexo: NexoClient):
-    name = f"stream-opt-validation-{uuid.uuid4()}"
+async def test_stream_invalid_concurrency(nexo: NexoClient):
+    name = f"stream-invalid-concurrency-{uuid.uuid4()}"
     stream = await create_stream(nexo, name)
     group = stream.group("group")
-
-    bad = [0, -1, 1.5, float("nan"), float("inf"), True, "10"]
-    for v in bad:
-        for kwarg in (
-            "batch_size",
-            "key_batch_size",
-            "wait_ms",
-            "concurrency",
-            "stop_timeout_ms",
-            "callback_timeout_ms",
-            "max_buffered_messages",
-            "max_buffered_bytes",
-        ):
-            with pytest.raises(ValueError, match=kwarg):
-                await group.subscribe(lambda _: None, **{kwarg: v})
-
-    with pytest.raises(ValueError, match="wait_ms"):
-        await group.subscribe(lambda _: None, wait_ms=0x80000000)
-    with pytest.raises(ValueError, match="stop_timeout_ms"):
-        await group.subscribe(lambda _: None, stop_timeout_ms=0x80000000)
-    with pytest.raises(ValueError, match="callback_timeout_ms"):
-        await group.subscribe(lambda _: None, callback_timeout_ms=0x80000000)
-    with pytest.raises(ValueError, match="concurrency"):
-        await group.subscribe(lambda _: None, concurrency=65537)
-    with pytest.raises(ValueError, match="batch_size"):
-        await group.subscribe(lambda _: None, batch_size=65537)
-    with pytest.raises(ValueError, match="key_batch_size"):
-        await group.subscribe(lambda _: None, key_batch_size=1025)
-    with pytest.raises(ValueError, match="max_buffered_messages"):
-        await group.subscribe(lambda _: None, max_buffered_messages=131073)
-    with pytest.raises(ValueError, match="max_buffered_bytes"):
-        await group.subscribe(lambda _: None, max_buffered_bytes=53)
-    with pytest.raises(ValueError, match="max_buffered_bytes"):
-        await group.subscribe(lambda _: None, max_buffered_bytes=0x100000000)
+    for concurrency in (0, -1, 1.5, float("nan"), float("inf"), True, "10", 65537):
+        with pytest.raises(ValueError, match="concurrency must be an integer"):
+            await group.subscribe(lambda _: None, concurrency=concurrency)
     await nexo.stream.delete(name)

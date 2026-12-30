@@ -245,7 +245,7 @@ it('conn_stream_same_key_serial', async () => {
         inFlight = true;
         received.push(data.n);
         inFlight = false;
-    }, { batchSize: 1, concurrency: 1 });
+    }, { concurrency: 1 });
 
     await waitFor(() => expect(received.length).toBe(3), { timeout: 10000 });
 

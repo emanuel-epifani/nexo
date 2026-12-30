@@ -145,7 +145,7 @@ A confirmation reports the completed prefix of one assigned batch. Completing A1
 
 Keyless confirmations resolve individual events. The TypeScript and Python SDKs give other ready callbacks one event loop turn to add their confirmations to the same request. Each assignment keeps its own receipt. A slow callback on another key can keep running while the broker commits these updates together.
 
-`maxAckPending` counts unconfirmed **events**, not batches. `maxAckPendingBytes` bounds their logical storage bytes. SDK message/byte buffers and callback concurrency add local limits. Isolation means no artificial dependency between keys; it does not promise progress when all execution slots or capacity are occupied.
+`maxAckPending` counts unconfirmed **events**, not batches. `maxAckPendingBytes` bounds their logical storage bytes. The SDK also limits what each consumer holds in memory. Isolation means no artificial dependency between keys; it does not promise progress when all execution slots or capacity are occupied.
 
 `ack_floor` is the group's contiguous **resolved frontier** for original events, derived from what the group has resolved. Parking/DLS operations, retention and seek can also move that frontier. It is not proof that every earlier callback succeeded; inspect DLS separately.
 
@@ -283,56 +283,17 @@ await stream.group("order-processor").subscribe(on_message)
 
 ## Consumer Tuning
 
-### `batchSize` (default: 100)
-
-How many messages the SDK asks the server for **in a single fetch request**. Higher values reduce round-trips when the stream has a backlog, at the cost of more buffered memory.
-
-The value must be an integer between 1 and 65,536.
-
-### `keyBatchSize` / `key_batch_size` (default: 32)
-
-Maximum messages the server may include in **one keyed batch** (all messages of a batch share the same key). Caps how much same-key work a single lease carries.
-
-The value must be an integer between 1 and 1,024.
-
-### `waitMs` (default: 20000)
-
-When the stream is **caught up**, the server holds the connection open for up to `waitMs` milliseconds waiting for new messages. If a message arrives during the wait, the server responds immediately. While the subscription still has active work, the SDK automatically short-polls (at most 5 ms) so a stale in-flight request can never starve freed capacity.
-
-The value must be a positive integer. Zero is rejected to prevent a tight polling loop.
-
 ### `concurrency` (default: 16)
 
-Maximum callbacks in flight at once. It also bounds how many keyed batches the subscription may hold at one time: the server guarantees **at most one in-flight batch per key**, and the SDK guarantees the callback for a given key runs **sequentially** — different keys still process in parallel. A response favours keys with waiting events, giving each its backlog, so it may contain fewer keys than free slots; keys left out go first in the next response. Raising concurrency helps when callbacks wait on I/O because more independent batches can overlap.
+How many callbacks run at the same time. It is the only option. Raise it when callbacks spend their time waiting on I/O (HTTP calls, database writes).
 
-### `callbackTimeoutMs` / `callback_timeout_ms` (default: 30000)
-
-Maximum time **one callback invocation** may run before the SDK requests cancellation. On timeout the TypeScript callback's `meta.signal` aborts and the Python task receives `asyncio.CancelledError`.
-
-The SDK stops waiting after the per-callback timeout and requests cooperative cancellation. It confirms only the completed prefix, releases the failed batch assignment, and schedules its remaining suffix for retry after the configured retry wait. The next assignment uses a new receipt. The callback timeout is independent of the lease duration; leases are renewed while legitimate work is active, not after a terminal retry or release.
-
-Cancellation is **cooperative**. A callback that ignores the abort/cancel keeps occupying its slot and its buffer credits until it actually settles — synchronous CPU-blocking work cannot be preempted by an async SDK. If every callback slot is held by such non-cooperative invocations and nothing can make progress, the subscription fails visibly (`callback capacity exhausted`) instead of leaking memory forever.
-
-### `maxBufferedMessages` (default: `2 × batchSize`)
-
-Cap on received-but-unsettled messages held in memory (queued + running + in-flight fetch reservation). Bounds memory when callbacks are slow.
-
-### `maxBufferedBytes` (default: 20 MiB)
-
-Byte cap on the same buffered work, counted from encoded payload sizes. May be smaller than needed for `batchSize` messages — the SDK simply fetches less. It must still accommodate the largest event you need to consume, including its key and fetch framing; a smaller budget cannot deliver that event. This is an encoded-data budget, not a process RSS limit.
-
-### `stopTimeoutMs` / `stop_timeout_ms` (default: 30000)
-
-Maximum time `stop()` waits for callbacks that have already started and for their batch updates to be confirmed. On timeout, `stop()` fails visibly instead of pretending the group committed successfully.
+The value must be an integer between 1 and 65,536.
 
 ::: code-group
 
 ```typescript
 await stream.group('webhooks').subscribe((event, meta) => callExternalApi(event), {
-  batchSize: 200,     // Ask for up to 200 messages per fetch request
-  waitMs: 5000,       // If empty, wait 5s (server-side) before responding
-  concurrency: 10,    // Up to 10 callbacks in flight at the same time
-  callbackTimeoutMs: 60_000,
+  concurrency: 50,
 });
 ```
 
@@ -342,24 +303,27 @@ stream: NexoStream[WebhookEvent] = await client.stream.get("webhooks")
 async def call_api(event: WebhookEvent, meta: StreamMessageMeta) -> None:
     await call_external_api(event)
 
-await stream.group("webhooks").subscribe(
-    call_api,
-    batch_size=200,   # Ask for up to 200 messages per fetch request
-    wait_ms=5000,     # If empty, wait 5s (server-side) before responding
-    concurrency=10,   # Up to 10 callbacks in flight at the same time
-    callback_timeout_ms=60_000,
-)
+await stream.group("webhooks").subscribe(call_api, concurrency=50)
 ```
 
 :::
 
 **How it works**
 
-- The SDK continuously refills: it keeps at most one fetch in flight and issues a new one whenever buffer credits (messages, bytes, key slots) allow — it never waits for a whole page to finish before fetching more.
-- The server leases **batches**; every keyed batch owns its key exclusively until it settles. Up to `concurrency` batch runners and callbacks run in parallel; messages within a batch — and therefore all same-key messages — are delivered to your callback **sequentially**.
-- Progress is reported cumulatively per batch: a confirmed prefix stays confirmed even if a later callback in the same batch fails or the subscription stops.
-- A callback timeout or throw retries the batch's unconfirmed suffix. A finished prefix counts as finished only after the server commits the acknowledgement — a crash or network loss in between can still cause at-least-once redelivery.
-- `stop()` cancels an idle long-poll immediately. If callbacks have already started, it waits for them within `stopTimeoutMs`, then releases any unstarted work and only then leaves the consumer group.
+- The SDK keeps some events in memory, ready for the next free callback, and asks for more while the callbacks run. It holds at most 200 events (twice `concurrency` when `concurrency` is above 100) and 20 MiB, whatever the size of the backlog.
+- The server hands out **batches**; every keyed batch owns its key until it settles. Same-key events reach your callback **one at a time and in order**, different keys run in parallel.
+- Progress is reported per batch: a confirmed prefix stays confirmed even if a later callback in the same batch fails or the subscription stops. A crash or network loss before the confirmation can still cause at-least-once redelivery.
+- `stop()` waits up to 30 seconds for the callbacks that have already started, gives back the events not started yet, and then leaves the group. If a callback does not finish in time, `stop()` fails visibly.
+
+### Slow callbacks
+
+A callback can take as long as it needs, up to 30 minutes. While it runs, the SDK keeps renewing its hold on the events, so nobody else receives them.
+
+After 30 minutes the SDK treats the callback as stuck: it asks it to cancel (`meta.signal` aborts in TypeScript, the task receives `asyncio.CancelledError` in Python) and gives the event back for a retry. A callback that ignores the request keeps its slot until it returns. If every slot is held this way, the subscription fails visibly with `callback capacity exhausted`.
+
+::: warning CPU-bound callbacks
+Synchronous code that blocks the process for longer than `STREAM_ACK_WAIT_MS` (30 seconds by default) also blocks the SDK, so the events are delivered again while you are still working on them. Move that work to a worker thread or process.
+:::
 
 **Trade-offs**
 
@@ -604,7 +568,7 @@ Global, set at server startup.
 | `STREAM_DEFAULT_RETENTION_AGE_MS` | `604800000` (7 days) | Default `maxAgeMs` if SDK omits it |
 | `STREAM_MAX_ACK_PENDING` | `10000` | Max unconfirmed events per consumer group |
 | `STREAM_MAX_ACK_PENDING_BYTES` | `67108864` (64 MiB) | Logical bytes of unconfirmed events per consumer group |
-| `STREAM_ACK_WAIT_MS` | `30000` (30s) | Batch lease validity and the known-failure retry delay — distinct from the SDK callback timeout (also 30s by default) |
+| `STREAM_ACK_WAIT_MS` | `30000` (30s) | How long after a consumer dies its events are redelivered, and the retry delay after a callback fails |
 | `STREAM_MAX_DELIVERIES` | `5` | Failed deliveries of an event before its key moves to the DLS |
 
 ### SDK Overrides

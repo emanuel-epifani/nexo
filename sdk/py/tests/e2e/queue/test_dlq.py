@@ -6,6 +6,7 @@ import uuid
 from nexo import (
     NexoClient,
 )
+from tests.utils.limits import subscribe_queue_with_limits
 from tests.utils.wait_for import wait_for
 from tests.e2e.queue.helpers import create_queue
 
@@ -23,7 +24,7 @@ async def test_queue_no_dlq_on_shutdown(nexo: NexoClient):
 
     sub = await q.subscribe(
         _slow,
-        batch_size=2, wait_ms=100, concurrency=1,
+        concurrency=1,
     )
 
     await asyncio.sleep(0.2)
@@ -35,7 +36,7 @@ async def test_queue_no_dlq_on_shutdown(nexo: NexoClient):
     received: list[str] = []
     sub2 = await q.subscribe(
         lambda data: received.append(data),
-        batch_size=5, wait_ms=500, concurrency=1,
+        concurrency=1,
     )
 
     await wait_for(lambda: "msg2" in received)
@@ -79,9 +80,10 @@ async def test_queue_dlq_workflow(nexo: NexoClient):
         received.append(msg)
         raise Exception("Simulated processing error")
 
-    sub = await q.subscribe(
+    sub = await subscribe_queue_with_limits(
+        q,
         fail_cb,
-        batch_size=10, wait_ms=OLD_CONSUME_WAIT_MS,
+        wait_ms=OLD_CONSUME_WAIT_MS,
     )
 
     await wait_for(lambda: len(received) == 3)
@@ -111,7 +113,7 @@ async def test_queue_dlq_workflow(nexo: NexoClient):
     replayed: list = []
     sub2 = await q.subscribe(
         lambda msg: replayed.append(msg),
-        batch_size=1, wait_ms=100, concurrency=1,
+        concurrency=1,
     )
 
     await wait_for(lambda: len(replayed) == 1)

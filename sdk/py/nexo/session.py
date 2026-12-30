@@ -90,6 +90,7 @@ _QUEUE_METHODS = {
     "Consume": "consume",
     "Ack": "ack",
     "Nack": "nack",
+    "RenewLeases": "renew_leases",
     "QueueExists": "queue_exists",
     "DescribeQueue": "describe_queue",
     "DeleteQueue": "delete_queue",

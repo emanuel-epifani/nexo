@@ -274,6 +274,21 @@ async fn run(
                 .map_err(detail)?;
             Ok(Payload::Nack(NackResponse { found }))
         }
+        Op::RenewLeases(req) => {
+            let leases = req
+                .leases
+                .into_iter()
+                .map(|lease| Ok((Uuid::from_bytes(uuid16(&lease.id, "id")?), lease.delivery_token)))
+                .collect::<Result<Vec<_>, ErrorDetail>>()?;
+            let renewed = engine
+                .queue
+                .renew_leases(req.queue, leases)
+                .await
+                .map_err(detail)?;
+            Ok(Payload::RenewLeases(RenewLeasesResponse {
+                renewed: renewed as u32,
+            }))
+        }
         Op::QueueExists(req) => Ok(Payload::QueueExists(QueueExistsResponse {
             exists: engine.queue.exists(&req.queue).await.map_err(detail)?,
         })),

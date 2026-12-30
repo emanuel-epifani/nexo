@@ -55,6 +55,17 @@ interface FetchRequest {
   waitMs: number;
 }
 
+export interface StreamConsumerLimits {
+  concurrency: number;
+  batchSize: number;
+  keyBatchSize: number;
+  waitMs: number;
+  stopTimeoutMs: number;
+  callbackTimeoutMs: number;
+  maxBufferedMessages: number;
+  maxBufferedBytes: number;
+}
+
 export class StreamSubscription<T> {
   active = false;
   private loopDone: Promise<void> = Promise.resolve();
@@ -104,14 +115,7 @@ export class StreamSubscription<T> {
     private readonly group: string,
     private readonly logger: Logger,
     private readonly callback: StreamHandler<T>,
-    private readonly batchSize: number,
-    private readonly keyBatchSize: number,
-    private readonly waitMs: number,
-    private readonly concurrency: number,
-    private readonly stopTimeoutMs: number,
-    private readonly callbackTimeoutMs: number,
-    private readonly maxBufferedMessages: number,
-    private readonly maxBufferedBytes: number,
+    private readonly limits: StreamConsumerLimits,
   ) { }
 
   get closed(): Promise<void> {
@@ -151,7 +155,7 @@ export class StreamSubscription<T> {
         this.enqueueUpdate(b, BatchDisposition.RELEASE, true);
       }
     }
-    const drainedInGrace = await this.waitDrainedUntil(performance.now() + this.stopTimeoutMs);
+    const drainedInGrace = await this.waitDrainedUntil(performance.now() + this.limits.stopTimeoutMs);
     if (!drainedInGrace) {
       for (const b of this.batches.values()) {
         if (b.dead || b.settled || b.terminal) continue;
@@ -170,7 +174,7 @@ export class StreamSubscription<T> {
     this.poke();
     await this.teardown();
     if (!drainedInGrace) {
-      throw new Error(`Stream subscription stop timed out after ${this.stopTimeoutMs}ms`);
+      throw new Error(`Stream subscription stop timed out after ${this.limits.stopTimeoutMs}ms`);
     }
     if (this.loopError !== null) throw this.loopError;
   }
@@ -248,13 +252,13 @@ export class StreamSubscription<T> {
   private assessCapacitySoon(): void {
     if (
       this.capacityTimer !== null
-      || this.retiredInvocations < this.concurrency
+      || this.retiredInvocations < this.limits.concurrency
       || this.fatalError !== null
       || this.stopped
     ) return;
     this.capacityTimer = setTimeout(() => {
       this.capacityTimer = null;
-      if (this.retiredInvocations >= this.concurrency && this.fatalError === null && !this.stopped) {
+      if (this.retiredInvocations >= this.limits.concurrency && this.fatalError === null && !this.stopped) {
         this.fail(new Error(
           'Stream callbacks did not settle after cancellation; callback capacity exhausted',
         ));
@@ -288,7 +292,7 @@ export class StreamSubscription<T> {
   private drive(): void {
     if (this.active && !this.stopping && this.fatalError === null) {
       this.ensureSession();
-      while (this.runningBatches + this.retiredInvocations < this.concurrency) {
+      while (this.runningBatches + this.retiredInvocations < this.limits.concurrency) {
         const batch = this.takeReadyBatch();
         if (batch === undefined) break;
         batch.running = true;
@@ -464,24 +468,24 @@ export class StreamSubscription<T> {
   private maybeFetch(): void {
     const session = this.session;
     if (session === null || !session.valid || this.inflightFetch !== null) return;
-    const freeMessages = this.maxBufferedMessages - this.bufferedMessages - this.reservedMessages;
-    const freeBytes = this.maxBufferedBytes - this.bufferedBytes - this.reservedBytes;
-    const freeKeySlots = this.concurrency - this.ownedKeys.size - this.reservedKeySlots;
+    const freeMessages = this.limits.maxBufferedMessages - this.bufferedMessages - this.reservedMessages;
+    const freeBytes = this.limits.maxBufferedBytes - this.bufferedBytes - this.reservedBytes;
+    const freeKeySlots = this.limits.concurrency - this.ownedKeys.size - this.reservedKeySlots;
     if (freeMessages <= 0 || freeBytes < FETCH_PAGE_MIN_BYTES || freeKeySlots <= 0) return;
     const readyEmpty = this.readyHead >= this.ready.length;
     if (
-      freeMessages < this.batchSize
-      && !(readyEmpty && this.runningBatches + this.retiredInvocations < this.concurrency)
+      freeMessages < this.limits.batchSize
+      && !(readyEmpty && this.runningBatches + this.retiredInvocations < this.limits.concurrency)
     ) return;
-    const maxMessages = Math.min(this.batchSize, freeMessages);
+    const maxMessages = Math.min(this.limits.batchSize, freeMessages);
     const maxBytes = Math.min(FETCH_MAX_BYTES, freeBytes);
     const maxKeyBatches = Math.min(freeKeySlots, maxMessages);
     const maxKeyMessages = Math.min(
-      this.keyBatchSize,
-      Math.max(1, Math.floor(this.maxBufferedMessages / 2)),
+      this.limits.keyBatchSize,
+      Math.max(1, Math.floor(this.limits.maxBufferedMessages / 2)),
     );
     const workActive = this.batches.size > 0 || this.runningBatches > 0;
-    const waitMs = workActive ? Math.min(this.waitMs, ACTIVE_FETCH_WAIT_MS) : this.waitMs;
+    const waitMs = workActive ? Math.min(this.limits.waitMs, ACTIVE_FETCH_WAIT_MS) : this.limits.waitMs;
     const req: FetchRequest = { maxMessages, maxKeyMessages, maxKeyBatches, maxBytes, waitMs };
     this.reservedMessages += maxMessages;
     this.reservedBytes += maxBytes;
@@ -792,7 +796,7 @@ export class StreamSubscription<T> {
       settled = true;
       batch.pendingCalls--;
       if (retired) this.retiredInvocations--;
-      if (this.retiredInvocations < this.concurrency && this.capacityTimer !== null) {
+      if (this.retiredInvocations < this.limits.concurrency && this.capacityTimer !== null) {
         clearTimeout(this.capacityTimer);
         this.capacityTimer = null;
       }
@@ -803,7 +807,7 @@ export class StreamSubscription<T> {
     });
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>(resolve => {
-      timer = setTimeout(() => resolve('timeout'), this.callbackTimeoutMs);
+      timer = setTimeout(() => resolve('timeout'), this.limits.callbackTimeoutMs);
       timer.unref();
     });
     const result = await Promise.race([watched, timeout, invalidated]);
@@ -816,7 +820,7 @@ export class StreamSubscription<T> {
       }
       abort.abort();
       this.logger.error(
-        `[${this.streamName}:${this.group}] Callback timed out after ${this.callbackTimeoutMs}ms at seq=${msg.seq}.`,
+        `[${this.streamName}:${this.group}] Callback timed out after ${this.limits.callbackTimeoutMs}ms at seq=${msg.seq}.`,
       );
     } else if (result === 'aborted') {
       if (!settled) {
