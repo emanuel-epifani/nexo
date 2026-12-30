@@ -1,5 +1,5 @@
 //! Command/reply contract between `QueueManager` (async submitters) and the
-//! durable engine (`crate::brokers::queue::durable`). Everything here is
+//! durable engine (`crate::brokers::durable`). Everything here is
 //! transport-agnostic.
 
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::brokers::ProvisionResult;
 pub struct QueueDomain;
 
 /// A submitted command plus its completion channel and admission weight.
-pub type Command = crate::brokers::queue::durable::Command<QueueDomain>;
+pub type Command = crate::brokers::durable::Command<QueueDomain>;
 
 /// One durable command executed inside the writer transaction.
 #[derive(Debug)]

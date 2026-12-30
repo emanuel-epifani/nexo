@@ -32,7 +32,7 @@ use crate::brokers::{
     validate_resource_name, BrokerError, BrokerErrorKind, ProvisionResult,
 };
 use crate::brokers::queue::domain::types::QUEUE_MAX_PUSH_ITEMS;
-use crate::brokers::queue::durable::{now_millis, EngineHandle, Store};
+use crate::brokers::durable::{now_millis, EngineHandle, Store};
 
 /// Visibility-expiry sweep cadence. Deadlines are evaluated against durable
 /// `visible_at` values inside the writer transaction, so this only bounds
@@ -44,7 +44,7 @@ const EXPIRY_SWEEP_MS: u64 = 50;
 const PUSH_ITEM_OVERHEAD: usize = 64;
 
 /// Completion handle for a submitted command.
-pub type PendingReply = crate::brokers::queue::durable::PendingReply<QueueDomain>;
+pub type PendingReply = crate::brokers::durable::PendingReply<QueueDomain>;
 
 pub struct QueueManager {
     engine: EngineHandle<QueueDomain>,
@@ -69,7 +69,7 @@ impl QueueManager {
         let (cmd_tx, rx) = mpsc::channel(config.storage_queue_capacity.max(1));
         let engine =
             EngineHandle::<QueueDomain>::new("Queue", cmd_tx, config.storage_queue_max_bytes);
-        let handle = crate::brokers::queue::durable::spawn(
+        let handle = crate::brokers::durable::spawn(
             "queue",
             QueueDomain,
             store,

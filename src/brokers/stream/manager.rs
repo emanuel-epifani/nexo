@@ -37,7 +37,7 @@ use crate::brokers::stream::options::{SeekTarget, StreamCreateOptions};
 use crate::brokers::{
     validate_resource_name, BrokerError, BrokerErrorKind, ProvisionResult,
 };
-use crate::brokers::stream::durable::{now_millis, EngineHandle, Store};
+use crate::brokers::durable::{now_millis, EngineHandle, Store};
 
 /// Absolute per-record storage bound (defense in depth; the effective fetch
 /// budget is usually much tighter).
@@ -60,7 +60,7 @@ pub struct JoinGroupResult {
 /// keep their V2 shape. Zero-wait chains pin to the tail snapshot of the
 /// first slice (`through`) so they cannot chase live appends forever.
 pub struct PendingReply {
-    pending: crate::brokers::stream::durable::PendingReply<StreamDomain>,
+    pending: crate::brokers::durable::PendingReply<StreamDomain>,
     tx: Option<mpsc::WeakSender<Command>>,
 }
 
@@ -124,7 +124,7 @@ impl StreamManager {
         let (cmd_tx, rx) = mpsc::channel(config.storage_queue_capacity.max(1));
         let engine =
             EngineHandle::<StreamDomain>::new("Stream", cmd_tx, config.storage_queue_max_bytes);
-        let handle = crate::brokers::stream::durable::spawn(
+        let handle = crate::brokers::durable::spawn(
             "stream",
             StreamDomain(config.fetch_response_bytes as u64),
             store,

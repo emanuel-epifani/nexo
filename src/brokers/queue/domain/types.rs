@@ -11,6 +11,12 @@ pub const LOCK_FILE_NAME: &str = "queues.lock";
 /// On-disk schema version persisted in `schema_meta`.
 pub const SCHEMA_VERSION: i64 = 1;
 
+/// Minimal batch context handed to recipes (wall clock).
+#[derive(Clone, Copy)]
+pub struct ExecCtx {
+    pub now_ms: u64,
+}
+
 /// Max items accepted in a single push request.
 pub const QUEUE_MAX_PUSH_ITEMS: usize = 10_000;
 

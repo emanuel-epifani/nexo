@@ -1,4 +1,4 @@
-//! The stream broker's durable writer pipeline.
+//! The durable writer pipeline shared by the durable brokers.
 //!
 //! A dedicated thread owns `Store` — the only task touching SQLite.
 //! Commands arrive on a bounded channel, are drained into one transaction
@@ -28,9 +28,9 @@ use tokio::sync::mpsc;
 use tracing::{error, warn};
 
 use crate::brokers::BrokerError;
-use crate::brokers::stream::durable::handle::EngineHandle;
-use crate::brokers::stream::durable::storage::Store;
-use crate::brokers::stream::durable::types::{
+use crate::brokers::durable::handle::EngineHandle;
+use crate::brokers::durable::storage::Store;
+use crate::brokers::durable::types::{
     install_stats, now_millis, Admission, CmdError, ReplyTx, Stats,
 };
 
@@ -91,11 +91,13 @@ pub trait Domain: Send + Sized + 'static {
     fn merge_effects(into: &mut Self::Effects, from: Self::Effects);
 
     /// Requests whose effects must not wait behind a bulk batch stop the
-    /// drain.
+    /// drain (e.g. lease-granting reads).
     fn is_barrier(req: &Self::Request) -> bool;
 
     /// Fetch replies carry payloads held in memory until commit.
-    fn is_fetch(req: &Self::Request) -> bool;
+    fn is_fetch(_req: &Self::Request) -> bool {
+        false
+    }
 
     /// Terminal request: the writer drains admitted work and exits.
     fn is_shutdown(req: &Self::Request) -> bool;

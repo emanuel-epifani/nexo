@@ -18,11 +18,9 @@ use uuid::Uuid;
 use crate::brokers::queue::domain::definition::{QueueConfig, QueueDefinition};
 use crate::brokers::queue::domain::message::{DlqMessage, Message, PushItem};
 use crate::brokers::queue::domain::ops::{Continuation, Effects, QueueReply, QueueRequest};
-use crate::brokers::queue::domain::types::{MSG_INFLIGHT, MSG_READY};
+use crate::brokers::queue::domain::types::{ExecCtx, MSG_INFLIGHT, MSG_READY};
 use crate::brokers::{config_conflict_error, BrokerError, ProvisionOutcome, ProvisionResult};
-use crate::brokers::queue::durable::{
-    exec, expected, fatal, query_one, query_vec, sql, CmdError, ExecCtx, R,
-};
+use crate::brokers::durable::{exec, expected, fatal, query_one, query_vec, sql, CmdError, R};
 
 /// Rows processed per expiry sweep / GC continuation slice.
 pub const BATCH_LIMIT: usize = 1024;

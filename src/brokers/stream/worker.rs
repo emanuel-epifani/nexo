@@ -1,6 +1,6 @@
 //! Stream `Domain` impl: everything broker-specific the durable engine
 //! needs. The machinery (drain, transaction, savepoints, commit, effects,
-//! shutdown) lives in `crate::brokers::stream::durable::engine`.
+//! shutdown) lives in `crate::brokers::durable::engine`.
 //!
 //! `Seek`/`Leave`/`Disconnect`/`Shutdown` are barrier requests: they stop
 //! the drain so epoch changes are not held uncommitted behind a bulk publish batch.
@@ -22,7 +22,7 @@ use crate::brokers::stream::domain::ops::{
 };
 use crate::brokers::stream::domain::recipes::{self, ExecCtx};
 use crate::brokers::BrokerError;
-use crate::brokers::stream::durable::{CmdError, Domain, Item, ReplyTx};
+use crate::brokers::durable::{CmdError, Domain, Item, ReplyTx};
 
 /// Max items a merged publish run may carry: bounds the rows one commit
 /// writes so a queued barrier never waits behind an unbounded insert.
@@ -438,7 +438,7 @@ mod tests {
     use crate::brokers::stream::domain::definition::StreamConfig;
     use crate::brokers::stream::domain::message::{FetchLimits, PubItem};
     use crate::brokers::stream::domain::storage::SPEC;
-    use crate::brokers::stream::durable::{EngineHandle, Store};
+    use crate::brokers::durable::{EngineHandle, Store};
     use crate::brokers::stream::options::RetentionOptions;
 
     fn grouped_test_config() -> StreamConfig {
@@ -559,7 +559,7 @@ mod tests {
         rx: mpsc::Receiver<Command>,
         engine: &EngineHandle<StreamDomain>,
     ) -> std::thread::JoinHandle<()> {
-        crate::brokers::stream::durable::spawn(
+        crate::brokers::durable::spawn(
             "stream-test",
             StreamDomain(1 << 20),
             store,

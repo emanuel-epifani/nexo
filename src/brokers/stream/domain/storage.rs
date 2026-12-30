@@ -1,5 +1,5 @@
 //! Stream domain storage: schema, spec and crash recovery for the shared
-//! `streams.sqlite3` (lifecycle machinery lives in `crate::brokers::stream::durable::storage`).
+//! `streams.sqlite3` (lifecycle machinery lives in `crate::brokers::durable::storage`).
 //!
 //! `synchronous = NORMAL` is deliberate: a successful commit promises
 //! crash-consistency of the database file, not survival of a power loss, and
@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use crate::brokers::stream::domain::ops::Continuation;
 use crate::brokers::stream::domain::types::{DB_FILE_NAME, LOCK_FILE_NAME};
 use crate::brokers::BrokerError;
-use crate::brokers::stream::durable::{Spec, Store};
+use crate::brokers::durable::{Spec, Store};
 
 /// Bound on a single recovery slice so startup stays responsive on stores
 /// with many in-flight leases; the sweep loops until clean.
@@ -254,6 +254,7 @@ pub const SPEC: Spec = Spec {
     db_file: DB_FILE_NAME,
     lock_file: LOCK_FILE_NAME,
     schema: SCHEMA,
+    schema_version: None,
     synchronous: "NORMAL",
     validate: validate_schema,
 };

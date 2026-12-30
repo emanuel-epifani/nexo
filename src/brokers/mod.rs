@@ -174,6 +174,7 @@ pub(crate) fn config_conflict_error(
     )
 }
 
+pub mod durable;
 #[path = "pub-sub/mod.rs"]
 pub mod pub_sub;
 pub mod queue;

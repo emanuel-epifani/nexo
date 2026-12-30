@@ -105,7 +105,7 @@ pub(super) fn discover_keyed(
     let mut budget = if demand <= 2 { 64usize } else { SCAN_ROWS };
 
     {
-        crate::brokers::stream::durable::bump_sql();
+        crate::brokers::durable::bump_sql();
         let mut stmt = conn
             .prepare_cached(
                 "SELECT e.seq, e.key_id, e.key_pos, l.state, l.cursor_pos, l.normal_seq

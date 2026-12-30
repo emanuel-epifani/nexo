@@ -201,7 +201,7 @@ pub(super) fn fetch(
                 AND e.key_pos>=?3 ORDER BY e.key_pos LIMIT ?4",
         )?;
         for lane in &scan.fresh {
-            crate::brokers::stream::durable::bump_sql();
+            crate::brokers::durable::bump_sql();
             let mut rows = stmt.query(params![
                 epoch.stream_id,
                 lane.key_id,

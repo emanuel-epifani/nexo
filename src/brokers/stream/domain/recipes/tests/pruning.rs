@@ -133,7 +133,7 @@ fn prune_keys_is_bounded_and_resumes_after_restart() {
         fetch_response_bytes: 1 << 20,
     };
     {
-        let mut store = crate::brokers::stream::durable::Store::open(
+        let mut store = crate::brokers::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -226,7 +226,7 @@ fn prune_keys_is_bounded_and_resumes_after_restart() {
         );
     }
 
-    let mut store = crate::brokers::stream::durable::Store::open(
+    let mut store = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     )

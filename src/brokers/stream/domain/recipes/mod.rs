@@ -22,7 +22,7 @@ use crate::brokers::stream::domain::types::{
     DlsReason, FETCH_PAGE_HEADER_BYTES, LaneState, Origin, decode_u64, encode_u64,
     event_logical_bytes, fetch_batch_header_bytes, fetch_event_encoded_bytes,
 };
-use crate::brokers::stream::durable::{
+use crate::brokers::durable::{
     CmdError, R, exec, expected, fatal, query_one, query_vec, sql,
 };
 use crate::brokers::stream::options::SeekTarget;
@@ -37,8 +37,8 @@ const KEY_GC_PAGE: usize = 64;
 /// Groups reclaimed per GC slice; each group deletes its epoch rows + group
 /// row atomically (deferred `active_epoch` FK).
 const GROUP_GC_BATCH: usize = 64;
-/// Batch context carrying the fetch response byte budget — the one knob
-/// recipes need that `durable::ExecCtx` does not model.
+/// Batch context carrying the fetch response byte budget alongside the wall
+/// clock.
 #[derive(Clone, Copy)]
 pub struct ExecCtx {
     pub now_ms: u64,

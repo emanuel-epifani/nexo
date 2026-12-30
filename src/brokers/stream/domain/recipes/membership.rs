@@ -268,7 +268,7 @@ pub(super) fn ack_floor(conn: &Connection, epoch: &EpochRow, stream: &StreamRow)
     let mut unexamined: Option<u64> = None;
     if epoch.scanned_seq < stream.last_seq && base.is_none_or(|m| m > epoch.scanned_seq) {
         let mut marks = bits::Marks::default();
-        crate::brokers::stream::durable::bump_sql();
+        crate::brokers::durable::bump_sql();
         let mut stmt = conn.prepare_cached(
             "SELECT e.seq FROM events e INDEXED BY events_keyed_scan
              LEFT JOIN key_lanes l ON l.epoch_id=?1 AND l.key_id=e.key_id

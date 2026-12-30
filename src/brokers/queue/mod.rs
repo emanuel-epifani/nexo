@@ -1,6 +1,5 @@
 pub mod config;
 mod domain;
-mod durable;
 pub mod manager;
 pub mod options;
 pub mod worker;

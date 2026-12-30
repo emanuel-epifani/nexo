@@ -1,5 +1,5 @@
 //! Command/reply contract between `StreamManager` (async submitters) and the
-//! durable engine (`crate::brokers::stream::durable`). Everything here is
+//! durable engine (`crate::brokers::durable`). Everything here is
 //! transport-agnostic.
 
 use crate::brokers::stream::domain::definition::{StreamConfig, StreamDefinition};
@@ -15,7 +15,7 @@ use crate::brokers::ProvisionResult;
 pub struct StreamDomain(pub u64);
 
 /// A submitted command plus its completion channel and admission weight.
-pub type Command = crate::brokers::stream::durable::Command<StreamDomain>;
+pub type Command = crate::brokers::durable::Command<StreamDomain>;
 
 /// One durable command executed inside the writer transaction.
 #[derive(Debug)]

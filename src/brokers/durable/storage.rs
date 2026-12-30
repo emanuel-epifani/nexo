@@ -2,8 +2,9 @@
 //!
 //! One database file (WAL) inside the persistence root holds every resource
 //! of the domain, so a commit is the only unit of durability. `Spec` carries
-//! the per-domain constants — file names, schema, validation — and the
-//! `synchronous` mode that defines the commit's crash contract.
+//! the per-domain constants — file names, schema, optional version stamp,
+//! validation — and the `synchronous` mode that defines the commit's crash
+//! contract.
 //!
 //! Startup fails closed: an unrecognized directory layout, an incompatible
 //! schema, an unsafe symlink, or another live process holding the lock are
@@ -25,6 +26,10 @@ pub struct Spec {
     pub db_file: &'static str,
     pub lock_file: &'static str,
     pub schema: &'static str,
+    /// When `Some`, the version is stamped in `schema_meta` (which the
+    /// domain schema must create) and checked on every open; when `None`,
+    /// the domain validates its structure directly.
+    pub schema_version: Option<i64>,
     /// `synchronous` pragma: "NORMAL" promises crash-consistency of the
     /// database file, not survival of a power loss; "FULL" fsyncs every
     /// commit batch.
@@ -99,12 +104,43 @@ impl Store {
         // the default cache of 16 would thrash on any mixed workload.
         conn.set_prepared_statement_cache_capacity(256);
 
-        let fresh = !has_tables(&conn, spec)?;
+        let fresh = if spec.schema_version.is_some() {
+            !table_exists(&conn, spec)?
+        } else {
+            !has_tables(&conn, spec)?
+        };
         if fresh {
             conn.execute_batch(spec.schema).map_err(|e| {
                 BrokerError::storage(format!("Cannot create {} schema: {e}", spec.kind))
             })?;
+            if let Some(schema_version) = spec.schema_version {
+                conn.execute(
+                    "INSERT INTO schema_meta(schema_version) VALUES (?1)",
+                    [schema_version],
+                )
+                .map_err(|e| BrokerError::storage(format!("Cannot stamp schema version: {e}")))?;
+            }
         } else {
+            if let Some(expected) = spec.schema_version {
+                let version: i64 = conn
+                    .query_row(
+                        "SELECT schema_version FROM schema_meta LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| {
+                        BrokerError::storage(format!(
+                            "Cannot read {} schema version: {e}",
+                            spec.kind
+                        ))
+                    })?;
+                if version != expected {
+                    return Err(BrokerError::storage(format!(
+                        "Unsupported {} schema version {version} (expected {expected})",
+                        spec.kind
+                    )));
+                }
+            }
             (spec.validate)(&conn)?;
         }
 
@@ -176,6 +212,16 @@ fn reject_symlink(path: &Path, spec: Spec) -> Result<(), BrokerError> {
         ))),
         Ok(_) | Err(_) => Ok(()),
     }
+}
+
+fn table_exists(conn: &Connection, spec: Spec) -> Result<bool, BrokerError> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|count| count > 0)
+    .map_err(|e| BrokerError::storage(format!("Cannot inspect {} schema: {e}", spec.kind)))
 }
 
 fn has_tables(conn: &Connection, spec: Spec) -> Result<bool, BrokerError> {

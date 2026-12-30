@@ -1,6 +1,6 @@
 //! Queue `Domain` impl: everything broker-specific the durable engine
 //! needs. The machinery (drain, transaction, savepoints, commit, effects,
-//! shutdown) lives in `crate::brokers::queue::durable::engine`.
+//! shutdown) lives in `crate::brokers::durable::engine`.
 //!
 //! `Consume` is a barrier request: it stops the drain so its leases are not
 //! held uncommitted behind a bulk push batch. Consecutive `Push`/`Ack`
@@ -19,8 +19,9 @@ use crate::brokers::queue::domain::ops::{
     Command, Continuation, Effects, QueueDomain, QueueReply, QueueRequest,
 };
 use crate::brokers::queue::domain::recipes;
+use crate::brokers::queue::domain::types::ExecCtx;
 use crate::brokers::BrokerError;
-use crate::brokers::queue::durable::{CmdError, Domain, ExecCtx, Item, ReplyTx};
+use crate::brokers::durable::{CmdError, Domain, Item, ReplyTx};
 
 /// Max items a merged push run may carry: bounds the rows one commit writes
 /// so a queued barrier never waits behind an unbounded insert.

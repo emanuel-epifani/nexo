@@ -10,7 +10,7 @@ fn recover_resumes_delivery_and_schedules_orphan_gc() {
     let orphan_epoch;
     let active_epoch;
     {
-        let mut store = crate::brokers::stream::durable::Store::open(
+        let mut store = crate::brokers::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -44,7 +44,7 @@ fn recover_resumes_delivery_and_schedules_orphan_gc() {
             tx.commit().unwrap();
         }
     }
-    let mut store = crate::brokers::stream::durable::Store::open(
+    let mut store = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     )
@@ -209,7 +209,7 @@ fn recovery_recovers_committed_prefix_progress() {
     let identity;
     let epoch_id;
     {
-        let mut store = crate::brokers::stream::durable::Store::open(
+        let mut store = crate::brokers::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -285,7 +285,7 @@ fn recovery_recovers_committed_prefix_progress() {
         );
     }
 
-    let mut store = crate::brokers::stream::durable::Store::open(
+    let mut store = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     )
@@ -344,7 +344,7 @@ fn recover_keeps_waiting_leases_until_their_deadline() {
     };
     let config = test_config();
     {
-        let mut store = crate::brokers::stream::durable::Store::open(
+        let mut store = crate::brokers::durable::Store::open(
             dir.path(),
             crate::brokers::stream::domain::storage::SPEC,
         )
@@ -379,7 +379,7 @@ fn recover_keeps_waiting_leases_until_their_deadline() {
         assert_eq!(lane.attempts, 1);
     }
 
-    let mut store = crate::brokers::stream::durable::Store::open(
+    let mut store = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     )
@@ -437,7 +437,7 @@ fn incompatible_schema_fails_closed() {
         conn.execute_batch("CREATE TABLE streams (id BLOB(16) PRIMARY KEY)")
             .unwrap();
     }
-    let result = crate::brokers::stream::durable::Store::open(
+    let result = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     );
@@ -467,7 +467,7 @@ fn missing_lane_summary_column_fails_closed() {
         conn.execute("ALTER TABLE key_lanes DROP COLUMN cursor_seq", [])
             .unwrap();
     }
-    let result = crate::brokers::stream::durable::Store::open(
+    let result = crate::brokers::durable::Store::open(
         dir.path(),
         crate::brokers::stream::domain::storage::SPEC,
     );
@@ -486,7 +486,7 @@ fn missing_lane_summary_column_fails_closed() {
 #[test]
 fn packed_pages_resume_across_restart_and_partial_progress() {
     use crate::brokers::stream::domain::storage::{SPEC, recover};
-    use crate::brokers::stream::durable::Store;
+    use crate::brokers::durable::Store;
     let ctx = ExecCtx {
         now_ms: 0,
         fetch_response_bytes: 1 << 20,
@@ -573,7 +573,7 @@ fn packed_pages_resume_across_restart_and_partial_progress() {
 #[test]
 fn malformed_page_aborts_recovery_without_releasing_members() {
     use crate::brokers::stream::domain::storage::{SPEC, recover};
-    use crate::brokers::stream::durable::Store;
+    use crate::brokers::durable::Store;
     let ctx = ExecCtx {
         now_ms: 0,
         fetch_response_bytes: 1 << 20,
