@@ -68,7 +68,7 @@ pub const SPEC: Spec = Spec {
     schema: SCHEMA,
     schema_version: SCHEMA_VERSION,
     synchronous: "NORMAL",
-    page_bytes: 4096,
+    page_bytes: 16_384,
     writer_cache_bytes: 64 << 20,
     concurrent_reader: true,
     validate: validate_schema,
