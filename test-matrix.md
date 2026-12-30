@@ -406,3 +406,7 @@ Each active row must have exactly one Rust integration test.
 - `stream_read_after_write_consistent` - Every committed publish must be immediately readable, ranges included.
 - `stream_shutdown_flushes_messages_and_group_state` - Shutdown must flush both messages and group state.
 - `stream_ack_before_leave_does_not_redeliver_acked` - Messages acked before leaving must not be redelivered after a restart.
+
+### Connection
+
+- `conn_answered_requests_free_memory` - A long-lived connection must not keep memory for requests it has already answered.

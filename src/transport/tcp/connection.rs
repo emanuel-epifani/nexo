@@ -127,6 +127,8 @@ pub async fn handle_connection(
                     let engine = Arc::clone(&engine);
                     let sessions = Arc::clone(&sessions);
                     let conn = conn.clone();
+                    // A finished task keeps its memory until it is joined.
+                    while request_set.try_join_next().is_some() {}
                     request_set.spawn(async move {
                         let (meta, body) = dispatch(&engine, &sessions, &conn, op).await;
                         let _ = outbound_tx

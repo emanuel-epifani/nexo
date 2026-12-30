@@ -22,7 +22,7 @@ src/
   wire/wire_codec.rs      # GENERATED — never edit
 test-matrix.md            # scenario catalog — single source of truth for test parity (SDK E2E + Rust)
 scripts/check-test-parity.mjs  # matrix ↔ implementation parity gate
-tests/                    # Rust integration: <broker>_tests/main.rs + per-behavior modules, stress_tests/ per broker, common/ helpers
+tests/                    # Rust integration: <broker>_tests/main.rs + per-behavior modules, connection_tests/ (transport), stress_tests/ per broker, common/ helpers
 sdk/ts/src/               # client.ts · session.ts (socket+rpc) · brokers/*.ts (stream/ is a package: types, commands, decoder, subscription, dls, group, stream) · data.ts · errors.ts
 sdk/py/nexo/              # same shape: client.py · session.py · brokers/*.py (stream/ package mirrors TS) · data.py · errors.py
 sdk/{ts,py}/tests/        # e2e/ (vs real server spawned on :7654 by global-setup.ts / conftest.py) · unit/ (fakes, no server) · stress/
@@ -92,7 +92,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 scripts/check.sh                   # local gate: codegen sync + clippy + tests (no stress) + SDK type checks
 cargo run                          # local server on 127.0.0.1:7654 (env via .env, see config.rs)
 cargo clippy --all-targets -- -D warnings  # lint — must be clean
-cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, stress_tests, codec_fixtures)
+cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_/connection_tests, stress_tests, codec_fixtures)
 node scripts/check-test-parity.mjs # matrix ↔ test parity gate
 cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture  # stress, Rust (skipped by plain `cargo test`)
 cd sdk/ts && npm test -- tests/stress -t '<name>'   # stress, TS
