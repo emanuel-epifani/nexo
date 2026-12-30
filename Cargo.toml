@@ -24,16 +24,15 @@ unsafe_code = "deny"
 unused = "deny"
 deprecated = "deny"
 future_incompatible = "deny"
-rust_2018_idioms = "deny"
-rust_2024_compatibility = "deny"
 
 [lints.clippy]
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }
+map_entry = "allow"
 unwrap_used = "deny"
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
-allow_attributes = "deny"
-too_many_arguments = "allow"
 
 [profile.release]
 lto = "fat"

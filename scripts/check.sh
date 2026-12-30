@@ -8,7 +8,7 @@ step() { printf '\n== %s ==\n' "$1"; }
 
 step "wire codegen sync" && node scripts/gen-wire.mjs --check
 step "test parity" && node scripts/check-test-parity.mjs
-step "clippy" && cargo clippy --all-targets
+step "clippy" && cargo clippy --all-targets -- -D warnings
 step "rust tests" && cargo test
 step "sdk/ts typecheck" && (cd sdk/ts && npx tsc --noEmit)
 step "sdk/ts tests" && (cd sdk/ts && npm test)

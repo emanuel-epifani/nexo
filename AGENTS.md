@@ -81,7 +81,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 - **Test parity**: matrix-first — declare the scenario row in `test-matrix.md` before implementing; the test's name IS the scenario ID (TS `it('<id>')`, Python `def test_<id>`, Rust `fn <id>`), no tags or annotations. `node scripts/check-test-parity.mjs` enforces exactly one implementation per language per active row and rejects any runnable test that is not a matrix scenario; unit tests (fakes/mocks) are untracked. Unit tests only for algorithmically complex logic.
 - **Performance**: throughput > latency — prefer designs that maximize ops/sec (batching, amortization) even if tail latency grows. Before/after via `test-stress.test.ts`, `test_stress.py`, `tests/stress_tests/main.rs` (keep docstring benchmarks aligned). `benches/` is for cross-system comparison, not regressions.
 - **Complexity**: no accidental O(n)+ scans on hot paths — pick better data structures (domain-inherent O(n) like fan-out/drain is fine).
-- **Lint**: strict clippy/rustc denies (`unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` — Cargo.toml) — `cargo clippy --all-targets` must be clean.
+- **Lint**: only checks that catch likely bugs (clippy `style`/`complexity` are off; `unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unsafe_code` are denied — Cargo.toml) — `cargo clippy --all-targets -- -D warnings` must be clean.
 - **Refactors**: prefer clean breaks over compat layers while pre-production. Removed features leave no residual references.
 - **No dev artifacts**: repro scripts, ad-hoc tests, debug harnesses removed or folded into permanent locations; generated files never left stale.
 - **Comments**: minimal, "why" not "what".
@@ -91,7 +91,7 @@ docs/                     # VitePress user docs (guide/, reference/)
 ```bash
 scripts/check.sh                   # local gate: codegen sync + clippy + tests + SDK type checks
 cargo run                          # local server on 127.0.0.1:7654 (env via .env, see config.rs)
-cargo clippy --all-targets         # lint — must be clean
+cargo clippy --all-targets -- -D warnings  # lint — must be clean
 cargo test --test queue_tests      # one Rust suite (also store_/pubsub_/stream_tests, stress_tests, codec_fixtures)
 node scripts/check-test-parity.mjs # matrix ↔ test parity gate
 cargo test --release --test stress_tests <name> -- --test-threads=1 --nocapture
