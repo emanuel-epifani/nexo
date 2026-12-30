@@ -28,7 +28,6 @@ use tokio::sync::mpsc;
 use tracing::{error, warn};
 
 use crate::brokers::BrokerError;
-use crate::brokers::durable::handle::EngineHandle;
 use crate::brokers::durable::storage::Store;
 use crate::brokers::durable::types::{
     install_stats, now_millis, Admission, CmdError, ReplyTx, Stats,
@@ -158,19 +157,16 @@ pub struct Worker<D: Domain> {
     channel_closed: bool,
 }
 
-/// Spawn the writer thread. `initial` continuations resume unfinished work
-/// discovered during recovery (paged inits, deleted-resource GC).
-pub fn spawn<D: Domain>(
+pub(super) fn spawn_writer<D: Domain>(
     label: &'static str,
     domain: D,
     store: Store,
     rx: mpsc::Receiver<Command<D>>,
-    initial: Vec<D::Continuation>,
-    engine: &EngineHandle<D>,
+    unfinished: Vec<D::Continuation>,
+    watches: Arc<D::Watches>,
+    admission: Arc<Admission>,
+    stats: Arc<Stats>,
 ) -> JoinHandle<()> {
-    let watches = Arc::clone(engine.watches());
-    let admission = Arc::clone(engine.admission());
-    let stats = Arc::clone(engine.stats());
     std::thread::Builder::new()
         .name(format!("{label}-writer"))
         .spawn(move || {
@@ -180,7 +176,7 @@ pub fn spawn<D: Domain>(
                 domain,
                 store,
                 rx,
-                conts: initial.into(),
+                conts: unfinished.into(),
                 watches,
                 admission,
                 stats,

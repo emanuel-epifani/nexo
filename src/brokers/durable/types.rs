@@ -65,6 +65,20 @@ pub struct Stats {
     pub commit_ns: AtomicU64,
 }
 
+impl Stats {
+    /// `(sql statements, writer batches, exec ns, commit ns)` over all shards.
+    pub fn sum<'a>(shards: impl Iterator<Item = &'a Arc<Stats>>) -> (u64, u64, u64, u64) {
+        shards.fold((0, 0, 0, 0), |sum, stats| {
+            (
+                sum.0 + stats.sql_stmts.load(Ordering::Relaxed),
+                sum.1 + stats.batches.load(Ordering::Relaxed),
+                sum.2 + stats.exec_ns.load(Ordering::Relaxed),
+                sum.3 + stats.commit_ns.load(Ordering::Relaxed),
+            )
+        })
+    }
+}
+
 thread_local! {
     /// The writer thread's stats. Recipe helpers run on that thread, so a
     /// thread-local handle counts statements per engine instance instead of

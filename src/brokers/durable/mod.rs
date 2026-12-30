@@ -25,8 +25,8 @@ mod shards;
 mod storage;
 mod types;
 
-pub use engine::{spawn, Command, Domain, Item};
+pub use engine::{Command, Domain, Item};
 pub use handle::{EngineHandle, PendingReply};
 pub use shards::{shard_dirs, shard_of, SHARDS};
 pub use storage::{Spec, Store};
-pub use types::{exec, expected, fatal, now_millis, query_one, query_vec, sql, CmdError, ReplyTx, R};
+pub use types::{exec, expected, fatal, now_millis, query_one, query_vec, sql, CmdError, ReplyTx, Stats, R};

@@ -13,8 +13,6 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use dashmap::DashMap;
-use parking_lot::Mutex;
-use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -60,7 +58,6 @@ pub struct StreamManager {
     /// Groups joined by each connection, by group id.
     connections: DashMap<String, HashMap<i64, Arc<Group>>>,
     cancel: CancellationToken,
-    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl StreamManager {
@@ -74,9 +71,14 @@ impl StreamManager {
             .map_err(|e| BrokerError::storage(format!("Stream storage startup failed: {e}")))??;
         let catalog = Arc::clone(&domain.catalog);
 
-        let (tx, rx) = mpsc::channel(config.storage_queue_capacity.max(1));
-        let engine = EngineHandle::new("Stream", tx, config.storage_queue_max_bytes);
-        let worker = crate::brokers::durable::spawn("stream", domain, store, rx, reclaims, &engine);
+        let engine = EngineHandle::start(
+            SPEC.kind,
+            domain,
+            store,
+            reclaims,
+            config.storage_queue_capacity,
+            config.storage_queue_max_bytes,
+        );
 
         let manager = Self {
             engine,
@@ -84,7 +86,6 @@ impl StreamManager {
             catalog,
             connections: DashMap::new(),
             cancel: CancellationToken::new(),
-            worker: Mutex::new(Some(worker)),
         };
         manager.spawn_timers();
         Ok(manager)
@@ -585,27 +586,9 @@ impl StreamManager {
     // Shutdown
     // ------------------------------------------------------------------
 
-    /// Stop timers, drain admitted work, checkpoint the WAL and join the
-    /// writer thread. `closed` is set first so no new work is admitted while
-    /// the barrier command is in flight; the shutdown itself bypasses
-    /// `write` (which rejects once closed).
     pub async fn shutdown(&self) {
-        if self.engine.mark_closed() {
-            return;
-        }
         self.cancel.cancel();
-        let (tx, rx) = oneshot::channel();
-        let shutdown = Command {
-            reply: Some(tx),
-            ..unanswered(StreamRequest::Shutdown)
-        };
-        if self.engine.sender().send(shutdown).await.is_ok() {
-            let _ = rx.await;
-        }
-        let worker = self.worker.lock().take();
-        if let Some(worker) = worker {
-            let _ = tokio::task::spawn_blocking(move || worker.join()).await;
-        }
+        self.engine.shutdown(StreamRequest::Shutdown).await;
     }
 }
 
