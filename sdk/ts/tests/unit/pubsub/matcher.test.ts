@@ -11,6 +11,7 @@ it.each(['#', '+/value', 'routing/+', 'routing/#'])('removes and re-adds wildcar
         onPush?: (topic: string, data: unknown) => void;
         isConnected = true;
         sessionId = 'test-session';
+        track = <T>(subscription: T): T => subscription;
         clients = {
             pubsub: {
                 subscribe: async (): Promise<unknown> => ({}),

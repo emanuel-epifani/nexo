@@ -89,6 +89,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `queue_multiple_subscribers` - Multiple parallel subscribers on one queue must scale in-process consumption.
 - `queue_no_dlq_on_shutdown` - A graceful shutdown must requeue in-flight messages instead of DLQing them.
 - `queue_stop_on_delete` - A consumer must stop when its queue is deleted mid-subscription.
+- `queue_disconnect_closes_subscriptions` - Explicit client disconnect must close every active subscription.
 - `queue_subscribe_missing` - Subscribing to a missing queue must fail fast before starting any loop.
 - `queue_reject_batch_size_zero` - batchSize=0 in subscribe must be rejected.
 - `queue_reject_concurrency_zero` - concurrency=0 in subscribe must be rejected.
@@ -114,6 +115,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `stream_same_group_distribution` - Consumers in one group must split messages without duplicates.
 - `stream_consumer_disconnect` - A consumer disconnecting mid-stream must not lose data.
 - `stream_history_sync` - A new group must replay history from the beginning.
+- `stream_disconnect_closes_subscriptions` - Explicit client disconnect must close every active subscription.
 - `stream_stop_quickly` - stop() must not wait out the long-poll timeout.
 - `stream_stop_during_callback` - Stop must wait for started callbacks and their acks before leaving the group.
 - `stream_stop_callback_timeout` - Stop must fail visibly when a callback exceeds its grace period instead of hanging.
@@ -175,6 +177,7 @@ Each active row must have exactly one TypeScript and one Python E2E test.
 - `conn_queue_push_during_disconnect` - push() during a disconnect must fail with a predictable error.
 - `conn_queue_double_crash` - Surviving a double crash must not duplicate consumer loops.
 - `conn_queue_stop_during_disconnect` - stop() during a disconnect must prevent the loop from resuming.
+- `conn_disconnect_while_reconnecting` - An explicit disconnect while the connection is down must close every subscription of every broker.
 - `conn_pubsub_topics_before_after_crash` - Topics subscribed before and after a crash must all receive messages.
 - `conn_stream_inflight_redelivered` - An in-flight stream message must be redelivered after a crash.
 - `conn_stream_same_key_serial` - Same-key messages must be delivered serially over TCP.

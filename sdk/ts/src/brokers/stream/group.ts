@@ -81,12 +81,12 @@ export class NexoStreamGroup<T = any> {
     );
     await sub.start();
 
-    return new Subscription(
+    return this.conn.track(new Subscription(
       () => sub.stop(),
       () => sub.active,
       sub.closed,
       () => sub.error,
-    );
+    ));
   }
 
   /** Seek to beginning or end of the stream for a consumer group. */

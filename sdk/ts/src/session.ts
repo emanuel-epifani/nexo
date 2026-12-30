@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { Logger } from './utils/logger';
 import { NexoConnectionConfig } from './config';
+import type { Subscription } from './subscription';
 import {
   decodeErrorDetail,
   ConnectionClosedError,
@@ -154,7 +155,7 @@ interface Pending {
 /** @internal */
 export class NexoSession extends EventEmitter {
   public isConnected = false;
-  public onPush?: (topic: string, data: any) => void;
+  public onPush?: (topic: string, data: any, replayPattern?: string) => void;
 
   public readonly sessionId = randomUUID();
 
@@ -247,8 +248,8 @@ export class NexoSession extends EventEmitter {
   private buffer = Buffer.alloc(0);
   private pending = new Map<number, Pending>();
   private nextCorrelationId = 1;
+  private readonly subscriptions = new Set<Subscription>();
 
-  private disconnectAbort = new AbortController();
   private shouldReconnect = true;
   private isReconnecting = false;
 
@@ -263,7 +264,6 @@ export class NexoSession extends EventEmitter {
 
   async connect(): Promise<void> {
     this.shouldReconnect = true;
-    this.disconnectAbort = new AbortController();
     await this.openSocket();
   }
 
@@ -275,6 +275,10 @@ export class NexoSession extends EventEmitter {
       socket.once('error', reject);
     });
     socket.removeAllListeners('error');
+    if (!this.shouldReconnect) {
+      socket.destroy();
+      throw new NotConnectedError();
+    }
     this.socket = socket;
     this.buffer = Buffer.alloc(0);
     socket.on('data', chunk => this.onData(chunk));
@@ -310,7 +314,7 @@ export class NexoSession extends EventEmitter {
 
       if (frameType === FrameType.PUSH_PUBSUB) {
         const push = decodePubSubMessage(new Cursor(body));
-        this.onPush?.(push.topic, decodeData(push.payload));
+        this.onPush?.(push.topic, decodeData(push.payload), push.replayPattern);
         continue;
       }
       if (frameType !== FrameType.RESPONSE) {
@@ -477,10 +481,22 @@ export class NexoSession extends EventEmitter {
     this.shouldReconnect = false;
     this.isReconnecting = false;
     this.isConnected = false;
-    this.disconnectAbort.abort();
     const socket = this.socket;
     this.socket = null;
     socket?.destroy();
     this.failAll(new ConnectionClosedError());
+    for (const subscription of this.subscriptions) this.stopTracked(subscription);
+  }
+
+  /** Ties a subscription to this session: an explicit disconnect stops it. */
+  track(subscription: Subscription): Subscription {
+    this.subscriptions.add(subscription);
+    void subscription.closed.then(() => this.subscriptions.delete(subscription));
+    if (!this.shouldReconnect) this.stopTracked(subscription);
+    return subscription;
+  }
+
+  private stopTracked(subscription: Subscription): void {
+    void subscription.stop().catch(error => this.logger.warn('[Session] Subscription did not stop cleanly', error));
   }
 }

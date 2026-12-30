@@ -12,7 +12,6 @@ from ..errors import (
     ConnectionClosedError,
     NotConnectedError,
     ProtocolError,
-    RequestCancelledError,
     RequestTimeoutError,
 )
 from ..data import decode_data, encode_data
@@ -493,7 +492,6 @@ class QueueSubscription(Generic[T]):
                 except (
                     ConnectionClosedError,
                     NotConnectedError,
-                    RequestCancelledError,
                     RequestTimeoutError,
                 ):
                     if not self._active:
@@ -589,11 +587,13 @@ class NexoQueue(Generic[T]):
             DEFAULT_CONFIG.queue.stop_timeout_ms,
         )
         consumer.start()
-        return Subscription(
-            stop_fn=consumer.stop,
-            active_fn=lambda: consumer._active,
-            completion=consumer.completion,
-            error_fn=lambda: consumer.error,
+        return self._session.track(
+            Subscription(
+                stop_fn=consumer.stop,
+                active_fn=lambda: consumer._active,
+                completion=consumer.completion,
+                error_fn=lambda: consumer.error,
+            )
         )
 
 

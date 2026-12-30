@@ -194,3 +194,17 @@ async def test_stream_stop_mid_batch(nexo: NexoClient
     await wait_for(lambda: received_b == [3, 4])
     await sub_b.stop()
     await nexo.stream.delete(name)
+
+
+async def test_stream_disconnect_closes_subscriptions(nexo: NexoClient):
+    client = await NexoClient.connect()
+    name = f"stream-disconnect-{uuid.uuid4()}"
+    await client.stream.create(name)
+    sub = await (await client.stream.get(name)).group("g").subscribe(lambda _: None)
+
+    client.disconnect()
+    await asyncio.wait_for(sub.wait_closed(), timeout=5)
+
+    assert not sub.active
+    assert sub.error is None
+    await nexo.stream.delete(name)

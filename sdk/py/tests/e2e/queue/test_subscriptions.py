@@ -161,3 +161,17 @@ async def test_queue_multiple_subscribers(nexo: NexoClient):
     await sub_b.stop()
 
     assert sorted(received) == list(range(COUNT))
+
+
+async def test_queue_disconnect_closes_subscriptions(nexo: NexoClient):
+    client = await NexoClient.connect()
+    name = f"queue-disconnect-{uuid.uuid4()}"
+    await client.queue.create(name)
+    sub = await (await client.queue.get(name)).subscribe(lambda _: None)
+
+    client.disconnect()
+    await asyncio.wait_for(sub.wait_closed(), timeout=5)
+
+    assert not sub.active
+    assert sub.error is None
+    await nexo.queue.delete(name)

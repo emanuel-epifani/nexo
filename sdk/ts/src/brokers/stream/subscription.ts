@@ -144,6 +144,7 @@ export class StreamSubscription<T> {
     if (this.stopping) return;
     this.stopping = true;
     this.active = false;
+    if (this.session !== null && !this.conn.isConnected) this.invalidateSession(this.session);
     this.poke();
     for (const b of this.batches.values()) {
       if (!b.running && !b.terminal && !b.dead && !b.settled && b.session.valid) {

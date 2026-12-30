@@ -230,3 +230,27 @@ async def test_conn_stream_same_key_serial(nexo: NexoClient):
     assert received == [1, 2, 3]
 
     await sub.stop()
+
+
+async def test_conn_disconnect_while_reconnecting(nexo: NexoClient):
+    client = await NexoClient.connect()
+    name = f"offline-disconnect-{uuid.uuid4()}"
+    await client.queue.create(name)
+    await client.stream.create(name)
+    subscriptions = [
+        await client.pubsub.topic(name).subscribe(lambda _: None),
+        await (await client.queue.get(name)).subscribe(lambda _: None),
+        await (await client.stream.get(name)).group("g").subscribe(lambda _: None),
+    ]
+
+    client._conn.drop_connection()
+    await wait_for(lambda: not client._conn.is_connected)
+    client.disconnect()
+    await asyncio.wait_for(
+        asyncio.gather(*(sub.wait_closed() for sub in subscriptions)), timeout=5
+    )
+
+    assert not any(sub.active for sub in subscriptions)
+    assert all(sub.error is None for sub in subscriptions)
+    await nexo.queue.delete(name)
+    await nexo.stream.delete(name)

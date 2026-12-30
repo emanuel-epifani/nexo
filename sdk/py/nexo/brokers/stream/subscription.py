@@ -5,7 +5,7 @@ import inspect
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Generic
-from ...errors import ConnectionClosedError, ErrorCode, NexoError, NotConnectedError, ProtocolError, RequestCancelledError, RequestTimeoutError
+from ...errors import ConnectionClosedError, ErrorCode, NexoError, NotConnectedError, ProtocolError, RequestTimeoutError
 from ...config import DEFAULT_CONFIG
 from ...session import NexoSession
 from ...utils.logger import Logger
@@ -188,6 +188,8 @@ class StreamSubscription(Generic[T]):
             return
         self._stopping = True
         self._active = False
+        if self._session is not None and not self._conn.is_connected:
+            self._invalidate_session(self._session)
         self._poke()
         for batch in list(self._batches.values()):
             if (
@@ -535,7 +537,7 @@ class StreamSubscription(Generic[T]):
         ):
             self._invalidate_session(session)
             return
-        if isinstance(error, (RequestTimeoutError, RequestCancelledError)):
+        if isinstance(error, RequestTimeoutError):
             self._logger.error(
                 f"[{self._stream_name}:{self._group_name}] "
                 f"Stream request failed. Rejoining. {error}"

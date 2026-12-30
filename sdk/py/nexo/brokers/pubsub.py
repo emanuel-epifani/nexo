@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import itertools
+from contextvars import ContextVar
 from typing import Any, Callable, Generic, TypeVar, TypedDict
 
 from ..config import DEFAULT_CONFIG
@@ -64,7 +66,16 @@ class _Listener:
         self.task: asyncio.Task[None] | None = None
         self.active = True
         self.processing = False
-        self.failure: SlowConsumerError | None = None
+        self.failure: Exception | None = None
+
+    @property
+    def inside_callback(self) -> bool:
+        return _callback_owner.get() is self
+
+
+_callback_owner: ContextVar[_Listener | None] = ContextVar(
+    "nexo_pubsub_callback_owner", default=None
+)
 
 
 class _PatternState:
@@ -345,17 +356,23 @@ class NexoPubSub:
                 except BaseException:
                     state.listeners.pop(listener.id, None)
                     self._unregister_state(state)
+                    # The server may have applied the SUB before the failure.
+                    with contextlib.suppress(Exception):
+                        await self._unsubscribe_wire(pattern)
                     await self._close_listener(listener)
                     raise
 
         async def stop_listener() -> None:
             await self._stop_listener(pattern, listener.id)
 
-        return Subscription(
-            stop_fn=stop_listener,
-            active_fn=lambda: listener.active,
-            completion=listener.task,
-            error_fn=lambda: listener.failure,
+        return self._session.track(
+            Subscription(
+                stop_fn=stop_listener,
+                active_fn=lambda: listener.active,
+                completion=listener.task,
+                error_fn=lambda: listener.failure,
+                inside_callback_fn=lambda: listener.inside_callback,
+            )
         )
 
     async def _stop_listener(self, pattern: str, listener_id: int) -> None:
@@ -371,20 +388,24 @@ class NexoPubSub:
             listener.active = False
             if not state.listeners:
                 self._unregister_state(state)
-                if self._session.is_connected:
-                    try:
-                        await self._session.invoke(
-                            self._session.pubsub.Unsubscribe,
-                            wire_codec.UnsubscribeRequest(
-                                session_id=self._session.session_id,
-                                topic=pattern,
-                            ),
-                        )
-                    except Exception as error:
-                        wire_error = error
+                try:
+                    await self._unsubscribe_wire(pattern)
+                except Exception as error:
+                    wire_error = error
         await self._close_listener(listener)
         if wire_error is not None:
             raise wire_error
+
+    async def _unsubscribe_wire(self, pattern: str) -> None:
+        if not self._session.is_connected:
+            return
+        await self._session.invoke(
+            self._session.pubsub.Unsubscribe,
+            wire_codec.UnsubscribeRequest(
+                session_id=self._session.session_id,
+                topic=pattern,
+            ),
+        )
 
     async def _close_listener(self, listener: _Listener) -> None:
         listener.active = False
@@ -399,6 +420,7 @@ class NexoPubSub:
             pass
 
     async def _consume(self, listener: _Listener, pattern: str) -> None:
+        _callback_owner.set(listener)
         try:
             while listener.active:
                 data, meta = await listener.queue.get()
@@ -438,7 +460,14 @@ class NexoPubSub:
         else:
             self._exact.pop(state.pattern, None)
 
-    def _enqueue(self, topic: str, data: Any) -> None:
+    def _enqueue(
+        self, topic: str, data: Any, replay_pattern: str | None = None
+    ) -> None:
+        if replay_pattern is not None:
+            state = self._states.get(replay_pattern)
+            if state is not None:
+                self._enqueue_state(state, topic, data)
+            return
         exact = self._exact.get(topic)
         if exact is not None:
             self._enqueue_state(exact, topic, data)
@@ -453,21 +482,28 @@ class NexoPubSub:
             try:
                 listener.queue.put_nowait((data, meta))
             except asyncio.QueueFull:
-                listener.failure = SlowConsumerError(
-                    f"PubSub listener queue exceeded capacity {listener.queue.maxsize}"
-                )
-                listener.active = False
-                self._logger.error(f"[PubSub:{state.pattern}] {listener.failure}")
-                asyncio.create_task(
-                    self._stop_overflowed_listener(state.pattern, listener.id)
+                self._fail_listener(
+                    state.pattern,
+                    listener,
+                    SlowConsumerError(
+                        f"PubSub listener queue exceeded capacity {listener.queue.maxsize}"
+                    ),
                 )
 
-    async def _stop_overflowed_listener(self, pattern: str, listener_id: int) -> None:
+    def _fail_listener(
+        self, pattern: str, listener: _Listener, error: Exception
+    ) -> None:
+        listener.failure = error
+        listener.active = False
+        self._logger.error(f"[PubSub:{pattern}] {error}")
+        asyncio.create_task(self._stop_failed_listener(pattern, listener.id))
+
+    async def _stop_failed_listener(self, pattern: str, listener_id: int) -> None:
         try:
             await self._stop_listener(pattern, listener_id)
         except Exception as error:
             self._logger.error(
-                f"[PubSub:{pattern}] Failed to stop slow listener: {error}"
+                f"[PubSub:{pattern}] Failed to stop listener: {error}"
             )
 
     async def _restore_subscriptions(self) -> None:
@@ -492,8 +528,15 @@ class NexoPubSub:
                 return_exceptions=True,
             )
             for pattern, result in zip(patterns, results):
-                if isinstance(result, BaseException):
-                    self._logger.error(
-                        f"[PubSub] Failed to resubscribe to {pattern}",
-                        result,
-                    )
+                if not isinstance(result, Exception):
+                    continue
+                self._logger.error(
+                    f"[PubSub] Failed to resubscribe to {pattern}",
+                    result,
+                )
+                # Connection lost again: the next reconnect retries the restore.
+                if not self._session.is_connected:
+                    continue
+                state = self._states.get(pattern)
+                for listener in tuple(state.listeners.values()) if state else ():
+                    self._fail_listener(pattern, listener, result)

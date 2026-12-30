@@ -133,7 +133,7 @@ class Writer:
     def finish(self) -> bytes:
         return bytes(self.buf)
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 FRAME_HEADER_SIZE = 11
 META_OK = 0
 META_ERROR = 1
@@ -453,6 +453,7 @@ class UnsubscribeResponse:
 class PubSubMessage:
     topic: str = ""
     payload: bytes = b""
+    replay_pattern: Optional[str] = None
 
 @dataclass
 class ConsumerIdentity:
@@ -1160,11 +1161,17 @@ def decode_unsubscribe_response(c: Cursor) -> UnsubscribeResponse:
 def encode_pub_sub_message(w: Writer, v: PubSubMessage) -> None:
     w.put_string(v.topic)
     w.put_bytes(v.payload)
+    if v.replay_pattern is not None:
+        w.put_u8(1)
+        w.put_string(v.replay_pattern)
+    else:
+        w.put_u8(0)
 
 def decode_pub_sub_message(c: Cursor) -> PubSubMessage:
     return PubSubMessage(
         topic=c.read_string(),
         payload=c.read_block(),
+        replay_pattern=c.read_string() if c.read_u8() != 0 else None,
     )
 
 def encode_consumer_identity(w: Writer, v: ConsumerIdentity) -> None:

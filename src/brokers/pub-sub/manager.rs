@@ -278,7 +278,7 @@ impl PubSubManager {
 
         let mut zombie = false;
         for (p, b) in retained {
-            let msg = Arc::new(PubSubMessage::new(p, b));
+            let msg = Arc::new(PubSubMessage::replay(p, b, pattern));
             if sender.try_send(msg).is_err() {
                 zombie = true;
                 break;
@@ -358,7 +358,7 @@ impl PubSubManager {
         let mut seen = HashSet::new();
         matched.retain(|id| seen.insert(id.clone()));
 
-        let msg = Arc::new(PubSubMessage::new(topic.to_string(), data));
+        let msg = Arc::new(PubSubMessage::live(topic.to_string(), data));
         let mut sent_count = 0;
         let mut zombies = Vec::new();
 

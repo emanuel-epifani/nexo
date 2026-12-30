@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import { NexoClient } from '../../../src';
 
 import { nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
@@ -200,5 +201,19 @@ it('stream_stop_mid_batch', async () => {
     });
     await waitFor(() => expect(receivedB).toEqual([3, 4]), { timeout: 5000 });
     await subB.stop();
+    await nexo.stream.delete(name);
+});
+
+it('stream_disconnect_closes_subscriptions', async () => {
+    const client = await NexoClient.connect();
+    const name = `stream-disconnect-${randomUUID()}`;
+    await client.stream.create(name);
+    const sub = await (await client.stream.get(name)).group('g').subscribe(() => undefined);
+
+    client.disconnect();
+    await sub.closed;
+
+    expect(sub.active).toBe(false);
+    expect(sub.error).toBeNull();
     await nexo.stream.delete(name);
 });

@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "constants": {
     "META_OK": 0,
     "META_ERROR": 1
@@ -221,7 +221,8 @@
     "UnsubscribeResponse": {},
     "PubSubMessage": {
       "topic": "string",
-      "payload": "bytes"
+      "payload": "bytes",
+      "replay_pattern": "string?"
     },
     "ConsumerIdentity": {
       "session_id": "string",

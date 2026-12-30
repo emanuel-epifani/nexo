@@ -70,3 +70,29 @@ async def test_close_listener_drops_backlog(mode: str):
         assert isinstance(sub.error, SlowConsumerError)
     else:
         assert sub.error is None
+
+
+@pytest.mark.asyncio
+async def test_failed_subscribe_sends_unsubscribe():
+    conn = _FakePubSubConnection()
+    conn.subscribe_error = RuntimeError("timeout after server applied SUB")
+    broker = NexoPubSub(conn, Logger(level="OFF"))
+
+    with pytest.raises(RuntimeError):
+        await broker.topic("review-timeout").subscribe(lambda _: None)
+
+    assert conn.unsub_sent.is_set()
+
+
+@pytest.mark.asyncio
+async def test_failed_restore_closes_subscription_with_error():
+    conn = _FakePubSubConnection()
+    broker = NexoPubSub(conn, Logger(level="OFF"))
+    sub = await broker.topic("review-restore").subscribe(lambda _: None)
+
+    conn.subscribe_error = RuntimeError("restore failure")
+    await conn.on_reconnect()
+    await asyncio.wait_for(sub.wait_closed(), timeout=2)
+
+    assert not sub.active
+    assert sub.error is conn.subscribe_error

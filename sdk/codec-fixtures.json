@@ -543,9 +543,20 @@
     "type": "PubSubMessage",
     "json": {
       "topic": "héllo ✓",
-      "payload": "00ff107f"
+      "payload": "00ff107f",
+      "replay_pattern": "héllo ✓"
     },
-    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f"
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f010000000a68c3a96c6c6f20e29c93"
+  },
+  {
+    "name": "PubSubMessage (sparse)",
+    "type": "PubSubMessage",
+    "json": {
+      "topic": "héllo ✓",
+      "payload": "00ff107f",
+      "replay_pattern": null
+    },
+    "wire": "0000000a68c3a96c6c6f20e29c930000000400ff107f00"
   },
   {
     "name": "ConsumerIdentity",

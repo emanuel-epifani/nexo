@@ -123,23 +123,6 @@ def nexo_server():
 
 @pytest_asyncio.fixture(scope="session")
 async def nexo(nexo_server) -> NexoClient:
-    import asyncio
-
     client = await NexoClient.connect()
     yield client
-
-    # Disconnect first: sets _should_reconnect=False, cancels _read_task,
-    # closes socket. This prevents _on_socket_closed from spawning a
-    # reconnect_loop that would outlive the event loop.
     client.disconnect()
-
-    # Then cancel any remaining subscription/consumer tasks left behind
-    # by reconnection tests that intentionally don't call sub.stop().
-    current = asyncio.current_task()
-    for task in asyncio.all_tasks():
-        if task is not current and not task.done():
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass

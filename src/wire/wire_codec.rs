@@ -180,7 +180,7 @@ impl PayloadCursor {
     }
 }
 
-pub const PROTOCOL_VERSION: u8 = 12;
+pub const PROTOCOL_VERSION: u8 = 13;
 pub const FRAME_HEADER_SIZE: usize = 11;
 pub const META_OK: u8 = 0;
 pub const META_ERROR: u8 = 1;
@@ -1220,17 +1220,25 @@ pub fn decode_unsubscribe_response(c: &mut PayloadCursor) -> Result<UnsubscribeR
 pub struct PubSubMessage {
     pub topic: String,
     pub payload: Bytes,
+    pub replay_pattern: Option<String>,
 }
 
 pub fn encode_pub_sub_message(w: &mut PayloadWriter, v: &PubSubMessage) {
     w.put_str(&v.topic);
     w.put_bytes(&v.payload);
+    if let Some(x) = &v.replay_pattern {
+        w.put_u8(1);
+        w.put_str(&x);
+    } else {
+        w.put_u8(0);
+    }
 }
 
 pub fn decode_pub_sub_message(c: &mut PayloadCursor) -> Result<PubSubMessage, ParseError> {
     Ok(PubSubMessage {
         topic: c.read_string()?,
-        payload: c.read_block()?
+        payload: c.read_block()?,
+        replay_pattern: if c.read_u8()? != 0 { Some(c.read_string()?) } else { None }
     })
 }
 

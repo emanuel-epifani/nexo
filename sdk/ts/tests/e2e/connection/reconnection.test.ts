@@ -1,4 +1,5 @@
 import { it, expect, beforeEach } from 'vitest';
+import { NexoClient } from '../../../src';
 import { createQueue, createStream, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
@@ -252,4 +253,26 @@ it('conn_stream_same_key_serial', async () => {
     expect(received).toEqual([1, 2, 3]);
 
     await sub.stop();
+});
+
+it('conn_disconnect_while_reconnecting', async () => {
+    const client = await NexoClient.connect();
+    const name = `offline-disconnect-${randomUUID()}`;
+    await client.queue.create(name);
+    await client.stream.create(name);
+    const subscriptions = [
+        await client.pubsub.topic(name).subscribe(() => undefined),
+        await (await client.queue.get(name)).subscribe(() => undefined),
+        await (await client.stream.get(name)).group('g').subscribe(() => undefined),
+    ];
+
+    (client as any).conn.dropConnection();
+    await waitFor(() => expect((client as any).conn.isConnected).toBe(false));
+    client.disconnect();
+    await Promise.all(subscriptions.map(sub => sub.closed));
+
+    expect(subscriptions.map(sub => sub.active)).toEqual([false, false, false]);
+    expect(subscriptions.map(sub => sub.error)).toEqual([null, null, null]);
+    await nexo.queue.delete(name);
+    await nexo.stream.delete(name);
 });

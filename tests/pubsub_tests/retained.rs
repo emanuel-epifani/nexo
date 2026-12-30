@@ -127,6 +127,11 @@ async fn pubsub_retained_with_wildcard_subscribe() {
     // Sort by topic for deterministic comparison
     received.sort_by(|a, b| a.topic.cmp(&b.topic));
 
+    assert!(
+        received
+            .iter()
+            .all(|m| m.replay_pattern.as_deref() == Some("sensors/+"))
+    );
     assert_eq!(received[0].topic, "sensors/humidity");
     assert_eq!(received[0].payload, Bytes::from("60"));
     assert_eq!(received[1].topic, "sensors/pressure");

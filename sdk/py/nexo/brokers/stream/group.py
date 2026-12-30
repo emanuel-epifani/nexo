@@ -128,11 +128,13 @@ class NexoStreamGroup(Generic[T]):
             max_buffered_bytes,
         )
         await consumer.start()
-        return Subscription(
-            stop_fn=consumer.stop,
-            active_fn=lambda: consumer._active,
-            completion=consumer.completion,
-            error_fn=lambda: consumer._fatal_error,
+        return self._conn.track(
+            Subscription(
+                stop_fn=consumer.stop,
+                active_fn=lambda: consumer._active,
+                completion=consumer.completion,
+                error_fn=lambda: consumer._fatal_error,
+            )
         )
 
     async def seek(self, target: Literal["beginning", "end"]) -> None:

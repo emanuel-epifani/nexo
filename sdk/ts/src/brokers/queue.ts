@@ -377,12 +377,12 @@ export class NexoQueue<T = any> {
     const sub = new QueueSubscription<T>(this.session, this.name, this.logger, callback, batchSize, waitMs, concurrency, DEFAULT_CONFIG.queue.stopTimeoutMs);
     sub.start();
 
-    return new Subscription(
+    return this.session.track(new Subscription(
       () => sub.stop(),
       () => sub.active,
       sub.closed,
       () => sub.error,
-    );
+    ));
   }
 }
 

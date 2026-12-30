@@ -9,6 +9,7 @@ it('does not leave an orphan server subscription after an ambiguous SUB timeout'
         onPush?: (topic: string, data: unknown) => void;
         isConnected = true;
         sessionId = 'test-session';
+        track = <T>(subscription: T): T => subscription;
         serverSubscribed = false;
         clients = {
             pubsub: {
@@ -40,6 +41,7 @@ it('does not leave an active handle in silent limbo after resubscribe failure', 
         onPush?: (topic: string, data: unknown) => void;
         isConnected = true;
         sessionId = 'test-session';
+        track = <T>(subscription: T): T => subscription;
         fail = false;
         clients = {
             pubsub: {

@@ -10,6 +10,7 @@ import { Logger } from '../../../../src/utils/logger';
 export class FakeStreamConnection {
     isConnected = true;
     sessionId = 'mock-session';
+    track = <T>(subscription: T): T => subscription;
     joins: string[] = [];
     leaves: { consumer: string; epoch: string }[] = [];
     updates: {

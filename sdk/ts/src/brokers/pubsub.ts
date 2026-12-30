@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { DEFAULT_CONFIG } from '../config';
 import { SlowConsumerError } from '../errors';
 import { NexoSession } from '../session';
@@ -142,9 +143,11 @@ class PatternTrie {
   }
 }
 
+const callbackOwner = new AsyncLocalStorage<LocalListener<any>>();
+
 class LocalListener<T> {
   active = true;
-  failure: SlowConsumerError | null = null;
+  failure: Error | null = null;
   private readonly queue: Array<{ data: T; meta: PubSubMessageMeta } | undefined> = [];
   private head = 0;
   private tail = 0;
@@ -157,7 +160,7 @@ class LocalListener<T> {
     private readonly handler: PubSubHandler<T>,
     private readonly capacity: number,
     private readonly logger: Logger,
-    private readonly onOverflow: (error: SlowConsumerError) => void,
+    private readonly onFailure: (error: Error) => void,
   ) {
     this.closed = new Promise(resolve => {
       this.resolveClosed = resolve;
@@ -167,10 +170,7 @@ class LocalListener<T> {
   enqueue(data: T, meta: PubSubMessageMeta): void {
     if (!this.active) return;
     if (this.size === this.capacity) {
-      const error = new SlowConsumerError(`PubSub listener queue exceeded capacity ${this.capacity}`);
-      this.failure = error;
-      this.deactivate();
-      this.onOverflow(error);
+      this.fail(new SlowConsumerError(`PubSub listener queue exceeded capacity ${this.capacity}`));
       return;
     }
 
@@ -179,8 +179,18 @@ class LocalListener<T> {
     this.size++;
     if (!this.running) {
       this.running = true;
-      void this.consume();
+      void callbackOwner.run(this, () => this.consume());
     }
+  }
+
+  get insideCallback(): boolean {
+    return callbackOwner.getStore() === this;
+  }
+
+  fail(error: Error): void {
+    this.failure = error;
+    this.deactivate();
+    this.onFailure(error);
   }
 
   deactivate(): void {
@@ -241,7 +251,7 @@ export class NexoPubSub {
   private nextListenerId = 1;
 
   constructor(private readonly session: NexoSession, private readonly logger: Logger) {
-    session.onPush = (topic, data) => this.dispatch(topic, data);
+    session.onPush = (topic, data, replayPattern) => this.dispatch(topic, data, replayPattern);
 
     session.on('reconnect', () => {
       void this.restoreSubscriptions();
@@ -288,7 +298,7 @@ export class NexoPubSub {
 
     const listenerId = this.nextListenerId++;
     const listener = new LocalListener<T>(callback, capacity, this.logger, error => {
-      void this.handleOverflow(entry!, listenerId, listener, error);
+      void this.handleFailure(entry!, listenerId, listener, error);
     });
     entry.listeners.set(listenerId, listener);
 
@@ -300,15 +310,21 @@ export class NexoPubSub {
       throw error;
     }
 
-    return new Subscription(
+    return this.session.track(new Subscription(
       () => this.detach(entry!, listenerId, listener),
       () => listener.active,
       listener.closed,
       () => listener.failure,
-    );
+      () => listener.insideCallback,
+    ));
   }
 
-  private dispatch(topic: string, data: any): void {
+  private dispatch(topic: string, data: any, replayPattern?: string): void {
+    if (replayPattern !== undefined) {
+      const entry = this.entries.get(replayPattern);
+      if (entry) this.dispatchEntry(entry, topic, data);
+      return;
+    }
     const exactEntry = this.exact.get(topic);
     if (exactEntry) this.dispatchEntry(exactEntry, topic, data);
     this.wildcard.match(topic, entry => this.dispatchEntry(entry, topic, data));
@@ -334,8 +350,9 @@ export class NexoPubSub {
       transition = this.enqueueTransition(entry, async () => {
         if (entry.listeners.size > 0) return;
         try {
-          // Best-effort: a dead socket must not make stop() fail.
-          if (entry.wireSubscribed && this.session.isConnected) {
+          // Best-effort: a dead socket must not make stop() fail. Sent even when
+          // the SUB failed, since the server may have applied it before a timeout.
+          if (this.session.isConnected) {
             await PubSubCommands.unsubscribe(this.session, entry.pattern);
           }
         } catch (error) {
@@ -371,12 +388,12 @@ export class NexoPubSub {
     else this.exact.delete(entry.pattern);
   }
 
-  private async handleOverflow(entry: PatternEntry, listenerId: number, listener: LocalListener<any>, error: SlowConsumerError): Promise<void> {
+  private async handleFailure(entry: PatternEntry, listenerId: number, listener: LocalListener<any>, error: Error): Promise<void> {
     this.logger.error(`[PubSub] ${error.message}`);
     try {
       await this.detach(entry, listenerId, listener);
     } catch (detachError) {
-      this.logger.error(`[PubSub] Failed to stop slow listener for "${entry.pattern}"`, detachError);
+      this.logger.error(`[PubSub] Failed to stop listener for "${entry.pattern}"`, detachError);
     }
   }
 
@@ -384,17 +401,21 @@ export class NexoPubSub {
     const entries = Array.from(this.entries.values()).filter(entry => entry.listeners.size > 0);
     if (entries.length === 0) return;
     this.logger.info(`[PubSub] Restoring ${entries.length} subscription(s)...`);
-    const results = await Promise.allSettled(entries.map(entry => this.enqueueTransition(entry, async () => {
-      entry.wireSubscribed = false;
-      if (entry.listeners.size === 0) return;
+    await Promise.all(entries.map(entry => this.enqueueTransition(entry, () => this.restoreEntry(entry))));
+  }
+
+  private async restoreEntry(entry: PatternEntry): Promise<void> {
+    entry.wireSubscribed = false;
+    if (entry.listeners.size === 0) return;
+    try {
       await PubSubCommands.subscribe(this.session, entry.pattern);
       entry.wireSubscribed = true;
-    })));
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        this.logger.error(`[PubSub] Failed to resubscribe to ${entries[index].pattern}`, result.reason);
-      }
-    });
+    } catch (error) {
+      this.logger.error(`[PubSub] Failed to resubscribe to ${entry.pattern}`, error);
+      // Connection lost again: the next reconnect retries the restore.
+      if (!this.session.isConnected) return;
+      for (const listener of [...entry.listeners.values()]) listener.fail(error as Error);
+    }
   }
 
   private static isWildcard(pattern: string): boolean {

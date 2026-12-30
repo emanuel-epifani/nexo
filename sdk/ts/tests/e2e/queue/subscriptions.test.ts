@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import { NexoClient } from '../../../src';
 import { createQueue, nexo } from '../../nexo';
 import { waitFor } from '../../utils/wait-for';
 import { randomUUID } from 'crypto';
@@ -138,4 +139,18 @@ it('queue_multiple_subscribers', async () => {
     // Every message processed exactly once across both subscribers (no duplication).
     const sorted = [...received].sort((a, b) => a - b);
     expect(sorted).toEqual(Array.from({ length: COUNT }, (_, i) => i));
+});
+
+it('queue_disconnect_closes_subscriptions', async () => {
+    const client = await NexoClient.connect();
+    const qName = `queue-disconnect-${randomUUID()}`;
+    await client.queue.create(qName);
+    const sub = await (await client.queue.get(qName)).subscribe(() => undefined);
+
+    client.disconnect();
+    await sub.closed;
+
+    expect(sub.active).toBe(false);
+    expect(sub.error).toBeNull();
+    await nexo.queue.delete(qName);
 });

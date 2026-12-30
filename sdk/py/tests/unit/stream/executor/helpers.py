@@ -33,6 +33,9 @@ class _FakeStreamConnection:
             UpdateBatches=self._update,
         )
 
+    def track(self, subscription):
+        return subscription
+
     async def invoke(self, method, request, *, timeout_ms=None):
         from nexo.errors import NotConnectedError
 

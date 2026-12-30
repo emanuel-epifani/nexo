@@ -144,7 +144,7 @@ export class Writer {
 }
 
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 export const FRAME_HEADER_SIZE = 11;
 export const META_OK = 0;
 export const META_ERROR = 1;
@@ -1325,17 +1325,20 @@ export function encodeUnsubscribeResponse(v: UnsubscribeResponse): Buffer {
 export interface PubSubMessage {
   topic: string;
   payload: Uint8Array;
+  replayPattern?: string | undefined;
 }
 
 export function writePubSubMessage(w: Writer, v: PubSubMessage): void {
   w.str(v.topic);
   w.block(v.payload);
+  if (v.replayPattern !== undefined) { w.u8(1); w.str(v.replayPattern); } else { w.u8(0); }
 }
 
 export function decodePubSubMessage(c: Cursor): PubSubMessage {
   return {
     topic: c.str(),
     payload: c.block(),
+    replayPattern: c.u8() !== 0 ? c.str() : undefined,
   };
 }
 

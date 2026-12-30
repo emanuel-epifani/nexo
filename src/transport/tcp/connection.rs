@@ -58,6 +58,7 @@ pub async fn handle_connection(
             encode_pub_sub_message(&mut w, &PushProto {
                 topic: msg_arc.topic.clone(),
                 payload: msg_arc.payload.clone(),
+                replay_pattern: msg_arc.replay_pattern.clone(),
             });
             let frame = OutboundFrame::PushPubSub { body: w.into_bytes() };
             if outbound_bridge.send(frame).await.is_err() {

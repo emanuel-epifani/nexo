@@ -153,6 +153,10 @@ Each subscription preserves its own message order and callback failures are isol
 
 Each subscription runs in its own dedicated consumer loop, isolated from the connection's read loop. See [Broker Semantics](/guide/introduction#broker-semantics) for details on how all brokers dispatch callbacks.
 
+`stop()` waits for the callback that is already running. Called from inside that same callback it returns immediately, and the subscription closes when the callback ends.
+
+If a subscription cannot be restored after a reconnect, it closes and exposes the reason in `subscription.error`.
+
 ## Slow-Consumer Disconnect
 
 Each subscriber has a **bounded push channel** (capacity configurable via `PUBSUB_PUSH_CHANNEL_CAPACITY`, default 1024). If a subscriber cannot drain messages fast enough and the channel fills up, the server **disconnects** that subscriber to prevent OOM and head-of-line blocking on other subscribers. This matches the semantics of Redis, NATS, and MQTT.

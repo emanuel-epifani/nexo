@@ -21,18 +21,19 @@ class Subscription(Generic[T]):
         stop_fn: Callable[[], Awaitable[None]],
         active_fn: Callable[[], bool],
         completion: asyncio.Future[None],
-        error_fn: Callable[[], BaseException | None] | None = None,
+        error_fn: Callable[[], BaseException | None],
+        inside_callback_fn: Callable[[], bool] = lambda: False,
     ) -> None:
         self._stop_fn = stop_fn
         self._active_fn = active_fn
         self._completion = completion
         self._error_fn = error_fn
-        self._stop_requested = False
+        self._inside_callback_fn = inside_callback_fn
         self._stop_task: asyncio.Task[None] | None = None
 
     @property
     def active(self) -> bool:
-        return not self._stop_requested and self._active_fn()
+        return self._stop_task is None and self._active_fn()
 
     @property
     def completion(self) -> asyncio.Future[None]:
@@ -40,16 +41,14 @@ class Subscription(Generic[T]):
 
     @property
     def error(self) -> BaseException | None:
-        if self._error_fn is not None:
-            return self._error_fn()
-        if self._completion.done() and not self._completion.cancelled():
-            return self._completion.exception()
-        return None
+        return self._error_fn()
 
     async def stop(self) -> None:
         if self._stop_task is None:
-            self._stop_requested = True
             self._stop_task = asyncio.create_task(self._run_stop())
+        # The stop waits for the running callback: awaiting it from there would deadlock.
+        if self._inside_callback_fn():
+            return
         await asyncio.shield(self._stop_task)
 
     async def _run_stop(self) -> None:

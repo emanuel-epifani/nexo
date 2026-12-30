@@ -22,11 +22,11 @@ from .errors import (
     NexoError,
     NotConnectedError,
     ProtocolError,
-    RequestCancelledError,
     RequestTimeoutError,
     server_error,
 )
 from .data import decode_data
+from .subscription import Subscription
 from .utils.logger import Logger
 from .wire import wire_codec as _wc
 from .wire.wire_codec import Cursor, Writer
@@ -150,8 +150,9 @@ class NexoSession:
         self._logger = logger
         self.is_connected = False
         self.session_id = str(uuid.uuid4())
-        self.on_push: Optional[Callable[[str, Any], None]] = None
+        self.on_push: Optional[Callable[[str, Any, Optional[str]], None]] = None
         self.on_reconnect: Optional[Callable[[], Awaitable[None] | None]] = None
+        self._subscriptions: set[Subscription[Any]] = set()
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
         self._pump_task: Optional[asyncio.Task] = None
@@ -187,6 +188,9 @@ class NexoSession:
 
     async def _open_socket(self) -> None:
         reader, writer = await asyncio.open_connection(self._config.host, self._config.port)
+        if not self._should_reconnect:
+            writer.close()
+            raise NotConnectedError()
         sock = writer.get_extra_info("socket")
         if sock is not None:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -212,7 +216,7 @@ class NexoSession:
                 if h.frame_type == _wc.FRAME_TYPE_PUSH_PUBSUB:
                     push = _wc.decode_pub_sub_message(Cursor(body))
                     if self.on_push is not None:
-                        self.on_push(push.topic, decode_data(push.payload))
+                        self.on_push(push.topic, decode_data(push.payload), push.replay_pattern)
                     continue
                 if h.frame_type != _wc.FRAME_TYPE_RESPONSE:
                     raise ProtocolError(f"Unknown frame type 0x{int(h.frame_type):02x}")
@@ -291,7 +295,7 @@ class NexoSession:
         except asyncio.CancelledError:
             self._pending.pop(correlation_id, None)
             future.cancel()
-            raise RequestCancelledError()
+            raise
         except (ConnectionError, BrokenPipeError) as error:
             self._pending.pop(correlation_id, None)
             future.cancel()
@@ -331,9 +335,6 @@ class NexoSession:
 
         asyncio.create_task(run())
 
-    def request_timeout_s(self) -> float:
-        return self._config.request_timeout_ms / 1000.0
-
     def disconnect(self) -> None:
         self._should_reconnect = False
         self.is_connected = False
@@ -344,3 +345,24 @@ class NexoSession:
             self._writer.close()
             self._writer = None
         self._fail_all(ConnectionClosedError())
+        for subscription in self._subscriptions:
+            self._stop_tracked(subscription)
+
+    def track(self, subscription: Subscription[Any]) -> Subscription[Any]:
+        """Tie a subscription to this session: an explicit disconnect stops it."""
+        self._subscriptions.add(subscription)
+        subscription.completion.add_done_callback(
+            lambda _: self._subscriptions.discard(subscription)
+        )
+        if not self._should_reconnect:
+            self._stop_tracked(subscription)
+        return subscription
+
+    def _stop_tracked(self, subscription: Subscription[Any]) -> None:
+        async def stop() -> None:
+            try:
+                await subscription.stop()
+            except Exception as error:
+                self._logger.warn("Subscription did not stop cleanly", error)
+
+        subscription.completion.get_loop().create_task(stop())
